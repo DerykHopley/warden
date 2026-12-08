@@ -42,8 +42,12 @@ const me = (team: string | null, role: string | null, firstVisit = false, firstD
     firstDayShown,
   });
 
-/** The reads of an Admin's Team start on Me (#945), for a Team that has started nothing. */
+/**
+ * The reads of an Admin's Team start on Me, for a Team that has started nothing: the first-day path's (#1358), and Your
+ * modules' once the first day is hidden (#945).
+ */
 const startReads = {
+  firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
   installations: () => json(200, { installations: [] }),
   repos: () => json(200, { repos: [] }),
   overview: () => overview("org_a"),
@@ -383,8 +387,8 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
       expect(history.length).toBe(entries);
       expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
       expect(callsTo("/api/findings")).toHaveLength(0);
-      // No Overview page opened first; an Admin's module cards read the Team's start from it (#945).
-      expect(callsTo("/api/overview")).toHaveLength(role === "admin" ? 1 : 0);
+      // No Overview page opened first, and an Admin's first-day path reads its start alone, not the Overview (#1358).
+      expect(callsTo("/api/overview")).toHaveLength(0);
     },
   );
 
@@ -538,7 +542,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
         : screen.findByRole("button", { name: "Show your first day again" })),
     ).toBeVisible();
     if (role === "admin" && shown) {
-      expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+      expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
       await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
     }
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
@@ -550,7 +554,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     ["an Admin off Me", "admin", "/people", true],
     ["a Lead on Me", "lead", "/me", true],
   ] as const)(
-    "while the first day shows, offers %s the Ask Warden panel only away from the conversation",
+    "while the first day shows, offers %s the Ask Warden panel only away from the first-day path",
     async (_, role, path, offered) => {
       openWithFirstDay(role, path);
       render(<App />);
@@ -560,25 +564,25 @@ describe("the header while an Admin's first day shows (#945)", () => {
       if (offered) {
         expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
       } else {
-        expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+        expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
         expect(screen.queryByRole("button", { name: "Ask Warden" })).toBeNull();
         expect(screen.queryByRole("complementary", { name: "Ask Warden" })).toBeNull();
       }
     },
   );
 
-  it("never shows an Admin on Me the conversation and the Ask Warden button together, not for one commit (#1010)", async () => {
+  it("never shows an Admin on Me the first-day path and the Ask Warden button together, not for one commit (#1010)", async () => {
     openWithFirstDay("admin", "/me");
-    const buttonBesideQuestion = whenShown(
-      () => screen.queryByText("Do you build with AI coding agents?"),
+    const buttonBesidePath = whenShown(
+      () => screen.queryByRole("list", { name: "Your steps" }),
       () => screen.queryByRole("button", { name: "Ask Warden" }),
     );
     render(<App />);
 
-    expect(await buttonBesideQuestion).toBeNull();
+    expect(await buttonBesidePath).toBeNull();
   });
 
-  /** An Admin's first day on Me, with one Finding in Your sessions; the chat's answers from `chatAnswer`. */
+  /** An Admin's first-day path on Me, with one Finding in Your sessions; the chat's answers from `chatAnswer`. */
   async function openFirstDayWithSessionFinding(routes: Routes = {}) {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
@@ -622,13 +626,13 @@ describe("the header while an Admin's first day shows (#945)", () => {
       ...routes,
     });
     render(<App />);
-    expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+    expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
   }
 
   const pressSessionFinding = async () =>
     userEvent.click(await screen.findByRole("button", { name: /The agent sent a secret/ }));
 
-  it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
+  it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the first-day path", async () => {
     await openFirstDayWithSessionFinding();
 
     await pressSessionFinding();
@@ -673,7 +677,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(callsTo("/api/chat/answers")).toHaveLength(1);
   });
 
-  it("offers an Admin the Ask Warden panel on Me when Me's read is refused, with no conversation", async () => {
+  it("offers an Admin the Ask Warden panel on Me when Me's read is refused, with no first-day path", async () => {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
     serve({

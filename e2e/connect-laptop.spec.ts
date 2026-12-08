@@ -8,9 +8,11 @@
 // `MAPLE_LAPTOPS` (the global setup's `seedMapleLaptopProfile`), so hers is "Connect your laptop", Done once she logs a
 // laptop in; Linus, Bluebird's Admin, has none in a Team with none, so his is "Add a Laptop profile"; Ada has none in
 // a Team with Grace's, so hers is "Give yourself a Laptop profile", which wraps at 390px, for the ring round the whole
-// step (#1225). The refused reads are your-modules.test.ts's and Me.test.tsx's.
+// step (#1225) and for a click on the bottom of its box (#1264). The refused reads are your-modules.test.ts's and
+// Me.test.tsx's. Each Admin's first day is hidden (the global setup), so Me shows Your modules, and a module shows only
+// once one of its steps is Done from the Team's data (#1358).
 import type { Locator, Page } from "@playwright/test";
-import type { FirstDayBody, FirstDayPlace, FirstDayPlaceChangeBody } from "@warden/contracts";
+import type { FirstDayBody, ReadInstallationsBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
@@ -21,11 +23,9 @@ import {
   expect,
   GRACE,
   MAPLE,
-  sendAsAdmin,
   sessionToken,
   signingKey,
   test,
-  type Team,
 } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
@@ -85,32 +85,17 @@ const laptopItem = (page: Page, words: string) =>
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: words, exact: true }) });
 
-/** A place at the conversation's end with Guard started: it asks nothing more. */
-const GUARD_STARTED: FirstDayPlace = { at: { at: "end" }, asked: ["guard"], started: ["guard"] };
-
 /**
- * Saves `team`'s Admin's place with Guard started, as the conversation does when they choose it, so Guard's card shows
- * on Me: Bluebird and Maple have done none of Guard's steps, and Linus has no Device to start it, nor Emmy before her
- * laptop logs in. The place is the conversation's end, so it asks nothing more; no other test reads either Admin's
- * place.
+ * Answers the page's read of the Team's GitHub installations with one, so Guard's first step is Done and its card shows
+ * on Me: Bluebird has done none of Guard's steps (unless a Setup test linked one), and Linus has no Device to start it.
  */
-const startGuard = (team: Team) =>
-  sendAsAdmin(team, "PUT", "/api/me/first-day/place", {
-    place: GUARD_STARTED,
-  } satisfies FirstDayPlaceChangeBody);
-
-/**
- * Answers the page's read of its first day with Guard started, so Guard's card shows on Me while the saved place stays
- * as it is: other tests read Ada's.
- */
-const showGuard = (page: Page) =>
-  page.route("**/api/me/first-day", async (route) => {
+const connectGitHub = (page: Page) =>
+  page.route("**/api/github/installations", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as FirstDayBody;
     await route.fulfill({
-      response,
-      json: { ...body, place: GUARD_STARTED } satisfies FirstDayBody,
+      json: {
+        installations: [{ installation_id: 4343, linked_at: "2026-11-01T09:00:00.000Z" }],
+      } satisfies ReadInstallationsBody,
     });
   });
 
@@ -184,7 +169,6 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
   page,
   signIn,
 }) => {
-  await showGuard(page);
   await signIn(ADA, ACME);
   await page.goto("/me");
 
@@ -237,7 +221,6 @@ test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop p
   page,
   signIn,
 }) => {
-  await showGuard(page);
   await signIn(ADA, ACME);
 
   const link = stepLink(laptopItem(page, "Give yourself a Laptop profile"));
@@ -256,11 +239,36 @@ test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop p
   }
 });
 
+test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Give yourself a Laptop profile link's box and lands on Setup's Laptop profiles", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(ADA, ACME);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/me");
+
+  const item = laptopItem(page, "Give yourself a Laptop profile");
+  const link = stepLink(item);
+  await expect(link).toHaveAttribute("href", "/setup#setup-laptop-profiles");
+  // In the window's middle, clear of the closed Ask Warden strip across its bottom.
+  await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+  // At 390px the step wraps, "(optional)" on the line under the link's words, inside the link's bottom padding: a click
+  // there, 2px above the bottom of the link's box (its padding included), over "(optional)", follows the link.
+  const { lines, link: box, optional } = await ringAround(item);
+  expect(lines).toBeGreaterThan(1);
+  expect(optional.top, "(optional), inside the link's padding").toBeLessThan(box.bottom - 2);
+  const left = Math.max(box.left, optional.left);
+  const right = Math.min(box.right, optional.right);
+  expect(right).toBeGreaterThan(left);
+  await page.mouse.click((left + right) / 2, box.bottom - 2);
+  await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
+});
+
 test("Linus, Bluebird's Admin in a Team with no Laptop profile, presses Add a Laptop profile and lands on Setup's Laptop profiles (#1214)", async ({
   page,
   signIn,
 }) => {
-  await startGuard(BLUEBIRD);
+  await connectGitHub(page);
   await signIn(BLUEBIRD.admin, BLUEBIRD);
   await page.goto("/me");
 
@@ -312,14 +320,15 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   request,
   baseURL,
 }) => {
-  // Me open before her laptop logs in: once the Team's Devices answer, she has none, so the step isn't Done.
-  await startGuard(MAPLE);
+  // Me open before her laptop logs in: once the Team's Devices answer, she has none, and Maple has done none of Guard's
+  // steps, so Guard's card doesn't show: a module shows once one of its steps is Done (#1358).
   await signIn(EMMY, MAPLE);
   const devicesRead = page.waitForResponse((res) => res.url().endsWith("/api/team/devices"));
   await page.goto("/me");
   await devicesRead;
+  await expect(page.getByRole("region", { name: "Your sessions" })).toBeVisible();
+  await expect(guardCard(page)).toHaveCount(0);
   const item = laptopItem(page, "Connect your laptop");
-  await expect(item).toHaveText(/^Connect your laptop \(optional\)$/);
 
   // Her laptop logs in to Maple over HTTP, as `guard-local login` calls it, and she approves its code as /device would.
   const started = await startLogin(request, baseURL!, MAPLE);
@@ -331,7 +340,7 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   expect(approved.status()).toBe(204);
   expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
 
-  // Done is read when Me loads: the page open since shows it only on a reload.
+  // Done is read when Me loads: the page open since shows it only on a reload. Her own Device alone starts Guard's card.
   await page.reload();
   await expect(item).toHaveText(/^Connect your laptop \(optional\) Done$/);
   // Her login sent no user name, so the Device has no link: Your sessions says so rather than "connect below" (#1224).

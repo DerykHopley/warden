@@ -212,6 +212,8 @@ h1[data-focus]:focus-visible,
 .module-steps a:focus-visible,
 a.conversation-tile:focus-visible,
 .conversation-collects summary:focus-visible,
+.path-button:focus-visible,
+.path-means summary:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .email-form-home a:focus-visible,
@@ -3395,6 +3397,208 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
+/* Words a screen reader says that the page shows another way: a column step's "(done)" beside its ✓ mark. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* An Admin's first-day path (Me, #1358): the numbered column of steps and the step card. From 760px of window the
+   column sits left of the card, about 240px wide; under that, above it. Every control a 44px target; long words wrap
+   rather than push the page sideways. */
+.first-day-path {
+  max-width: 960px;
+}
+
+.path-body {
+  display: grid;
+  gap: 16px 24px;
+  align-items: start;
+}
+
+@media (min-width: 760px) {
+  .path-body {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+}
+
+.path-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.path-steps li + li {
+  margin-top: 4px;
+}
+
+/* A step in the column: its mark and title, the whole row the button. The step the card shows has the focus fill. */
+button.path-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  color: var(--fg);
+  background: none;
+  border: 1px solid transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.path-step:hover {
+  background: var(--chip);
+}
+
+button.path-step[aria-current="step"] {
+  background: var(--focus-bg);
+  border-color: var(--focus-line);
+  font-weight: 600;
+}
+
+.path-main {
+  min-width: 0;
+}
+
+.path-card {
+  max-width: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.path-kicker {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.first-day .path-card h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+}
+
+/* Step 1's trust box (story 2): each term beside its words, and above them on a phone. */
+.path-trust {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 8px;
+  padding: 12px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.path-trust div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0 12px;
+}
+
+.path-trust dt {
+  font-weight: 600;
+}
+
+.path-trust dd {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .path-trust div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.path-means {
+  margin: 12px 0 0;
+}
+
+.path-means summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: var(--radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+.path-means summary::-webkit-details-marker {
+  display: none;
+}
+
+.path-means summary::before {
+  content: "▸";
+}
+
+.path-means[open] summary::before {
+  content: "▾";
+}
+
+.path-means p {
+  margin: 0 0 8px;
+}
+
+.path-get {
+  margin: 16px 0 0;
+  padding: 8px 12px;
+  background: var(--chip);
+  border-radius: var(--radius);
+}
+
+.path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* The step's one button: a link dressed as the primary Button. 45px, a pixel over the 44px target, as the landing's
+   buttons are for Firefox's fractional boxes (#1305). */
+.path-button.primary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 18px;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.path-button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
+}
+
+.path-prevnext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.path-next {
+  margin-left: auto;
+}
+
+.path-end {
+  margin-top: 12px;
+}
+
 /* An Admin's first day (#945): Warden's conversation. A wider card: the chat across it, its log bounded and scrolling,
    the answers as big tiles under it, the quiet other ways under them. The started modules' steps are Your modules',
    under the card. */
@@ -3596,26 +3800,23 @@ button.text-button {
   overflow-wrap: anywhere;
 }
 
-/* The step the conversation is at, while it shows: the quiet focus fill. */
-.module-steps li[aria-current="step"] {
-  background: var(--focus-bg);
-  outline: 1px solid var(--focus-line);
-}
-
 /* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
    full; its 12px padding above and below keeps a target at least 44px high round the text. Focus scrolls the link into
    view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
    or "Done" line, the step's padding and the ring): the whole ring then stops above the closed Ask Warden strip at
    390px, which the page's scroll padding keeps clear of (#1248). 44px, not 32px: WebKit scrolls the inline link's
-   text into view without its 12px padding, so the margin holds that padding too (#1315). */
+   text into view without its 12px padding, so the margin holds that padding too (#1315). Positioned, so a wrapped
+   link's box paints above the step's next line and every point in it follows the link: inline, the line under it was
+   hit first, and a click on the bottom of the box missed (#1264). */
 .module-steps a {
+  position: relative;
   display: inline;
   padding: 12px 0;
   scroll-margin-bottom: 44px;
 }
 
-/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place
-   of an aria-current step's outline; the link draws none of its own (#1225). An inline link's outline is drawn round
+/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it; the link
+   draws none of its own (#1225). An inline link's outline is drawn round
    each line it sits on, its padding included, so on a step that wraps it cut through the next line and left "(optional)"
    and "Done" outside it. A browser without :has() keeps the ring on the link, from the shared rule. */
 @supports selector(:has(a:focus-visible)) {

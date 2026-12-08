@@ -340,13 +340,22 @@ describe("an Admin's Connect step, under Your sessions", () => {
     invitations: () => json(200, { invitations: [] }),
     laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     devices: () => json(200, { devices: [] }),
-    saveFirstDayPlace: (body) => json(200, body),
+    // The first-day path's start (#1358): nothing started.
+    firstDayStart: () =>
+      json(200, {
+        productAdded: false,
+        scanRun: false,
+        hasFinding: false,
+        githubConnected: false,
+        reposChosen: false,
+        invited: false,
+      }),
   };
   const firstDayAnswer = (dismissed: boolean) => () =>
     json(200, { dismissed, privacyTier: "details", place: null });
   const VERIFIED = { ...TYPED_LINK, verified: true };
 
-  /** Renders Me as an Admin with the conversation shown or hidden, the profile answer and the link given. */
+  /** Renders Me as an Admin with the first-day path shown or hidden, the profile answer and the link given. */
   async function renderAdmin(dismissed: boolean, profile: object, link: object | null = null) {
     renderMe(
       {
@@ -359,19 +368,19 @@ describe("an Admin's Connect step, under Your sessions", () => {
       "admin",
     );
     await within(await yourSessions()).findByText(/^(No sessions|Connect|Link)/);
-    if (!dismissed) await screen.findByRole("list", { name: "Conversation" });
+    if (!dismissed) await screen.findByRole("list", { name: "Your steps" });
     else await screen.findByRole("button", { name: "Show your first day again" });
   }
   const linkHeading = () => screen.queryByRole("heading", { level: 3, name: "Link your laptop" });
 
-  // The last column: whether the typed link's lines show beside it, only with the conversation hidden, as #945's did.
+  // The last column: whether the typed link's lines show beside it, only with the first day hidden, as #945's did.
   it.each<[string, boolean, object | null, boolean]>([
-    ["the conversation shown, no link", false, null, false],
-    ["the conversation hidden, no link", true, null, false],
-    ["the conversation shown, a verified link", false, VERIFIED, false],
-    ["the conversation hidden, a verified link", true, VERIFIED, false],
-    ["the conversation shown, a typed link", false, TYPED_LINK, false],
-    ["the conversation hidden, a typed link", true, TYPED_LINK, true],
+    ["the first-day path shown, no link", false, null, false],
+    ["the first day hidden, no link", true, null, false],
+    ["the first-day path shown, a verified link", false, VERIFIED, false],
+    ["the first day hidden, a verified link", true, VERIFIED, false],
+    ["the first-day path shown, a typed link", false, TYPED_LINK, false],
+    ["the first day hidden, a typed link", true, TYPED_LINK, true],
   ])(
     "shows an Admin with a profile the Connect step under Your sessions, with %s",
     async (_, dismissed, link, linkedLines) => {
@@ -389,7 +398,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     },
   );
 
-  it("tells an Admin with a profile to connect below while the conversation shows", async () => {
+  it("tells an Admin with a profile to connect below while the first-day path shows", async () => {
     await renderAdmin(false, HAS_PROFILE);
 
     expect(
@@ -416,7 +425,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
       latestReport: null,
     });
 
-    /** Renders Me as an Admin (user_1) with a profile and the conversation shown, the Devices and sessions answers given. */
+    /** Renders Me as an Admin (user_1) with a profile and the first-day path shown, the Devices and sessions answers given. */
     function renderWithDevices(devices: () => Response, mySessions = () => json(200, NOT_LINKED)) {
       renderMe(
         {
@@ -481,7 +490,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     });
   });
 
-  it("shows an Admin without a profile no Connect step and no link card while the conversation shows", async () => {
+  it("shows an Admin without a profile no Connect step and no link card while the first-day path shows", async () => {
     await renderAdmin(false, NO_PROFILE);
 
     expect(connectHeading()).not.toBeInTheDocument();
@@ -489,7 +498,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     expect(document.querySelector(".admin-link")).toBeNull();
   });
 
-  it("shows an Admin without a profile the typed-link card once the conversation is hidden, with no verified link", async () => {
+  it("shows an Admin without a profile the typed-link card once the first day is hidden, with no verified link", async () => {
     await renderAdmin(true, NO_PROFILE);
 
     expect(linkHeading()).toBeInTheDocument();

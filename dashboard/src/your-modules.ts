@@ -1,16 +1,9 @@
-// Your modules on Me (#945, the owner's preview): an Admin's started modules, apart from the conversation, so "Guard: Set
-// up" stays after the conversation moves on, ends or is hidden. A module is started once the Admin started it in the
-// conversation (the saved place's `started`) or the Team has done any of its steps. Guard's card adds a 5th step, the
-// Admin's own laptop (#1214), which the conversation doesn't walk: it isn't the Team's step, so `firstDaySteps` and
-// the saved place's steps don't have it.
-import {
-  FIRST_DAY_MODULES,
-  FirstDayPlace,
-  type FirstDayStep,
-  type Module,
-} from "@warden/contracts";
+// Your modules on Me (#945, the owner's preview): an Admin's started modules, so "Guard: Set up" stays once the first
+// day is hidden. A module is started once the Team has done any of its steps, read from the Team's data alone (#1358):
+// no saved place starts one. Guard's card adds a 5th step, the Admin's own laptop (#1214): it isn't the Team's step,
+// so `firstDaySteps` doesn't have it.
+import { FIRST_DAY_MODULES, type Module } from "@warden/contracts";
 import { firstDaySteps, type Step, type TeamStart } from "./first-day.ts";
-import { turnAt } from "./first-day-conversation.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { CONNECT_LAPTOP_ANCHOR } from "./me.ts";
 
@@ -52,7 +45,7 @@ const GIVES: Record<Module, string> = {
   vouch: "See how ready you are for an audit.",
 };
 
-/** One started module: its steps as the Team's start shows them, how many are done, and the conversation's step on it. */
+/** One started module: its steps as the Team's start shows them, and how many are done. */
 export type ModuleCard = {
   module: Module;
   name: string;
@@ -61,27 +54,17 @@ export type ModuleCard = {
   done: number;
   /** Every step but the optional ones is done. */
   setUp: boolean;
-  /** The step the conversation is on, while it shows and is on this module; else null. */
-  current: FirstDayStep | null;
 };
 
-/** The Admin's started modules, in Guard, Patch, Vouch order; none started, none. A place the script no longer has is none. */
-export function yourModules(
-  start: TeamStart,
-  savedPlace: unknown,
-  conversationShows: boolean,
-  ownLaptop: OwnLaptop,
-): ModuleCard[] {
-  const parsed = FirstDayPlace.safeParse(savedPlace);
-  const place = parsed.success ? parsed.data : null;
-  const on = place !== null && conversationShows ? turnAt(place, start).onModule : null;
+/** The Admin's started modules, in Guard, Patch, Vouch order: each with a step done; none started, none. */
+export function yourModules(start: TeamStart, ownLaptop: OwnLaptop): ModuleCard[] {
   const { cards } = firstDaySteps(start);
   return FIRST_DAY_MODULES.flatMap((module) => {
     const card = cards.find((c) => c.module === module)!;
     const { name } = card;
     const steps = module === "guard" ? [...card.steps, laptopStep(ownLaptop)] : card.steps;
     const done = steps.filter((step) => step.done).length;
-    if (done === 0 && !place?.started.includes(module)) return [];
+    if (done === 0) return [];
     return [
       {
         module,
@@ -90,7 +73,6 @@ export function yourModules(
         steps,
         done,
         setUp: steps.every((step) => step.done || step.optional),
-        current: on?.module === module ? on.current : null,
       },
     ];
   });
