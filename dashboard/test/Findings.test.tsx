@@ -12,7 +12,7 @@ import { FindingsPage } from "../src/Findings.tsx";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
-import { demoFindings, ID, PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
+import { demoFindings, finding, ID, PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
@@ -445,7 +445,11 @@ describe("selecting a Finding", () => {
     open();
     await screen.findByRole("table");
 
-    await userEvent.click(within(table()).getByText("ada-laptop"));
+    // The disk's Asset cell: a Device the Member's page doesn't name, "a Device" (#897).
+    const diskAsset = rowButton("The disk isn't encrypted")
+      .closest("tr")
+      ?.querySelector(".asset-ref");
+    await userEvent.click(diskAsset as HTMLElement);
     expect(current()).toEqual([rowButton("The disk isn't encrypted")]);
     expect(address()).toBe(`/findings?finding=${ID.disk}`);
 
@@ -757,6 +761,167 @@ describe("a Product Asset's name", () => {
 
     await userEvent.click(rowButton(MINIMIST));
     expect(productName()).toBeNull();
+  });
+});
+
+describe("a Device Asset's name (#897)", () => {
+  const DEVICE_ID = "6b1e2c3d-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+  const FINDING_ID = "de71ce00-0000-4000-8000-0000000000dd";
+  const TITLE = "Claude Code is signed in outside the Team's orgs";
+  const NAME = "Ada Lovelace's Company device";
+  // Critical and Open, so it's among Start here's cards too.
+  const onDevice = [
+    finding(FINDING_ID, {
+      asset: { kind: "device", ref: DEVICE_ID },
+      rule_id: "guard/device-login-outside-org",
+      title: TITLE,
+      severity: "critical",
+    }),
+    ...demoFindings,
+  ];
+  const adasLaptop = {
+    id: DEVICE_ID,
+    userId: "user_ada",
+    kind: "company",
+    createdAt: "2026-11-20T09:00:00.000Z",
+    lastSeenAt: null,
+    latestReport: null,
+  };
+  const devices = (listed = [adasLaptop]) => json(200, { devices: listed });
+  /** The page as a person of `role`, /api/me confirming the Team, with the Devices answered by `answer`. */
+  const openAs = (role: Role, answer?: () => Response | Promise<Response>, url = "/findings") =>
+    open(url, onDevice, { me: meIn(TEAM, role), ...(answer && { devices: answer }) }, role);
+  const assetCell = () => rowButton(TITLE).closest("tr")?.querySelector(".asset-col");
+  /** The card's Asset line: its name, and no kind word for a Device, as the table's cell. */
+  const cardAsset = () => cardOf(TITLE).querySelector(".card-asset")?.textContent;
+  /** Nowhere in the page's text: the Asset cell, the card, anything. */
+  const uuidShown = () => document.body.textContent?.includes(DEVICE_ID);
+
+  beforeEach(() => {
+    resetClerk();
+    clerk.auth.orgId = TEAM;
+    clerk.memberships = [
+      {
+        publicUserData: {
+          userId: "user_ada",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          identifier: "ada@example.com",
+        },
+      },
+    ];
+  });
+
+  it.each(["lead", "admin"] as const)(
+    "names it on a %s's page in its row and card, as text with no link and no kind word, and gives the panel the name while it's focused",
+    async (role) => {
+      const { panel } = openAs(role, () => devices(), `/findings?finding=${FINDING_ID}`);
+      await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
+      expect(assetCell()?.querySelector("a")).toBeNull();
+      expect(cardAsset()).toBe(NAME);
+      await vi.waitFor(() => expect(lastContext(panel)?.deviceName).toBe(NAME));
+      expect(uuidShown()).toBe(false);
+      expect(callsTo("/api/team/devices")).toHaveLength(1);
+
+      // Focus moved to a Finding on another Asset: the panel gets no Device name.
+      await userEvent.click(rowButton("lodash 4.17.20 has a known vulnerability"));
+      expect(lastContext(panel)?.deviceName).toBeNull();
+    },
+  );
+
+  it("says a Device while Clerk's memberships are still loading, never the person's user id, then names it", async () => {
+    const memberships = deferred<void>();
+    clerk.firstMembershipsRead = memberships.promise;
+    openAs("admin", () => devices());
+    await screen.findByRole("table");
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+    await settle();
+    expect(assetCell()?.textContent).toBe("a Device");
+    expect(cardAsset()).toBe("a Device");
+    expect(document.body.textContent).not.toContain("user_ada");
+
+    memberships.resolve();
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
+    expect(cardAsset()).toBe(NAME);
+  });
+
+  it("names the person by user id once Clerk's memberships are read without them", async () => {
+    clerk.memberships = [];
+    openAs("admin", () => devices());
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe("user_ada's Company device"));
+  });
+
+  it("never asks a Member's page for the Devices, and says a Device", async () => {
+    const { panel } = openAs("member", () => devices(), `/findings?finding=${FINDING_ID}`);
+    await screen.findByRole("table");
+    await settle();
+    expect(callsTo("/api/team/devices")).toEqual([]);
+    expect(assetCell()?.textContent).toBe("a Device");
+    expect(cardAsset()).toBe("a Device");
+    expect(lastContext(panel)?.deviceName).toBeNull();
+    expect(uuidShown()).toBe(false);
+  });
+
+  it("says a Device while the Devices are loading", async () => {
+    const late = deferred<Response>();
+    openAs("admin", () => late.promise);
+    await screen.findByRole("table");
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+    expect(assetCell()?.textContent).toBe("a Device");
+    expect(cardAsset()).toBe("a Device");
+    expect(uuidShown()).toBe(false);
+
+    late.resolve(devices());
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
+  });
+
+  it.each<[string, (() => Response) | undefined]>([
+    ["answers 403", () => json(403, { error: "Only a Lead or an Admin" })],
+    ["isn't answering", undefined],
+  ])(
+    "says a Device, with no line on the page, and asks nothing again, when GET /api/team/devices %s",
+    async (_case, answer) => {
+      openAs("lead", answer);
+      await screen.findByRole("table");
+      await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+      await settle();
+      expect(assetCell()?.textContent).toBe("a Device");
+      expect(cardAsset()).toBe("a Device");
+      expect(uuidShown()).toBe(false);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+      expect(callsTo("/api/team/devices")).toHaveLength(1);
+    },
+  );
+
+  it("says a Device for a Device the list doesn't hold (deleted since)", async () => {
+    openAs("admin", () => devices([]));
+    await screen.findByRole("table");
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+    await settle();
+    expect(assetCell()?.textContent).toBe("a Device");
+    expect(cardAsset()).toBe("a Device");
+    expect(uuidShown()).toBe(false);
+  });
+
+  it("shows the name in the detail card, as text, in the whole App", async () => {
+    clerk.auth.isSignedIn = true;
+    clerk.auth.sessionId = "sess_1";
+    clerk.orgNames = { [TEAM]: "Acme" };
+    window.history.replaceState(null, "", `/findings?finding=${FINDING_ID}`);
+    serve({
+      me: meIn(TEAM, "admin"),
+      findings: () => answer(onDevice),
+      devices: () => devices(),
+      members: () => json(200, { members: [] }),
+      proposals: () => json(200, { team: TEAM, proposals: [] }),
+    });
+    render(<App />);
+    const card = await screen.findByRole("region", { name: TITLE });
+    const asset = within(card).getByText("Asset", { selector: "dt" }).nextElementSibling;
+    await vi.waitFor(() => expect(asset?.textContent).toBe(NAME));
+    expect(within(card).queryByRole("link", { name: NAME })).toBeNull();
+    expect(card.textContent).not.toContain(DEVICE_ID);
   });
 });
 

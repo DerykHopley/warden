@@ -532,6 +532,26 @@ describe("POST /api/hook/events: the shape", () => {
     expect(await tables(team)).toEqual(nothingStored);
   });
 
+  // Only a Device sends SafeAgents checks (#1068): the Team's hook token is no Device's.
+  it("answers 204 and stores nothing for a SafeAgents check, which only the Device route takes", async () => {
+    const { team, token } = await teamWithToken("content");
+    const { app, flush } = eventsApp();
+
+    const res = await post(app, {
+      token,
+      body: event(newSession(), "SafeAgentsCheck", {
+        tool_name: "Bash",
+        safeagents_check: "flagged",
+        safeagents_reason: "atif-scan: secrets/aws-key",
+        safeagents_signals: [],
+      }),
+    });
+    flush();
+
+    expect(res).toEqual({ status: 204, retryAfter: null, text: "" });
+    expect(await tables(team)).toEqual(nothingStored);
+  });
+
   // Which events the block sends is managed-settings.test.ts's; this one is sent at the content tier only.
   it("stores a UserPromptSubmit event", async () => {
     const { team, token } = await teamWithToken();

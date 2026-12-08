@@ -2,9 +2,17 @@
 // Team's pending invitations and `revokeInvitation` revokes one, each reading every answer into the result People
 // shows; the members 409s are told apart by their code. The `InTeam` writes are sent, and the `InTeam` reads asked, only
 // once /api/me confirms the page's Team (#603, #599). What People shows for each is People.test.tsx's.
-import type { InvitationBody, LinkedPerson, PendingInvitation } from "@warden/contracts";
+import {
+  NO_SUCH_LAPTOP_PROFILE,
+  type InvitationBody,
+  type LinkedPerson,
+  type PendingClaim,
+  type PendingInvitation,
+} from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  changeMemberLaptopProfile,
+  changeMemberLaptopProfileInTeam,
   changeMemberRole,
   changeMemberRoleInTeam,
   clearPseudonymLinkInTeam,
@@ -37,6 +45,7 @@ afterEach(() => vi.unstubAllGlobals());
 const getToken = async () => "session-token" as string | null;
 const BODY = { emailAddress: "karen@example.com", role: "lead" } as const;
 const INVITATION: InvitationBody = { id: "orginv_1", ...BODY };
+const PROFILE_ID = "4f0c1a52-6f0e-4d8e-9f3a-0b6f2c9d1e11";
 
 describe("sendInvitation", () => {
   it("posts the InviteBody with the session token, and reads a 201 that parses as invited", async () => {
@@ -155,6 +164,90 @@ describe("sendInvitation", () => {
     serve({ invite: () => json(401, { error: "Not signed in" }) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "session-ended" });
   });
+
+  it("reads a 404 in the unknown profile's words as no such Laptop profile, and any other 404 as not answering (#818)", async () => {
+    serve({ invite: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }) });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "no-such-laptop-profile" });
+
+    serve({ invite: () => json(404, { error: "Not Found" }) });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "not-answering" });
+  });
+});
+
+describe("changeMemberLaptopProfile (#818)", () => {
+  it("puts { laptopProfileId } at the person's laptop-profile path with the session token, and reads a 204 as changed", async () => {
+    const sent: [string, unknown][] = [];
+    serve({
+      assignLaptopProfile: (userId, body) => {
+        sent.push([userId, body]);
+        return noContent();
+      },
+    });
+
+    expect(await changeMemberLaptopProfile(getToken, "user/b", PROFILE_ID)).toEqual({
+      kind: "changed",
+    });
+    expect(await changeMemberLaptopProfile(getToken, "user/b", null)).toEqual({ kind: "changed" });
+    expect(sent).toEqual([
+      ["user/b", { laptopProfileId: PROFILE_ID }],
+      ["user/b", { laptopProfileId: null }],
+    ]);
+    const [init] = callsTo("/api/team/members/user%2Fb/laptop-profile").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "PUT",
+      headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
+    });
+  });
+
+  it.each<[string, number, object, object]>([
+    [
+      "a 404 No such member as no such member",
+      404,
+      { error: "No such member" },
+      { kind: "no-such-member" },
+    ],
+    [
+      "a 404 in the unknown profile's words as no such Laptop profile",
+      404,
+      { error: NO_SUCH_LAPTOP_PROFILE },
+      { kind: "no-such-laptop-profile" },
+    ],
+    [
+      "a 403 with no code as not an Admin",
+      403,
+      { error: "Your Role can't do this" },
+      { kind: "not-admin" },
+    ],
+    [
+      "a 403 coded no_team as not in the Team",
+      403,
+      { error: "Choose a Team first", code: "no_team" },
+      { kind: "no-team" },
+    ],
+    [
+      "a 409 coded team_not_opened as the Team not opened",
+      409,
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
+      { kind: "team-not-opened" },
+    ],
+    ["a 409 with no code as not answering", 409, { error: "?" }, { kind: "not-answering" }],
+    [
+      "a 429 as too many, with its wait",
+      429,
+      { error: "limit" },
+      { kind: "too-many-attempts", retryAfter: 30 },
+    ],
+    ["a 500 as not answering", 500, { error: "boom" }, { kind: "not-answering" }],
+  ])("reads %s", async (_, status, body, result) => {
+    serve({
+      assignLaptopProfile: () =>
+        json(status, body, status === 429 ? { "Retry-After": "30" } : undefined),
+    });
+    expect(await changeMemberLaptopProfile(getToken, "user_b", PROFILE_ID)).toEqual(result);
+  });
 });
 
 describe("changeMemberRole's 409s, told apart by code", () => {
@@ -204,7 +297,16 @@ const PENDING: PendingInvitation = {
   invitedAt: "2026-11-28T09:00:00.000Z",
 };
 
-const LINKED: LinkedPerson = { userId: "user_b", linkedAt: "2026-11-29T09:00:00.000Z" };
+const LINKED: LinkedPerson = {
+  userId: "user_b",
+  linkedAt: "2026-11-29T09:00:00.000Z",
+  verified: true,
+};
+const CLAIM: PendingClaim = {
+  userId: "user_c",
+  claimedAt: "2026-11-30T09:00:00.000Z",
+  heldBy: "user_b",
+};
 
 describe("fetchInvitations", () => {
   it("reads a 200 that parses as the Team's pending invitations, asked with the session token", async () => {
@@ -405,6 +507,13 @@ describe("People's writes confirm the active Team first (#603)", () => {
       (t, team) => clearPseudonymLinkInTeam(t, team, "user_b"),
       { kind: "cleared" },
     ],
+    [
+      "changeMemberLaptopProfileInTeam",
+      { assignLaptopProfile: () => noContent() },
+      "/api/team/members/user_b/laptop-profile",
+      (t, team) => changeMemberLaptopProfileInTeam(t, team, "user_b", PROFILE_ID),
+      { kind: "changed" },
+    ],
   ];
 
   const writesTo = (path: string) =>
@@ -478,10 +587,10 @@ describe("People's reads confirm the active Team first (#599)", () => {
     ],
     [
       "fetchPseudonymLinksInTeam",
-      { pseudonymLinks: () => json(200, { links: [LINKED] }) },
+      { pseudonymLinks: () => json(200, { links: [LINKED], claims: [CLAIM] }) },
       "/api/team/pseudonym-links",
       fetchPseudonymLinksInTeam,
-      { kind: "links", links: [LINKED] },
+      { kind: "links", links: [LINKED], claims: [CLAIM] },
     ],
   ];
 

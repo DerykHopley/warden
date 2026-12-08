@@ -6,6 +6,8 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool } from "../src/database.ts";
 import { createLogger } from "../src/log.ts";
+import { linkVerified } from "../src/members.ts";
+import { createLaptopProfiles, takeAwayProfile } from "../src/modules/guard/laptop-profiles.ts";
 import type { Database } from "../src/schema.ts";
 import { createWithAdmin } from "../src/with-admin.ts";
 import { createWithTeam } from "../src/with-team.ts";
@@ -333,6 +335,157 @@ describe("the attack cases", () => {
   );
 });
 
+// Laptop profiles (Guard Local spec #562, story 1; #807): the store, as the routes call it, never crosses Teams.
+describe("Laptop profiles", () => {
+  const profile = {
+    name: "Contractors",
+    agents: ["claude-code" as const],
+    mode: "flag" as const,
+    allowedOrgs: ["0b5f5a52-4f43-4d1e-9a51-3c2a4b8c2d11"],
+    langfuseHost: "https://cloud.langfuse.com",
+    applicationKey: { publicKey: "pk-lf-team-a", secretKey: "sk-lf-team-a" },
+  };
+
+  it("Team B neither lists nor edits Team A's, and can't write a row in Team A's name", async () => {
+    const profiles = createLaptopProfiles({
+      withTeam: createWithTeam(app),
+      profileSecretsKey: Buffer.alloc(32, 9),
+    });
+    const created = await profiles.create(A, profile, "user_a");
+    if (created.kind !== "created")
+      throw new Error(`Team A's profile wasn't created: ${created.kind}`);
+    const { id } = created.profile;
+    const before = await profiles.list(A);
+
+    expect(await profiles.list(B)).toEqual([]);
+    expect(await profiles.edit(B, id, { ...profile, name: "Taken over" }, "user_b")).toEqual({
+      kind: "no_such_profile",
+    });
+    // The same name in Team B is no clash: the name index is per Team.
+    expect((await profiles.create(B, profile, "user_b")).kind).toBe("created");
+    await expect(
+      createWithTeam(app)(B, (tx) =>
+        sql`insert into laptop_profiles (team_id, id, name, agents, mode, allowed_orgs, langfuse_host,
+              application_key, created_by, updated_by)
+            values (${A}, gen_random_uuid(), 'Planted', '{claude-code}', 'flag', ${profile.allowedOrgs}::uuid[],
+              'https://cloud.langfuse.com', ${Buffer.alloc(64, 1)}, 'user_b', 'user_b')`.execute(
+          tx,
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await profiles.list(A)).toEqual(before);
+  });
+
+  // Story 2 (#809): who has which profile stays in its Team too.
+  it("Team B neither reads Team A's assignments nor gives Team A's profile, and can't write one in Team A's name", async () => {
+    const profiles = createLaptopProfiles({
+      withTeam: createWithTeam(app),
+      profileSecretsKey: Buffer.alloc(32, 9),
+    });
+    for (const [team, userId] of [
+      [A, "user_assigned_a"],
+      [B, "user_assigned_b"],
+    ] as const) {
+      await withTeam(team, (tx) =>
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: userId, role: "member" })
+          .execute(),
+      );
+    }
+    const created = await profiles.create(A, { ...profile, name: "Assigned" }, "user_a");
+    if (created.kind !== "created")
+      throw new Error(`Team A's profile wasn't created: ${created.kind}`);
+    const { id } = created.profile;
+    expect(await profiles.give(A, "user_assigned_a", id, "user_a")).toBe("given");
+    const before = await profiles.assignments(A);
+
+    expect(await profiles.assignments(B)).toEqual([]);
+    expect(await profiles.has(B, "user_assigned_a")).toBe(false);
+    expect(await profiles.exists(B, id)).toBe(false);
+    expect(await profiles.give(B, "user_assigned_b", id, "user_b")).toBe("no_such_profile");
+    expect(await profiles.give(B, "user_assigned_a", id, "user_b")).toBe("no_such_member");
+    expect(
+      await createWithTeam(app)(B, (tx) => takeAwayProfile(tx, "user_assigned_a", "user_b")),
+    ).toEqual({ kind: "no_such_member" });
+    await expect(
+      createWithTeam(app)(B, (tx) =>
+        sql`insert into laptop_profile_assignments (team_id, user_id, laptop_profile_id, given_by)
+            values (${A}, 'user_assigned_b', ${id}, 'user_b')`.execute(tx),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await profiles.assignments(A)).toEqual(before);
+    expect(await profiles.assignments(B)).toEqual([]);
+  });
+});
+
+// Story 7 (#804): a login's pending claim on a laptop user's pseudonym stays in its Team.
+describe("Pending claims", () => {
+  it("Team B neither reads nor changes Team A's, and can't write one in Team A's name", async () => {
+    const held = "e".repeat(64);
+    for (const [team, userId] of [
+      [A, "user_claims_holder_a"],
+      [A, "user_claimant_a"],
+      [B, "user_claimant_b"],
+    ] as const) {
+      await withTeam(team, (tx) =>
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: userId, role: "member" })
+          .execute(),
+      );
+    }
+    await withTeam(A, async (tx) => {
+      await tx
+        .insertInto("pseudonym_links")
+        .values({
+          team_id: A,
+          user_id: "user_claims_holder_a",
+          pseudonym: held,
+          linked_by: "user_claims_holder_a",
+        })
+        .execute();
+      expect(await linkVerified(tx, { team: A, userId: "user_claimant_a", pseudonym: held })).toBe(
+        "pending",
+      );
+    });
+    const claimsOf = (team: string) =>
+      withTeam(team, (tx) =>
+        tx
+          .selectFrom("pseudonym_link_claims")
+          .select(["team_id", "user_id", "pseudonym"])
+          .execute(),
+      );
+    const before = await claimsOf(A);
+    expect(before).toEqual([{ team_id: A, user_id: "user_claimant_a", pseudonym: held }]);
+
+    expect(await claimsOf(B)).toEqual([]);
+    const changed = await withTeam(B, (tx) =>
+      tx
+        .updateTable("pseudonym_link_claims")
+        .set({ pseudonym: "f".repeat(64) })
+        .executeTakeFirst(),
+    );
+    expect(changed.numUpdatedRows).toBe(0n);
+    const deleted = await withTeam(B, (tx) =>
+      tx.deleteFrom("pseudonym_link_claims").executeTakeFirst(),
+    );
+    expect(deleted.numDeletedRows).toBe(0n);
+    await expect(
+      withTeam(B, (tx) =>
+        tx
+          .insertInto("pseudonym_link_claims")
+          .values({ team_id: A, user_id: "user_claims_holder_a", pseudonym: held })
+          .execute(),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await claimsOf(A)).toEqual(before);
+  });
+});
+
 describe("withTeam", () => {
   it("rejects with the driver's error when the database can't be reached", async () => {
     const unreachable = track(
@@ -393,7 +546,14 @@ describe("withAdmin", () => {
     // test_notes was made after the migrations, by warden_migrate: its default privileges grant warden_admin nothing.
     const client = await admin.connect();
     try {
-      for (const table of ["findings", "proposals", "team_members", "role_history", "test_notes"]) {
+      for (const table of [
+        "findings",
+        "proposals",
+        "team_members",
+        "role_history",
+        "laptop_profiles",
+        "test_notes",
+      ]) {
         await client.query("begin read only");
         await client.query("select set_config('warden.team_id', $1, true)", [A]);
         await expect(client.query(`select * from ${table}`), table).rejects.toThrow(

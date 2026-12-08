@@ -3,6 +3,7 @@
 import { createPrivateKey } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_LANGFUSE_BASE_URL, type LangfuseSettings } from "./langfuse.ts";
+import { REPO_FULL_NAME } from "./repo-name.ts";
 
 /** Clerk's Frontend API host, which a publishable key carries as base64 of `<host>$`. */
 function frontendApiHost(publishableKey: string): string | undefined {
@@ -33,6 +34,13 @@ const required = z.string().refine((value) => setting(value) !== undefined, {
 });
 /** A setting that may be unset: empty or whitespace only reads as unset. */
 const optional = z.string().optional().transform(setting);
+
+/** An optional 32-byte key, given as 64 hex digits: its bytes, or undefined when it's unset or empty. */
+const optionalKey = optional
+  .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
+    message: "isn't 64 hex digits",
+  })
+  .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex")));
 
 /** A Clerk user id, as a session token's `sub` holds it. */
 const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
@@ -77,11 +85,9 @@ const Env = z.object({
     message: "isn't projects/<project>/locations/<region>/jobs/<job>",
   }),
   /** The key every Team's pseudonym key is derived from (docs/data.md, "The pseudonym"): 64 hex digits. */
-  WARDEN_PSEUDONYM_KEY: optional
-    .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
-      message: "isn't 64 hex digits",
-    })
-    .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
+  WARDEN_PSEUDONYM_KEY: optionalKey,
+  /** The key Laptop profiles' Application keys are sealed with (docs/data.md, "Laptop profiles"): 64 hex digits. */
+  WARDEN_PROFILE_SECRETS_KEY: optionalKey,
   /**
    * Who may create a new Team (#723): Clerk user ids, comma-separated. Unset or empty, nobody may: the list fails
    * closed, so invite-only doesn't rest on the Clerk Dashboard's sign-up setting alone.
@@ -170,6 +176,34 @@ function isOrigin(value: string): boolean {
   }
 }
 
+/** Where Guard Local's releases are read: the repo, and the read-only App's installation on it. */
+export type GuardLocalReleaseSettings = { owner: string; name: string; installationId: number };
+
+/**
+ * GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, read from `present` (empty values already left
+ * out): undefined with neither, the settings with both, or the variables that are missing or malformed, never their
+ * values. They come together or not at all, as an App's do.
+ */
+function readGuardLocalRelease(present: Record<string, string | undefined>): {
+  settings: GuardLocalReleaseSettings | undefined;
+  invalid: string[];
+} {
+  const repo = present.GUARD_LOCAL_RELEASE_REPO;
+  const id = present.GUARD_LOCAL_RELEASE_INSTALLATION_ID;
+  if (repo === undefined && id === undefined) return { settings: undefined, invalid: [] };
+  const match = REPO_FULL_NAME.exec(repo ?? "");
+  const installationId = /^[1-9][0-9]*$/.test(id ?? "") ? Number(id) : NaN;
+  const invalid = [
+    ...(match === null ? ["GUARD_LOCAL_RELEASE_REPO"] : []),
+    ...(Number.isSafeInteger(installationId) ? [] : ["GUARD_LOCAL_RELEASE_INSTALLATION_ID"]),
+  ];
+  const [, owner, name] = match ?? [];
+  if (invalid.length > 0 || owner === undefined || name === undefined) {
+    return { settings: undefined, invalid };
+  }
+  return { settings: { owner, name, installationId }, invalid: [] };
+}
+
 /** The dashboard's origin under `pnpm dev` (Vite's port), allowed when no origins are set off Cloud Run. */
 const LOCAL_DASHBOARD_ORIGIN = "http://localhost:5173";
 
@@ -190,8 +224,18 @@ export type Config = {
   github: GitHubAppSettings | undefined;
   /** The write GitHub App, which Fix PRs go through with a Team's write grant; unset, none can be opened. */
   githubWrite: GitHubAppSettings | undefined;
+  /**
+   * Guard Local's release repo, read through the read-only App (`github`); unset, or without that App, Guard Local's
+   * download routes answer 503.
+   */
+  guardLocalRelease: GuardLocalReleaseSettings | undefined;
   /** The pseudonym key's 32 bytes, which the hook endpoint derives each Team's key from; unset, it answers 503. */
   pseudonymKey: Buffer | undefined;
+  /**
+   * The Laptop profiles' secrets key's 32 bytes, which seal each profile's Application key; unset, creating or editing
+   * a Laptop profile answers 503 and listing them still answers.
+   */
+  profileSecretsKey: Buffer | undefined;
   /** WARDEN_JUDGE_LOCALHOST: an Admin may name a local Judge model on localhost (local development only). */
   judgeLocalhost: boolean;
   /** WARDEN_TEAM_CREATORS: the Clerk user ids who may create a new Team; empty, nobody may. */
@@ -253,10 +297,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // One of an App's settings without the others links nothing, and is a mistake to say at start, with the rest.
   const github = readGitHubApp(present, "GITHUB_APP");
   const githubWrite = readGitHubApp(present, "GITHUB_WRITE_APP");
+  const guardLocalRelease = readGuardLocalRelease(present);
   const invalid = [
     ...(parsed.error?.issues ?? []).map((issue) => String(issue.path[0])),
     ...github.invalid,
     ...githubWrite.invalid,
+    ...guardLocalRelease.invalid,
   ];
   if (!parsed.success || invalid.length > 0) throw new ConfigError([...new Set(invalid)]);
   const { data } = parsed;
@@ -279,7 +325,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     },
     github: github.settings,
     githubWrite: githubWrite.settings,
+    guardLocalRelease: guardLocalRelease.settings,
     pseudonymKey: data.WARDEN_PSEUDONYM_KEY,
+    profileSecretsKey: data.WARDEN_PROFILE_SECRETS_KEY,
     judgeLocalhost,
     teamCreators: data.WARDEN_TEAM_CREATORS,
     teamCreationLimit: data.WARDEN_TEAM_CREATION_LIMIT,
@@ -320,6 +368,17 @@ export function gitHubReaderSettings(
   if (!parsed.success) {
     throw new ConfigError([...new Set(parsed.error.issues.map((issue) => String(issue.path[0])))]);
   }
+  return parsed.data;
+}
+
+/**
+ * WARDEN_PROFILE_SECRETS_KEY's 32 bytes, read as `loadConfig` reads them, for a process that doesn't load the whole
+ * config (the demo seed): undefined when unset or empty, and ConfigError naming only the variable when it isn't 64 hex
+ * digits.
+ */
+export function profileSecretsKeyOf(env: Record<string, string | undefined>): Buffer | undefined {
+  const parsed = optionalKey.safeParse(env.WARDEN_PROFILE_SECRETS_KEY);
+  if (!parsed.success) throw new ConfigError(["WARDEN_PROFILE_SECRETS_KEY"]);
   return parsed.data;
 }
 

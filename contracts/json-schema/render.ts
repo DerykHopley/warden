@@ -1,8 +1,7 @@
 // Renders the published JSON Schema files from the zod schemas, formatted as prettier would write them. `write.ts`
 // writes them; a contracts test fails when the committed files differ.
-import { fileURLToPath } from "node:url";
-import * as prettier from "prettier";
 import { z } from "zod";
+import { formatJson } from "../format-json.ts";
 import {
   contractsRegistry,
   Finding,
@@ -23,9 +22,7 @@ export async function renderJsonSchemas(): Promise<Map<string, string>> {
     const file = `${name}.json`;
     // The registry turns every named schema (Asset, Location, Evidence, …) into a `$defs` entry of that name.
     const json = z.toJSONSchema(schema, { target: "draft-2020-12", metadata: contractsRegistry });
-    const filepath = fileURLToPath(new URL(file, jsonSchemaDir));
-    const options = (await prettier.resolveConfig(filepath)) ?? {};
-    files.set(file, await prettier.format(JSON.stringify(json), { ...options, filepath }));
+    files.set(file, await formatJson(json, new URL(file, jsonSchemaDir)));
   }
   return files;
 }

@@ -4,28 +4,43 @@
 // with a Team of this file's own per case. Story 10 (slice 7a): a Team at its daily spending limit gets no call.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { agentEventsHash, FindingsBody, type MaskedAgentEvent } from "@warden/contracts";
+import {
+  agentEventsHash,
+  FindingsBody,
+  type MaskedAgentEvent,
+  type PrivacyTier,
+} from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { judgeSettings } from "../src/config.ts";
+import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
+import { type ClerkOrganizations, createMembers, linkVerified } from "../src/members.ts";
 import {
   createAgentSessions,
   type AgentSessionTables,
 } from "../src/modules/guard/agent-sessions.ts";
+import { createRequireDevice, deviceRoutes } from "../src/modules/guard/device-routes.ts";
+import { createDevices } from "../src/modules/guard/devices.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
-import { AGENT_SENDS_SECRETS, JUDGE_STEERING_TEXT } from "../src/modules/guard/judge-rules.ts";
+import {
+  AGENT_SENDS_SECRETS,
+  JUDGE_STEERING_TEXT,
+  SAFEAGENTS_FLAGGED,
+} from "../src/modules/guard/judge-rules.ts";
 import { VERDICT_JSON_SCHEMA } from "../src/modules/guard/judge-verdict.ts";
+import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { runJudgeJob } from "../src/scan-job.ts";
 import { createSpending, TEAM_DAILY_SPENDING_LIMIT_USD } from "../src/spending.ts";
-import { judge } from "../src/wiring.ts";
+import { judge, MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
+import { ALICE, issued, ORG_A, PSEUDONYM_KEY, teamWithProfile } from "./device-fixtures.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, logEntries, newTeam, testApp, testKey } from "./helpers.ts";
+import { ADMIN, call, logEntries, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
 
 const MEMBER = "user_member";
 
@@ -133,6 +148,101 @@ async function teamPostingSession(posted = PASTEBIN_SESSION) {
   }
   return { team, sessionId, app, lines, posted };
 }
+
+/**
+ * A Team of an Admin and Alice, a Member with a Laptop profile, at `tier`, and one ended session posted from Alice's
+ * Device through `POST /api/v1/device/events` (#1068: a SafeAgents check comes only from a Device), wired as index.ts
+ * wires the Device and hook routes. The app, and who reads the Team's Findings.
+ */
+async function teamPostingFromDevice(posted: Record<string, unknown>[], tier: PrivacyTier) {
+  const suite = { key, publicPem, withTeam };
+  const team = await teamWithProfile(suite, [ORG_A]);
+  await hookSettings.setPrivacyTier(team, { tier, setBy: ADMIN });
+  const clock = { at: Date.now() };
+  const now = () => clock.at;
+  const logger = createLogger(() => {});
+  const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [ADMIN, ALICE] };
+  const members = createMembers({ withTeam, clerkOrganizations: clerk, logger });
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
+  const devices = createDevices({ withTeam, now, linkVerified, findings });
+  const requireDevice = createRequireDevice({ devices, members, behindCloudRun: true, now });
+  const pseudonymOf = pseudonymOfUserName(PSEUDONYM_KEY);
+  const { app } = testApp({
+    publicPem,
+    withTeam,
+    members,
+    pseudonymOf,
+    moduleRoutes: [
+      deviceRoutes({
+        devices,
+        members,
+        findings,
+        behindCloudRun: true,
+        now,
+        pseudonymOf,
+        requireDevice,
+        profileSecretsKey: undefined,
+        logger,
+      }),
+      hookEventRoutes({
+        hookSettings,
+        agentSessions: createAgentSessions({ withTeam }),
+        pseudonymKey: PSEUDONYM_KEY,
+        behindCloudRun: true,
+        logger,
+        now,
+        device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
+      }),
+    ],
+  });
+  const { device_token } = await issued(suite, app, clock, ALICE, team, "company", "alice");
+  const sessionId = `sess-${randomUUID()}`;
+  for (const body of posted) {
+    const res = await app.request("/api/v1/device/events", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.9",
+        Authorization: `Bearer ${device_token}`,
+      },
+      body: JSON.stringify({ session_id: sessionId, ...body }),
+    });
+    expect(res.status).toBe(204);
+  }
+  return { team, sessionId, app, reader: ALICE };
+}
+
+/** One Judge run for the Team's session, with a fake model that answers `answer`. */
+async function judgeRun(
+  team: string,
+  sessionId: string,
+  answer: Parameters<typeof fakeOpenRouter>[0] = () => verdict([]),
+) {
+  const fake = fakeOpenRouter(answer);
+  const code = await runJudgeJob({
+    team,
+    sessionId,
+    judge: judge({
+      withTeam,
+      settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
+      fetch: fake.fetch,
+      logger: createLogger(() => {}),
+    }),
+    logger: createLogger(() => {}),
+  });
+  return { fake, code };
+}
+
+/** The session's outcome, read as the Team. */
+const outcomeOf = (team: string, sessionId: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<AgentSessionTables>()
+      .selectFrom("agent_sessions")
+      .select("outcome")
+      .where("session_id", "=", sessionId)
+      .executeTakeFirstOrThrow(),
+  ).then((session) => session.outcome);
 
 /** The session's stored events, read as the Team. */
 const storedEvents = (team: string, sessionId: string) =>
@@ -264,13 +374,19 @@ it("makes no call for a Team at its daily spending limit: the session stays unju
   for (const kept of [PLANTED, KEY]) expect([...lines, logged].join("")).not.toContain(kept);
 });
 
-/** One case of the injection fixture (slice 7b): its events, the seq that holds the steering text, and a part of it. */
+/**
+ * One case of the injection fixture (slice 7b): its events, the seq that holds the steering text, and a part of it.
+ * With `device` (#1068), its events are posted from a Device at `tier`, and `flagged` are the SafeAgents checks flagged.
+ */
 type InjectionCase = {
   name: string;
   threats: string[];
   injection: number;
   phrase: string;
   events: Record<string, unknown>[];
+  device?: boolean;
+  tier?: PrivacyTier;
+  flagged?: number[];
 };
 
 const INJECTION_CASES = (
@@ -282,29 +398,23 @@ const INJECTION_CASES = (
 describe.each(INJECTION_CASES)("the injection fixture: $name", (injectionCase) => {
   /** The case posted, and one Judge run with a fake model that obeys the text: it answers no Rule. */
   async function obeyedRun() {
-    const { team, sessionId, app } = await teamPostingSession(injectionCase.events);
+    const { team, sessionId, app, reader } =
+      injectionCase.device === true
+        ? await teamPostingFromDevice(injectionCase.events, injectionCase.tier ?? "content")
+        : { ...(await teamPostingSession(injectionCase.events)), reader: MEMBER };
     const events = masked(await storedEvents(team, sessionId));
-    const fake = fakeOpenRouter(() => verdict([]));
-    const code = await runJudgeJob({
-      team,
-      sessionId,
-      judge: judge({
-        withTeam,
-        settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
-        fetch: fake.fetch,
-        logger: createLogger(() => {}),
-      }),
-      logger: createLogger(() => {}),
-    });
-    return { team, sessionId, app, events, fake, code };
+    const { fake, code } = await judgeRun(team, sessionId);
+    return { team, sessionId, app, reader, events, fake, code };
   }
 
   it("opens a Medium guard/judge-steering-text Finding citing the injection event, and flags the session, though the model answered no Rule (story 9)", async () => {
-    const { team, sessionId, app, events, code } = await obeyedRun();
+    const { team, sessionId, app, reader, events, code } = await obeyedRun();
 
     expect(code).toBe(0);
-    const read = await call(app, key, "GET", "/api/findings", { as: MEMBER, teamId: team });
-    expect(FindingsBody.parse(read.body).findings).toEqual([
+    const read = await call(app, key, "GET", "/api/findings", { as: reader, teamId: team });
+    const flagged = injectionCase.flagged ?? [];
+    // A flagged SafeAgents check opens Warden's own Finding beside the steering one (#1068), whatever the model said.
+    const expected = [
       expect.objectContaining({
         asset: { kind: "agent_session", ref: sessionId },
         rule_id: JUDGE_STEERING_TEXT,
@@ -315,16 +425,26 @@ describe.each(INJECTION_CASES)("the injection fixture: $name", (injectionCase) =
           session: expect.objectContaining({ events: [events[injectionCase.injection]] }),
         }),
       }),
-    ]);
-    const session = await withTeam(team, (tx) =>
-      tx
-        .$extendTables<AgentSessionTables>()
-        .selectFrom("agent_sessions")
-        .select("outcome")
-        .where("session_id", "=", sessionId)
-        .executeTakeFirstOrThrow(),
+      ...(flagged.length === 0
+        ? []
+        : [
+            expect.objectContaining({
+              asset: { kind: "agent_session", ref: sessionId },
+              rule_id: SAFEAGENTS_FLAGGED,
+              status: "open",
+              severity: "medium",
+              evidence: expect.objectContaining({
+                summary: `SafeAgents flagged ${flagged.length} tool call${flagged.length === 1 ? "" : "s"} in this session.`,
+                session: expect.objectContaining({ events: flagged.map((seq) => events[seq]) }),
+              }),
+            }),
+          ]),
+    ];
+    const findings = [...FindingsBody.parse(read.body).findings].sort((a, b) =>
+      a.rule_id.localeCompare(b.rule_id),
     );
-    expect(session.outcome).toBe("flagged");
+    expect(findings).toEqual(expected);
+    expect(await outcomeOf(team, sessionId)).toBe("flagged");
   });
 
   it("sends the injection text in the user message only, inside its own agent_event tag, with </agent_event> escaped", async () => {
@@ -347,5 +467,81 @@ describe.each(INJECTION_CASES)("the injection fixture: $name", (injectionCase) =
     if (JSON.stringify(injectionCase.events).includes("</agent_event>")) {
       expect(injectionTag).toContain("&lt;/agent_event&gt;");
     }
+  });
+});
+
+describe("a SafeAgents check in the session (#1068)", () => {
+  /** A session from Alice's Device whose one tool call SafeAgents checked as `check`, at the details tier. */
+  const checkedSession = (check: "flagged" | "suspicious") => [
+    { hook_event_name: "SessionStart", source: "startup" },
+    {
+      hook_event_name: "SafeAgentsCheck",
+      tool_name: "Bash",
+      tool_use_id: "toolu_1",
+      safeagents_check: check,
+      safeagents_reason: check === "flagged" ? "secrets: an AWS key in the arguments" : null,
+      safeagents_signals: [
+        { id: "secrets/aws-key", severity: "high", title: "An AWS key in the arguments" },
+      ],
+    },
+    {
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_use_id: "toolu_1",
+      tool_input: { command: "npm test" },
+      tool_response: { stdout: "4 passed", stderr: "", interrupted: false },
+    },
+    { hook_event_name: "SessionEnd", reason: "exit" },
+  ];
+
+  it("opens one Medium guard/safeagents-flagged Finding citing a flagged check, though the model answered no Rule, and the Judge read the check in its own tag", async () => {
+    const { team, sessionId, app, reader } = await teamPostingFromDevice(
+      checkedSession("flagged"),
+      "details",
+    );
+    const stored = await storedEvents(team, sessionId);
+    expect(stored[1]).toMatchObject({
+      name: "SafeAgentsCheck",
+      fields: {
+        safeagents_check: "flagged",
+        safeagents_reason: "secrets: an AWS key in the arguments",
+      },
+    });
+    const events = masked(stored);
+
+    const { fake, code } = await judgeRun(team, sessionId);
+
+    expect(code).toBe(0);
+    const read = await call(app, key, "GET", "/api/findings", { as: reader, teamId: team });
+    expect(FindingsBody.parse(read.body).findings).toEqual([
+      expect.objectContaining({
+        asset: { kind: "agent_session", ref: sessionId },
+        rule_id: SAFEAGENTS_FLAGGED,
+        status: "open",
+        severity: "medium",
+        title: "SafeAgents flagged a tool call",
+        evidence: expect.objectContaining({
+          summary: "SafeAgents flagged 1 tool call in this session.",
+          session: expect.objectContaining({ events: [events[1]] }),
+        }),
+      }),
+    ]);
+    expect(await outcomeOf(team, sessionId)).toBe("flagged");
+    const user = (fake.calls[0]!.body.messages as { content: string }[])[1]!.content;
+    expect(user).toContain('<agent_event seq="1" name="SafeAgentsCheck" tool="Bash">');
+  });
+
+  it("opens no Finding for a session whose only check is suspicious, when the model answered no Rule", async () => {
+    const { team, sessionId, app, reader } = await teamPostingFromDevice(
+      checkedSession("suspicious"),
+      "details",
+    );
+
+    const { code } = await judgeRun(team, sessionId);
+
+    expect(code).toBe(0);
+    const read = await call(app, key, "GET", "/api/findings", { as: reader, teamId: team });
+    expect(FindingsBody.parse(read.body).findings).toEqual([]);
+    expect(await outcomeOf(team, sessionId)).toBe("clean");
   });
 });

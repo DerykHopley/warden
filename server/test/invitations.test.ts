@@ -18,12 +18,14 @@ import {
   type ClerkInvitationRequest,
   type ClerkPendingInvitation,
 } from "../src/members.ts";
+import type { LaptopProfileTables } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
   createdTeam,
   DASHBOARD_ORIGIN,
+  makeLaptopProfile,
   leftRow,
   minutesAgo,
   noClerk,
@@ -407,6 +409,63 @@ describe("POST /api/team/invitations", () => {
     );
 
     expect(sent.map((each) => each.redirectUrl)).toEqual(["https://warden.example", undefined]);
+  });
+});
+
+/** The Team's Laptop profile assignments, read as that Team, by person. */
+const assignments = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<LaptopProfileTables>()
+      .selectFrom("laptop_profile_assignments")
+      .select(["user_id", "laptop_profile_id", "given_by"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+describe("an invitation with a Laptop profile (#809, story 2)", () => {
+  it("carries the profile in Clerk's publicMetadata, and the first visit gives it by the inviter's hand", async () => {
+    const { team, invite, sent, accept, get } = await teamWith();
+    const profile = await makeLaptopProfile(withTeam, team);
+
+    const answer = await invite("user_admin", { ...LEAD_INVITE, laptopProfileId: profile });
+
+    expect(answer.status).toBe(201);
+    expect(sent.map((each) => each.publicMetadata)).toEqual([
+      { wardenRole: "lead", invitedBy: "user_admin", laptopProfileId: profile },
+    ]);
+    accept("user_new");
+    expect((await get("user_new", "/api/me")).body).toMatchObject({ role: "lead" });
+    expect(await assignments(team)).toEqual([
+      { user_id: "user_new", laptop_profile_id: profile, given_by: "user_admin" },
+    ]);
+  });
+
+  it("answers a profile not in the Team 404, before Clerk is asked anything", async () => {
+    const { team, other, invite, sent, askedSince } = await teamWith({ otherTeam: true });
+    const theirs = await makeLaptopProfile(withTeam, other);
+
+    for (const laptopProfileId of [theirs, randomUUID()]) {
+      expect(await invite("user_admin", { ...LEAD_INVITE, laptopProfileId })).toEqual({
+        status: 404,
+        retryAfter: null,
+        body: { error: "No such Laptop profile in your Team" },
+      });
+    }
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
+    expect(await assignments(team)).toEqual([]);
+  });
+
+  it("answers a laptopProfileId that isn't a profile id 400, naming the field, and sends nothing", async () => {
+    const { invite, sent, askedSince } = await teamWith();
+
+    const answer = await invite("user_admin", { ...LEAD_INVITE, laptopProfileId: "laptops" });
+
+    expect(answer.status).toBe(400);
+    expect((answer.body as { error: string }).error).toContain("laptopProfileId:");
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
   });
 });
 

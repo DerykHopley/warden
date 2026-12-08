@@ -1,0 +1,241 @@
+name: Guard Local release
+
+# Guard Local's binaries (guard-local/, spec #562): a guard-local-v<version> tag builds the four targets, writes
+# SHA256SUMS over their archives and BINARY_SHA256SUMS over the binary inside each, and publishes the six files as
+# that tag's GitHub release. release.yml stays the app's deploy, and a guard-local-v* tag doesn't start it
+# (docs/research/guard-local.md, recommendation 4).
+# By hand (workflow_dispatch, once this file is on the default branch) and on a PR that changes this file or its
+# scripts, it builds and checks everything and uploads the six files as the run's artifact, publishing
+# nothing. One of its jobs runs on macOS, building both Mac targets on one runner, at about ten times a Linux minute's
+# price (recommendation 6), so nothing else starts it.
+on:
+  push:
+    tags: ["guard-local-v*"]
+  workflow_dispatch:
+  pull_request:
+    branches: [main, "spec/**"]
+    paths:
+      - .github/workflows/guard-local-release.yml
+      - guard-local/scripts/tag-version.sh
+      - guard-local/scripts/check-binary.sh
+      - guard-local/scripts/macos-smoke.sh
+      - guard-local/scripts/archive.sh
+      - guard-local/scripts/checksums.sh
+      - guard-local/scripts/release-targets.sh
+
+# A newer push to a PR replaces its older run; a tag's or a by-hand run has a group of its own and runs to the end.
+concurrency:
+  group: guard-local-release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: The tag's version is Cargo.toml's, with its changelog heading
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      # Before any build: a tag for another version fails here, naming both, and guard-local/CHANGELOG.md needs a
+      # heading for Cargo.toml's version: dated with a tag, "(unreleased)" or dated with none (a PR, or a run by hand).
+      - name: guard-local-v<version> must match guard-local/Cargo.toml and its CHANGELOG.md heading
+        id: check
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: guard-local/scripts/tag-version.sh guard-local/Cargo.toml "$TAG"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        # Static musl for Linux, one asset per arch for any distribution (recommendation 1). macOS is build-macos.
+        # `file`: what `file` says of the binary's architecture. `runs`: whether this runner can run it.
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            file: x86-64
+            runs: true
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            file: ARM aarch64
+            runs: true
+    defaults:
+      run:
+        working-directory: guard-local
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCHIVE: guard-local-${{ matrix.target }}.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (rust-toolchain.toml), with this target
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: musl-tools, whose musl-gcc builds the TLS library's C code (aws-lc-sys)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: cargo build --release (the crate's release profile)
+        run: cargo build --locked --release --target "$TARGET"
+      - name: The binary is this target's, static on Linux, and prints its version
+        env:
+          FILE_SAYS: ${{ matrix.file }}
+          RUNS: ${{ matrix.runs }}
+        run: scripts/check-binary.sh "target/$TARGET/release/guard-local" "$TARGET" "$FILE_SAYS" "$RUNS" "$VERSION"
+      - name: Archive, holding one file, guard-local
+        run: scripts/archive.sh "$TARGET"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-${{ matrix.target }}
+          path: guard-local/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # Both Mac targets in one job on one Intel Mac runner (#726): a job per target asked GitHub for two macOS runners,
+  # and a shortage of either stopped the release; then the Apple silicon pool itself ran short (the owner: "intel
+  # runner"). x86_64 builds natively, runs, and gets the smoke. arm64 is cross-built here and checked with `file`
+  # only: the Apple silicon binary is built but not smoke-tested in CI.
+  build-macos:
+    name: Build macOS (aarch64-apple-darwin, x86_64-apple-darwin)
+    needs: version
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: guard-local
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # The two Mac targets, named once here (the job's name above can't read env, so it spells them out).
+      ARM_TARGET: aarch64-apple-darwin
+      X86_TARGET: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (rust-toolchain.toml), with both Mac targets
+        run: |
+          rustup toolchain install
+          rustup target add "$ARM_TARGET" "$X86_TARGET"
+      - name: cargo build --release ${{ env.ARM_TARGET }}
+        run: cargo build --locked --release --target "$ARM_TARGET"
+      - name: cargo build --release ${{ env.X86_TARGET }}
+        run: cargo build --locked --release --target "$X86_TARGET"
+      - name: The ${{ env.X86_TARGET }} binary is x86_64 and prints its version
+        run: scripts/check-binary.sh "target/$X86_TARGET/release/guard-local" "$X86_TARGET" x86_64 true "$VERSION"
+      - name: The ${{ env.ARM_TARGET }} binary is arm64 (cross-built, not run on this Intel runner)
+        run: scripts/check-binary.sh "target/$ARM_TARGET/release/guard-local" "$ARM_TARGET" arm64 false "$VERSION"
+      # The spec's "macOS runs natively on CI's throwaway runner": a real LaunchAgent under a temporary root. Only the
+      # x86_64 binary runs here, so only it gets the smoke.
+      - name: macOS smoke on ${{ env.X86_TARGET }}, service install, status, service uninstall under a temporary root
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: scripts/macos-smoke.sh "$PWD/target/$X86_TARGET/release/guard-local"
+      - name: Archive each, holding one file, guard-local
+        env:
+          # macOS's tar would add ._guard-local beside it for any extended attributes.
+          COPYFILE_DISABLE: "1"
+        run: |
+          scripts/archive.sh "$ARM_TARGET"
+          scripts/archive.sh "$X86_TARGET"
+      # One artifact per target, as the Linux matrix uploads, so checksums downloads one archive per target.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-${{ env.ARM_TARGET }}
+          path: guard-local/guard-local-${{ env.ARM_TARGET }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-${{ env.X86_TARGET }}
+          path: guard-local/guard-local-${{ env.X86_TARGET }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  checksums:
+    name: SHA256SUMS over the archives, BINARY_SHA256SUMS over their binaries
+    # Every build job, Linux and macOS: a failed or runner-less one skips this job and publish, so a release never
+    # publishes a partial set.
+    needs: [build, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # For checksums.sh and release-targets.sh only.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: guard-local/scripts
+      # Each build job uploads its targets' archives, and this job runs only when all of them passed, so what downloads
+      # is one archive per target. A new Linux target is one matrix entry, a name in release-targets.sh (the list this
+      # step checks against, which accept-release-hashes.sh reads too), and a name in Warden's asset route.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: guard-local-*
+          path: release
+          merge-multiple: true
+      # sha256sum's own format, <64 hex><two spaces><name>, one line per target (recommendation 5). The step fails,
+      # naming it, on a file that isn't a build's archive, or a target that's missing or not one of release_targets.
+      - name: Write SHA256SUMS and BINARY_SHA256SUMS, and check them
+        working-directory: release
+        run: |
+          source "$GITHUB_WORKSPACE/guard-local/scripts/release-targets.sh"
+          "$GITHUB_WORKSPACE/guard-local/scripts/checksums.sh" "${release_targets[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-release
+          path: |
+            release/guard-local-*.tar.gz
+            release/SHA256SUMS
+            release/BINARY_SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: [version, checksums]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The only job that writes: it creates the tag's release, with the run's own token. No other secret.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: guard-local-release
+          path: release
+      - name: gh release create, with the archives, SHA256SUMS and BINARY_SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # A version with a pre-release part (0.2.0-rc.1) is published as a pre-release, never as the latest.
+          prerelease=()
+          [[ $VERSION == *-* ]] && prerelease=(--prerelease --latest=false)
+          # A re-run after a partial upload finds the release there: it uploads again, replacing what's there. Never a
+          # BINARY_SHA256SUMS that differs from this run's: its hashes may already be in Warden's accepted list, so a
+          # rebuild's different binaries need a new tag. The same file again is fine.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            if grep -qxF BINARY_SHA256SUMS <<<"$assets"; then
+              published=$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern BINARY_SHA256SUMS --output -)
+              if [[ $published != "$(<release/BINARY_SHA256SUMS)" ]]; then
+                echo "::error::$TAG already publishes a BINARY_SHA256SUMS that differs from this run's, and its hashes may already be accepted (accept-release-hashes.sh): it isn't replaced. Rebuilt binaries need a new patch version and tag."
+                exit 1
+              fi
+            fi
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              release/guard-local-*.tar.gz release/SHA256SUMS release/BINARY_SHA256SUMS
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
+              --title "Guard Local $VERSION" \
+              --notes "Guard Local $VERSION for Linux (static musl) and macOS. Check a download against SHA256SUMS, with ASSET set to the archive's file name (for example ASSET=guard-local-x86_64-unknown-linux-musl.tar.gz): awk -v a=\"\$ASSET\" '\$2==a' SHA256SUMS | sha256sum -c - (shasum -a 256 -c - on macOS). BINARY_SHA256SUMS holds the SHA-256 of the guard-local binary inside each archive: the hashes to add to Warden's accepted list with accept-release-hashes.sh. Warden accepts them only once that change has landed." \
+              release/guard-local-*.tar.gz release/SHA256SUMS release/BINARY_SHA256SUMS
+          fi

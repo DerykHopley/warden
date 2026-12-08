@@ -11,6 +11,15 @@ import { DateTime, Finding } from "./finding.ts";
 export const PrivacyTier = z.enum(["metadata", "details", "content"]);
 export type PrivacyTier = z.infer<typeof PrivacyTier>;
 
+/**
+ * An Agent session's id, as the hook endpoints take Claude Code's `session_id` and the Judge run takes it: 1 to 128 of
+ * letters, digits, `_` and `-`.
+ */
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** What a session id outside SESSION_ID_PATTERN isn't, after the name of what held it. */
+export const SESSION_ID_RULE = "isn't 1 to 128 of A-Z, a-z, 0-9, _ and -";
+
 /** `PUT /api/hook/privacy-tier`'s body: the Team's new Privacy tier. The answer is `HookSettingsBody`. */
 export const PrivacyTierBody = z.strictObject({ privacy_tier: PrivacyTier });
 export type PrivacyTierBody = z.infer<typeof PrivacyTierBody>;

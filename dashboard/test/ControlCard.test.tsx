@@ -223,6 +223,30 @@ describe("the evidence (story 3)", () => {
     ).toBeVisible();
   });
 
+  it("says a Device for a Device Asset, never its UUID (#897)", async () => {
+    const deviceId = "6b1e2c3d-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+    show({
+      evidence: {
+        ...controlDetail("1.3.3").evidence,
+        open_findings: [
+          {
+            id: "f-device",
+            rule_id: "guard/device-login-outside-org",
+            title: "Claude Code is signed in outside the Team's orgs",
+            severity: "high",
+            asset: { kind: "device", ref: deviceId },
+          },
+        ],
+      },
+    });
+    const evidence = await section("Evidence");
+    const findings = within(evidence.getByRole("list", { name: "Open Findings" }));
+    expect(findings.getByRole("link")).toHaveAccessibleName(
+      "Claude Code is signed in outside the Team's orgs High · a Device",
+    );
+    expect(evidence.queryByText(new RegExp(deviceId))).toBeNull();
+  });
+
   it("says No Open Findings. with none", async () => {
     show();
     const evidence = await section("Evidence");

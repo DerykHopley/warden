@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { jsonSchemaDir, renderJsonSchemas } from "../json-schema/render.ts";
+import { expectCommitted } from "./committed.ts";
 import { AWS_KEY } from "./secret-fixtures.ts";
 
 describe("the committed JSON Schema files", () => {
@@ -17,16 +17,7 @@ describe("the committed JSON Schema files", () => {
 
   it("match what the json-schema script writes now", async () => {
     for (const [file, content] of await renderJsonSchemas()) {
-      let committed = "";
-      try {
-        committed = readFileSync(new URL(file, jsonSchemaDir), "utf8");
-      } catch {
-        // A missing file reads as empty, so the message below names the script.
-      }
-      expect(
-        committed,
-        `json-schema/${file} is out of date: run \`pnpm --filter @warden/contracts json-schema\``,
-      ).toBe(content);
+      expectCommitted(new URL(file, jsonSchemaDir), content, `json-schema/${file}`, "json-schema");
     }
   });
 

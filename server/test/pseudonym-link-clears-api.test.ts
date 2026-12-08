@@ -345,9 +345,9 @@ describe("GET /api/team/pseudonym-links: who in the Team is linked", () => {
     expect(res.status).toBe(200);
     expect(PseudonymLinksBody.parse(res.body)).toEqual(res.body);
     expect((res.body as PseudonymLinksBody).links).toEqual([
-      { userId: ALICE, linkedAt: first },
-      { userId: ADMIN, linkedAt: tied },
-      { userId: BOB, linkedAt: tied },
+      { userId: ALICE, linkedAt: first, verified: false },
+      { userId: ADMIN, linkedAt: tied, verified: false },
+      { userId: BOB, linkedAt: tied, verified: false },
     ]);
     for (const row of stored) expect(res.text).not.toContain(row.pseudonym);
   });
