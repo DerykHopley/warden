@@ -2,9 +2,9 @@ name: Pages
 
 # The GitHub Pages site (#1356, https://derykhopley.github.io/warden/): an index, the architecture map and the two eval
 # reports rendered from their Markdown by scripts/build-pages.mjs, which fails on a missing source, a machine-local path
-# or an email address. It runs on a push to main that changes one of those files, the build script or this workflow,
-# and by hand. A failed build uploads nothing, so the last published site stays up. The github-pages environment deploys
-# from main only.
+# or an email address. It runs on a push to main that changes one of those files, the dashboard's stylesheet (where
+# the site's tokens come from), the build script, its dependencies or this workflow, and by hand. A failed build
+# uploads nothing, so the last published site stays up. The github-pages environment deploys from main only.
 on:
   push:
     branches: [main]
@@ -12,7 +12,10 @@ on:
       - docs/architecture-map.html
       - docs/eval/report.md
       - docs/eval/chat-report.md
+      - dashboard/src/styles.css
       - scripts/build-pages.mjs
+      - package.json
+      - pnpm-lock.yaml
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -39,7 +42,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      - uses: actions/configure-pages@v6
+      # No actions/configure-pages: the build uses none of its outputs (the site's base URL and path), and its call to
+      # the Pages API would need pages: read on this job.
       - name: Build and check the site
         run: node scripts/build-pages.mjs _site
       - uses: actions/upload-pages-artifact@v5
