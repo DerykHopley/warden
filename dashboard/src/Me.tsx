@@ -330,7 +330,7 @@ export function MePage({
         : old,
     );
     focusNext.current = { target: result.dismissed ? "show" : "heading", team, from };
-    // The shell reads the first day again: an Admin's header shows fewer pages while it shows (#945), and `/` lands on Me
+    // The shell reads the first day again: the header shows fewer pages while it shows (#945, #1379), and `/` lands on Me
     // while it shows, for any Role (#1337). After a show, it's the ask the shell's start waits on, so the check below
     // sends no second one.
     if (!result.dismissed) meAsked.current = true;
