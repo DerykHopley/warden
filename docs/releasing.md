@@ -18,14 +18,16 @@ the list is empty, even when a list was set on the service by hand. In another f
 comma, an email, an `org_` id), the release fails naming it, without printing the list. `WARDEN_TEAM_CREATION_LIMIT`
 and `WARDEN_DISCORD_SERVER_ID` are optional too ("[Creating a Team](people.md#creating-a-team)"): set, the revision gets each (step 4); unset or
 empty, only the Team creators list may create a Team. A value in another form fails the release, naming the
-variable. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as
-Clerk's dashboard gives it): otherwise the release fails naming it, without printing the key. Each of these fails
-after the image is pushed, before anything is migrated or deployed.
+variable. Each of these fails after the image is pushed, before anything is migrated or deployed.
+`VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as Clerk's
+dashboard gives it): otherwise the release fails naming it, without printing the key, at its first job, before the
+full lane and the image build (`scripts/release-check.sh`, #785); the deploy checks it again.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
-1. **Full lane:** every test in every browser (`full-lane.yml`, called through `workflow_call`). A red full lane
-   releases nothing.
+1. **Full lane:** first, with the five repository variables set, the publishable key's form
+   (`scripts/release-check.sh`); a malformed key fails the run here. Then every test in every browser
+   (`full-lane.yml`, called through `workflow_call`). A red full lane releases nothing.
 2. **Build** the image, then sign in to Google Cloud through Workload Identity Federation (no key) as
    `warden-deploy`, and push it to the `warden` repository as
    `europe-west1-docker.pkg.dev/<project-id>/warden/warden:<commit>`.
