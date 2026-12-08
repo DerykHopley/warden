@@ -290,7 +290,7 @@ describe("the landing page by Role", () => {
   );
 
   // The line names the Team switcher and the New Team link beside it, the ways out it gives (#878, #898, #966).
-  it("on a 409 team_not_opened, says the Team wasn't set up on Warden beside the New Team link", async () => {
+  it("on a 409 team_not_opened, says the Team wasn't set up on Warden beside the New Team link, and keeps the person signed in", async () => {
     clerk.auth.orgId = "org_clerk_only";
     serve({ me: () => json(409, TEAM_NOT_CREATED) });
     render(<App />);
@@ -303,6 +303,8 @@ describe("the landing page by Role", () => {
     expect(header().getByText("Clerk organization switcher")).toBeInTheDocument();
     expect(header().getByRole("link", { name: "New Team" })).toHaveAttribute("href", "/teams/new");
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(clerk.auth.signOut).not.toHaveBeenCalled();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
   it("keeps a page the address names: /people stays People", async () => {

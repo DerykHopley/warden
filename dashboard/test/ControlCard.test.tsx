@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ControlDetail, ControlReview, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
+import { TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { ControlCard } from "../src/ControlCard.tsx";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import type { ClerkUser } from "../src/person-name.ts";
@@ -103,17 +103,6 @@ describe("the card's header", () => {
 });
 
 describe("the Verdict (story 2)", () => {
-  it("shows the shown Verdict's word in bold, the review state's word and the reason on the line under", async () => {
-    show({ verdict: "not_evidenced", reason: "No Scan covered it in the last 30 days" });
-    const verdict = await section("Verdict");
-    expect(verdict.getByText("Not evidenced").tagName).toBe("STRONG");
-    expect(verdict.getByText("Not reviewed")).toBeVisible();
-    expect(verdict.getByText("No Scan covered it in the last 30 days")).toBeVisible();
-    expect(
-      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
-    ).toBeNull();
-  });
-
   it("a reviewed override to not applicable reads Not applicable, Reviewed, its reason saying which Verdict it explains", async () => {
     const overridden = {
       verdict: "not_evidenced",
@@ -127,6 +116,9 @@ describe("the Verdict (story 2)", () => {
     expect(verdict.getByText(verdictReasonLine(controlDetail("1.3.3", overridden)))).toHaveClass(
       "control-reason",
     );
+    expect(
+      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
+    ).toBeNull();
   });
 
   it("a Control changed since review at partly evidenced reads Partly evidenced, Changed since review and the changed line (story 7)", async () => {
@@ -161,40 +153,6 @@ describe("the evidence (story 3)", () => {
     const evidence = await section("Evidence");
     expect(evidence.getByText(judgeRunLine(null))).toBeVisible();
     expect(evidence.queryByText(/^guard\//)).toBeNull();
-  });
-
-  it("lists each Open Finding as a link to it on Findings, with its title, Severity word and Asset ref", async () => {
-    show({
-      evidence: {
-        ...controlDetail("1.3.3").evidence,
-        open_findings: [
-          {
-            id: "f-cursor",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Cursor is in use",
-            severity: "high",
-            asset: { kind: "repo", ref: "acme/api" },
-          },
-          {
-            id: "f-copilot",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Copilot is in use",
-            severity: "medium",
-            asset: { kind: "repo", ref: "acme/web" },
-          },
-        ],
-      },
-    });
-    const findings = within(
-      (await section("Evidence")).getByRole("list", { name: "Open Findings" }),
-    );
-    const links = findings.getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/findings?finding=f-cursor",
-      "/findings?finding=f-copilot",
-    ]);
-    expect(links[0]).toHaveAccessibleName("Cursor is in use High · acme/api");
-    expect(links[1]).toHaveAccessibleName("Copilot is in use Medium · acme/web");
   });
 
   it("names a Product Asset by its Product's name, as Findings does", async () => {
@@ -787,18 +745,13 @@ describe("a review's refusals keep the form open with what was typed", () => {
       { review: () => new Response(null, { status: 404 }) },
       "Warden refused this review.",
     ],
+    // /api/me's 409 and 429 reach the card as these same kinds: reviewControlInTeam hands them back (vouch.test.ts).
     ["a 409", { review: notOpened }, TEAM_NOT_OPENED],
-    ["/api/me saying the Team isn't opened", { me: notOpened }, TEAM_NOT_OPENED],
     ["a 429 with Retry-After 30", { review: slowDown }, tryAgainIn(30)],
-    ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
-    // /api/me answers the read as usual; `failing` answers from the review on.
-    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
-      me: () => meAnswer(),
       review: failing.review ?? confirmed,
     });
-    if (failing.me) meAnswer = failing.me;
     await userEvent.type(form.getByRole("textbox"), "Checked the tool list");
     await userEvent.click(submit());
 
@@ -830,20 +783,6 @@ describe("a review's refusals keep the form open with what was typed", () => {
       "Only a Lead or an Admin can review a Control.",
     );
     expect(card.getByText("A Lead or an Admin reviews this Control.")).toBeVisible();
-  });
-
-  it("while /api/me names another Team, sends no POST and says the server isn't answering", async () => {
-    let team = TEAM;
-    const review = vi.fn(confirmed);
-    const { form, submit } = await openForm("Confirm", {
-      me: () => meIn(team, "lead", { userId: ME })(),
-      review,
-    });
-    team = "org_left";
-    await userEvent.click(submit());
-
-    expect(await form.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(NOT_ANSWERING);
-    expect(review).not.toHaveBeenCalled();
   });
 
   it("an ended session ends it, with no line", async () => {

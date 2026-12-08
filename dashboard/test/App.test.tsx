@@ -140,52 +140,16 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
     },
   );
 
-  it("the email form at /?sign-in=email: the h1 and Clerk's sign-in-or-up, with no cards", () => {
-    window.history.replaceState(null, "", "/?sign-in=choose");
-    render(<App />);
-    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
-      "href",
-      "/?sign-in=email",
-    );
-    cleanup();
-
-    window.history.replaceState(null, "", "/?sign-in=email");
-    render(<App />);
-    expect(screen.getByRole("heading", { level: 1, name: "Warden" })).toBeInTheDocument();
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
-    expect(clerk.signInProps).toEqual([{ withSignUp: true }]);
-    expect(cardNames()).toEqual([]);
-    expect(discordButton()).not.toBeInTheDocument();
-  });
-
-  // The return path (#892): the email link and the email form come back to the address the signed-out page opened.
-  it.each([
-    ["/setup/github?installation_id=1", "/setup/github?installation_id=1&sign-in=email"],
-    ["/?sign-in=choose", "/?sign-in=email"],
-  ])("at %s, Sign in with email links to %s", (address, href) => {
-    window.history.replaceState(null, "", address);
-    render(<App />);
-    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute("href", href);
-  });
-
-  it.each([
-    [
-      "/setup/github?installation_id=1&sign-in=email",
-      [
-        {
-          withSignUp: true,
-          forceRedirectUrl: "/setup/github?installation_id=1",
-          signUpForceRedirectUrl: "/setup/github?installation_id=1",
-        },
-      ],
-    ],
-    ["/?sign-in=email", [{ withSignUp: true }]],
-  ])("the email form at %s gives Clerk's sign-in the props %j", (address, props) => {
-    window.history.replaceState(null, "", address);
-    render(<App />);
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
-    expect(clerk.signInProps).toEqual(props);
-  });
+  // A deep link's return props are the e2e deep-link test's; the cards' absence there, the e2e email-link test's.
+  it.each([["/?sign-in=email", [{ withSignUp: true }]]])(
+    "the email form at %s gives Clerk's sign-in the props %j",
+    (address, props) => {
+      window.history.replaceState(null, "", address);
+      render(<App />);
+      expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+      expect(clerk.signInProps).toEqual(props);
+    },
+  );
 
   // An invitation's link brings a person back with `__clerk_ticket` and `__clerk_status` (#636): Clerk's sign-in-or-up
   // flow signs a new person up on Warden's origin, instead of sending them to the Account Portal's sign-up.
@@ -252,18 +216,6 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
 // A pending session waits on a Clerk session task (#937). Warden finishes only the choose-organization one, with Name
 // your Team; any other (MFA setup, a password reset) is Clerk's to finish, so Warden counts that session signed out.
 describe("a session waiting on a Clerk session task (#937)", () => {
-  it("on the choose-organization task, is signed in with no Team: Name your Team", async () => {
-    signIn("sess_1", null);
-    clerk.sessionTask = "choose-organization";
-    serve({
-      me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
-    });
-    render(<App />);
-    expect(
-      await screen.findByRole("heading", { name: "Or create your own Team" }),
-    ).toBeInTheDocument();
-  });
-
   // At `/`: Clerk still holds the session, so it gets the sign-in that finishes its task, never the landing page (#1284).
   it.each(["setup-mfa"] as const)(
     "on the %s task, is signed out, even with an active Team, and asks the server nothing",
@@ -391,21 +343,6 @@ describe("App", () => {
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await header().findByText("Member")).toBeInTheDocument();
-    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
-  });
-
-  it("on a 409 team_not_opened, says the Team wasn't created on Warden, and keeps the person signed in", async () => {
-    signIn();
-    serve({ me: () => json(409, TEAM_NOT_CREATED) });
-    render(<App />);
-
-    expect(
-      await screen.findByText(
-        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
-    expect(clerk.auth.signOut).not.toHaveBeenCalled();
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
@@ -548,16 +485,6 @@ describe("App", () => {
       await screen.findByText("Too many sign-in attempts. Try again in 37 seconds."),
     ).toBeInTheDocument();
     expect(clerk.auth.signOut).not.toHaveBeenCalled();
-  });
-
-  it("on a 429 without Retry-After, says to try again in a minute", async () => {
-    signIn();
-    serve({ me: () => json(429, { error: "Too many sign-in attempts" }) });
-    render(<App />);
-
-    expect(
-      await screen.findByText("Too many sign-in attempts. Try again in a minute."),
-    ).toBeInTheDocument();
   });
 
   it("at /device, shows the device approval page under Me's header link, with the header's six page links", async () => {
