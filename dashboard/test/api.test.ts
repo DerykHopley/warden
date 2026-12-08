@@ -66,7 +66,8 @@ describe("callWarden", () => {
       retryAfter: 120,
     });
 
-    for (const header of [{}, { "Retry-After": "0" }, { "Retry-After": "1.5" }]) {
+    const noWait: Record<string, string>[] = [{}, { "Retry-After": "0" }, { "Retry-After": "1.5" }];
+    for (const header of noWait) {
       fetchMock.mockResolvedValueOnce(json(429, { error: "limit" }, header));
       expect(await callWarden(getToken, "/api/findings")).toEqual({
         kind: "too-many-attempts",
@@ -92,7 +93,11 @@ describe("callWarden", () => {
   });
 
   it.each<[string, () => void, () => Promise<string | null>]>([
-    ["a fetch that throws", () => fetchMock.mockRejectedValue(new TypeError("Failed to fetch")), getToken],
+    [
+      "a fetch that throws",
+      () => fetchMock.mockRejectedValue(new TypeError("Failed to fetch")),
+      getToken,
+    ],
     [
       "an aborted request",
       () => fetchMock.mockRejectedValue(new DOMException("aborted", "AbortError")),
