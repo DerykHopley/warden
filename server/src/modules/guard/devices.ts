@@ -260,7 +260,7 @@ export interface Devices {
    * their Devices with them: under the Team's Findings lock, taken first, each Open or Accepted Finding on each Device a
    * leaver holds is Fixed, the leaver as its Actor, with a reason naming the Device and that its person left the Team.
    * A poll takes the same lock first, so no Device is issued to a leaver between the read and the delete. The kept
-   * Admin's Devices (`kept`, whose row stays) are deleted under that lock, their Findings closed the same way (#1165);
+   * Admin's Devices (`keptAdmin`, whose row stays) are deleted under that lock, their Findings closed the same way (#1165);
    * when they hold none, no lock is taken.
    */
   closeLeaversDevices: CloseLeaversDevices;
@@ -700,7 +700,7 @@ export function createDevices({
       return set;
     },
 
-    async closeLeaversDevices(tx, team, leavers, kept) {
+    async closeLeaversDevices(tx, team, leavers, keptAdmin) {
       // One close per leaver, as each names its own Actor. The first takes the Findings lock before any Device is read.
       for (const leaver of leavers) {
         await findings.deviceChangeIn(tx, team, async (locked) => {
@@ -719,7 +719,7 @@ export function createDevices({
           return { change: { close } };
         });
       }
-      if (kept === undefined) return;
+      if (keptAdmin === undefined) return;
       // The kept Admin's row stays, so no cascade takes their Devices: they're deleted here, as a replace deletes one,
       // and their Findings closed in their name (#1165). The step keeps them at every People read until another Admin
       // is made, so it first looks without the Findings lock: once their Devices are gone, it takes none.
@@ -727,7 +727,7 @@ export function createDevices({
         .$extendTables<DeviceTables>()
         .selectFrom("devices")
         .select("id")
-        .where("user_id", "=", kept)
+        .where("user_id", "=", keptAdmin)
         .limit(1)
         .executeTakeFirst();
       if (holds === undefined) return;
@@ -735,12 +735,13 @@ export function createDevices({
         const deleted = await locked
           .$extendTables<DeviceTables>()
           .deleteFrom("devices")
-          .where("user_id", "=", kept)
+          .where("user_id", "=", keptAdmin)
           .returning("id")
           .execute();
+        // Sorted here, as the leaver close above sorts in SQL: Postgres can't order a DELETE's RETURNING.
         const close = {
           devices: deleted.map((row) => row.id).sort(),
-          by: kept,
+          by: keptAdmin,
           because: LEFT_THE_TEAM,
         };
         return { change: { close } };

@@ -78,7 +78,7 @@ export type HoldsLaptopProfile = (tx: Transaction<Database>, userId: string) => 
 /**
  * Closes the Findings on every Device each of `leavers` holds in `team`, inside the leave step's transaction
  * (`dropLeavers`, #1063), before their rows are locked and deleted: it takes the Team's Findings lock first, as a
- * Device report, a poll and a take-away take it before a Role row. `kept` is the departed Admin the step keeps so the
+ * Device report, a poll and a take-away take it before a Role row. `keptAdmin` is the departed Admin the step keeps so the
  * Team keeps one (threat A8): their row stays, so no cascade takes their Devices, and they're deleted here, their
  * Findings closed the same way (#1165). Built by the Guard module (ADR 0005), as the start-up file wires it.
  */
@@ -86,7 +86,7 @@ export type CloseLeaversDevices = (
   tx: Transaction<Database>,
   team: string,
   leavers: readonly string[],
-  kept?: string,
+  keptAdmin?: string,
 ) => Promise<void>;
 
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
