@@ -52,18 +52,85 @@ describe("the landing page", () => {
     }
   });
 
-  it("names the modules and Docs in its nav, each linking to the README on GitHub", () => {
-    render(<SignedOutLanding />);
+  it("names the three modules in its nav, each an in-page link to its own section, with no Docs link (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
     const nav = within(screen.getByRole("navigation", { name: "Warden" }));
-    expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "Guard",
-      "Patch",
-      "Vouch",
-      "Docs",
+    expect(
+      nav.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Guard", "#guard"],
+      ["Patch", "#patch"],
+      ["Vouch", "#vouch"],
     ]);
+    expect(screen.queryByRole("link", { name: "Docs" })).toBeNull();
     for (const link of nav.getAllByRole("link")) {
-      expect(link.getAttribute("href")).toMatch(/^https:\/\/github\.com\/DerykHopley\/warden#/);
+      const section = container.querySelector(link.getAttribute("href")!);
+      expect(section?.tagName).toBe("SECTION");
+      expect(section).toHaveAccessibleName(new RegExp(`^${link.textContent}: `));
     }
+  });
+
+  it("points See how it works at the Guard section, and no link on the page at github.com (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
+    expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
+      "href",
+      "#guard",
+    );
+    const hrefs = [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).not.toMatch(/github\.com/);
+  });
+
+  it.each([
+    [
+      "guard",
+      "Guard: how your software is made",
+      "Guard watches the AI coding agents your team works with.",
+      [
+        "Scans each Repo for risky agent configuration, such as permission skips and secrets in agent settings.",
+        "Records Claude Code sessions through an agent hook, with developers pseudonymised.",
+        "Spot-checks sessions with the Judge and raises what it finds as Findings.",
+      ],
+    ],
+    [
+      "patch",
+      "Patch: what you ship",
+      "Patch matches your Products' Dependencies against known vulnerabilities.",
+      [
+        "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
+        "Ranks each Finding by severity, and flags vulnerabilities known to be exploited.",
+        "Opens a Fix PR that upgrades the Dependency.",
+      ],
+    ],
+    [
+      "vouch",
+      "Vouch: proof for the audit",
+      "Vouch turns Findings into evidence, Control by Control.",
+      [
+        "Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.",
+        "Gives each Control a Verdict with its reason, for a Lead to confirm or override.",
+        "Answers one question on the Overview: are we ready for the audit?",
+      ],
+    ],
+  ])(
+    "explains %s in its own section: the heading, one-line summary and three bullets (#1304)",
+    (id, heading, summary, bullets) => {
+      render(<SignedOutLanding />);
+      const section = screen.getByRole("region", { name: heading });
+      expect(section).toHaveAttribute("id", id);
+      const inside = within(section);
+      expect(inside.getByRole("heading", { level: 2, name: heading })).toBeInTheDocument();
+      expect(inside.getByText(summary, { selector: "p" })).toBeInTheDocument();
+      expect(inside.getAllByRole("listitem").map((item) => item.textContent)).toEqual(bullets);
+    },
+  );
+
+  it("puts the three module sections after the totals strip, in nav order (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
+    const order = [...container.querySelectorAll("main > section")].map(
+      (section) => section.id || section.getAttribute("aria-label") || section.className,
+    );
+    expect(order.slice(-4)).toEqual(["Warden so far", "guard", "patch", "vouch"]);
   });
 
   it("shows three example Findings, one per severity, each with its word and a Default Pack Rule's id", () => {

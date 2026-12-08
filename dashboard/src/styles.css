@@ -1258,6 +1258,67 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   text-align: center;
 }
 
+/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links and See how it works jump to: rows
+   between line rules, as the totals strip, the heading (--font-head) and its one-line summary (--muted) over three
+   bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
+   heading is never under it; the section's top padding keeps the heading off the window's edge. The jump scrolls
+   smoothly, and at once under prefers-reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.landing) {
+    scroll-behavior: smooth;
+  }
+}
+
+.landing-module {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 64px;
+  padding: 48px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-module h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.landing-module-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-module ul {
+  max-width: 640px;
+  margin: 0;
+  padding-left: 1.25em;
+  line-height: 1.6;
+}
+
+.landing-module li + li {
+  margin-top: 8px;
+}
+
+.landing-module li::marker {
+  color: var(--muted);
+}
+
+@media (min-width: 1100px) {
+  .landing-module {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    padding: 64px 0;
+  }
+
+  .landing-module ul {
+    padding-top: 6px;
+  }
+}
+
 /* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
    each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
    A refused revoke's line sits under Revoke in the row message's quiet box. */
