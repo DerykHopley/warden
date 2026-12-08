@@ -5,9 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Selectable, type Transaction } from "kysely";
 import {
+  Asset,
   assetKey,
+  DoneAsset,
   ScanBody,
-  type Asset,
   type Module,
   type RuleId,
   type ScanState,
@@ -112,6 +113,9 @@ export class ScanJobStartUnknown extends Error {
 export type QueueOutcome =
   { kind: "queued"; scan: ScanBody } | { kind: "rate_limited"; retryAfterSeconds: number };
 
+/** One step of a running Scan's progress: the Repo the Job starts reading, or one it's done with. */
+export type ProgressChange = { current: Asset } | { done: DoneAsset };
+
 export interface Scans {
   /**
    * Queues one Scan, unless the Team has started SCANS_PER_HOUR in the last hour. The count and the insert run under a
@@ -138,12 +142,20 @@ export interface Scans {
    * Running clears the end and sets the start: the start reconcile already applied this Scan's id under, so a retried
    * Job reconciles under the same pair and changes nothing (ADR 0009); otherwise now, so a Scan started after an
    * attempt that reconciled nothing doesn't count as newer than the rerun. Done and failed set the end.
+   * Running also resets the progress, so a retried or rerun Job counts from the start; done and failed clear the
+   * current Repo and keep the Repos done as they stood.
    */
   move(
     team: string,
     id: string,
     state: Exclude<ScanState, "queued">,
   ): Promise<ScanBody | undefined>;
+  /**
+   * Records how far the Team's running Scan has got (#1275): sets the Repo being read, or adds one Repo done and
+   * clears the current Repo. Answers the Scan as recorded; undefined, changing nothing, for an id the Team doesn't
+   * have, a Scan that isn't running, or one past RUNNING_SCAN_LIMIT_MINUTES. Throws for a DoneAsset its schema refuses.
+   */
+  recordProgress(team: string, id: string, change: ProgressChange): Promise<ScanBody | undefined>;
 }
 
 /**
@@ -223,6 +235,7 @@ function toBody(row: Selectable<Database["scan_requests"]>): ScanBody {
     queued_at: row.queued_at.toISOString(),
     started_at: row.started_at?.toISOString() ?? null,
     ended_at: row.ended_at?.toISOString() ?? null,
+    progress: { current: row.progress_current, done: row.progress_done },
   });
 }
 
@@ -356,8 +369,10 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
                     now()
                   )`,
                   ended_at: null,
+                  progress_done: "[]",
+                  progress_current: null,
                 }
-              : { state, ended_at: sql<Date>`now()` },
+              : { state, ended_at: sql<Date>`now()`, progress_current: null },
           )
           .where("id", "=", id)
           .where("state", "in", MOVES_FROM[state])
@@ -366,6 +381,30 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
             sql<boolean>`not (state = 'failed' and started_at is not null
               and ended_at is not distinct from ${ENDED_BY_RUNNING_LIMIT})`,
           )
+          .returningAll()
+          .executeTakeFirst();
+        return row && toBody(row);
+      });
+    },
+
+    async recordProgress(team, id, change) {
+      // Parsed before the write, so a refused value names itself rather than failing toBody after it; async, so a
+      // refusal rejects the promise as a database error would.
+      const set =
+        "current" in change
+          ? { progress_current: JSON.stringify(Asset.parse(change.current)) }
+          : {
+              progress_done: sql<string>`progress_done || ${JSON.stringify([DoneAsset.parse(change.done)])}::jsonb`,
+              progress_current: null,
+            };
+      return withTeam(team, async (tx) => {
+        const row = await tx
+          .updateTable("scan_requests")
+          .set(set)
+          .where("id", "=", id)
+          .where("state", "=", "running")
+          // Past the running limit, the Scan's Job is taken for dead (endStaleRunning ends it on the next read).
+          .where("started_at", ">", sql<Date>`now() - ${RUNNING_LIMIT}`)
           .returningAll()
           .executeTakeFirst();
         return row && toBody(row);

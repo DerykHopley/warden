@@ -547,6 +547,7 @@ function listedRepo(name: string, state: "running" | "failed" | null) {
             queued_at: "2026-11-25T09:00:00.000Z",
             started_at: "2026-11-25T09:00:20.000Z",
             ended_at: state === "failed" ? "2026-11-25T09:14:00.000Z" : null,
+            progress: { current: null, done: [] },
           },
   };
 }

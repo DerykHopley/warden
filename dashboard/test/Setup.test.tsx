@@ -35,6 +35,7 @@ const scan = (state: ScanState) => ({
   queued_at: "2026-11-25T09:00:00.000Z",
   started_at: state === "queued" ? null : "2026-11-25T09:00:20.000Z",
   ended_at: state === "done" || state === "failed" ? ENDED : null,
+  progress: { current: null, done: [] },
 });
 const repo = (name: string, lastScan: ScanState | null = null) => ({
   asset: { kind: "repo", ref: `https://github.com/acme/${name}` },

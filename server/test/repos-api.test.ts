@@ -189,6 +189,50 @@ describe("GET /api/repos: each repo's last Scan (story 2)", () => {
     }
   });
 
+  it("answers a running Scan's progress in each repo's last_scan (#1302)", async () => {
+    const team = await teamWithMember();
+    await linkRepos(repoAssets, team, [repoRef("web"), repoRef("api")]);
+    const { id } = await queueScan(scans, team, "guard", [repo("web"), repo("api")]);
+    await scans.move(team, id, "running");
+    await scans.recordProgress(team, id, { current: repo("web") });
+    await scans.recordProgress(team, id, {
+      done: { asset: repo("web"), outcome: "read", found: 3 },
+    });
+    await scans.recordProgress(team, id, { current: repo("api") });
+
+    const res = await readRepos(team);
+
+    expect(res.status).toBe(200);
+    const progress = {
+      current: repo("api"),
+      done: [{ asset: repo("web"), outcome: "read", found: 3 }],
+    };
+    expect(lastScans(res.body)).toEqual([
+      [repoRef("api"), expect.objectContaining({ id, state: "running", progress })],
+      [repoRef("web"), expect.objectContaining({ id, state: "running", progress })],
+    ]);
+  });
+
+  it("never carries Team A's progress on a ref to Team B, which lists and scans the same ref (story 15)", async () => {
+    const teamA = await teamWithMember();
+    const teamB = await teamWithMember();
+    await linkRepos(repoAssets, teamA, [repoRef("shared")]);
+    await linkRepos(repoAssets, teamB, [repoRef("shared")]);
+    const scanA = await queueScan(scans, teamA, "guard", [repo("shared")]);
+    await scans.move(teamA, scanA.id, "running");
+    await scans.recordProgress(teamA, scanA.id, { current: repo("shared") });
+    const scanB = await queueScan(scans, teamB, "guard", [repo("shared")]);
+
+    const res = await readRepos(teamB);
+
+    expect(lastScans(res.body)).toEqual([
+      [
+        repoRef("shared"),
+        expect.objectContaining({ id: scanB.id, progress: { current: null, done: [] } }),
+      ],
+    ]);
+  });
+
   it("answers last_scan: null for each repo when Guard's routes are built without scans", async () => {
     const team = await teamWithMember();
     await linkRepos(repoAssets, team, [repoRef("web")]);

@@ -509,6 +509,31 @@ describe("GET /api/scans/:id: any person in the Team reads a Scan", () => {
       body: { error: "No such Scan" },
     });
   });
+
+  it("answers a Member a running Scan's progress, and Team B 404 for it (#1302, story 15)", async () => {
+    const teamA = await newTeam();
+    const teamB = await newTeam();
+    const scans = createScans({ withTeam });
+    const { app } = scanApp({ startScanJob: fakeStarter().start });
+    const { id } = (await start(app, teamA, { module: "guard", assets: [repo(1), repo(2)] })).body;
+    await scans.move(teamA, id, "running");
+    await scans.recordProgress(teamA, id, {
+      done: { asset: repo(1), outcome: "partial", found: 1 },
+    });
+    await scans.recordProgress(teamA, id, { current: repo(2) });
+
+    const res = await read(app, teamA, id);
+
+    expect(res.status).toBe(200);
+    expect(ScanBody.parse(res.body).progress).toEqual({
+      current: repo(2),
+      done: [{ asset: repo(1), outcome: "partial", found: 1 }],
+    });
+    expect(await read(app, teamB, id)).toMatchObject({
+      status: 404,
+      body: { error: "No such Scan" },
+    });
+  });
 });
 
 describe("Scans.lastFor: each Asset's newest Scan of a module (story 2)", () => {
