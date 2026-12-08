@@ -107,7 +107,7 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
  * their place on screen (#1291): before the module links under 640px, where those take a line of their own under them,
  * and after them from 640px, where they sit at the bar's end. CSS `order` would move them on screen but not in Tab.
  */
-function AccountLinks({ shown }: { shown: "under-640" | "from-640" }) {
+function AccountLinks({ shown }: { shown: "landing-account-narrow" | "landing-account-wide" }) {
   return (
     <div className={`landing-account ${shown}`}>
       <a className="landing-button" href={SIGN_IN_CHOICE}>
@@ -141,7 +141,7 @@ export function SignedOutLanding() {
           </svg>
           Warden
         </span>
-        <AccountLinks shown="under-640" />
+        <AccountLinks shown="landing-account-narrow" />
         <nav className="landing-modules" aria-label="Warden">
           {MODULES.map(({ id, name }) => (
             <a key={id} href={`#${id}`}>
@@ -149,7 +149,7 @@ export function SignedOutLanding() {
             </a>
           ))}
         </nav>
-        <AccountLinks shown="from-640" />
+        <AccountLinks shown="landing-account-wide" />
       </header>
       <main>
         <section className="landing-hero">

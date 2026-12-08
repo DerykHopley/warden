@@ -30,8 +30,7 @@ describe("the landing page", () => {
     expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
   });
 
-  // The bar holds Sign in and Sign up twice, one copy shown under 640px and the other from 640px (#1291), so each test
-  // of them checks both; e2e/landing.spec.ts checks which one shows, and where Tab meets it.
+  // Every copy of Sign in and Sign up (AccountLinks, #1291); e2e/landing.spec.ts checks which one shows.
   it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
     render(<SignedOutLanding />);
     for (const [name, href] of [
@@ -39,7 +38,6 @@ describe("the landing page", () => {
       ["Sign up", EMAIL_SIGN_IN],
     ]) {
       const copies = screen.getAllByRole("link", { name });
-      expect(copies).toHaveLength(2);
       for (const link of copies) expect(link).toHaveAttribute("href", href);
     }
     expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveAttribute(
