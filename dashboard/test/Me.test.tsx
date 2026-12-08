@@ -86,7 +86,7 @@ const NOTHING_STARTED_ROUTES: Routes = {
  * for every Role always, as the page's own read says whether the path shows.
  */
 function MeInShell(props: PageProps) {
-  const { forPath, refresh } = useFirstDayStart(
+  const { forPath, refresh, answers } = useFirstDayStart(
     props.getToken,
     props.me.team,
     true,
@@ -99,7 +99,14 @@ function MeInShell(props: PageProps) {
     spy?.();
     refresh();
   }, [spy, refresh]);
-  return <MePage {...props} firstDayStart={forPath} refreshStart={refreshStart} />;
+  return (
+    <MePage
+      {...props}
+      firstDayStart={forPath}
+      firstDayStartAnswers={answers}
+      refreshStart={refreshStart}
+    />
+  );
 }
 
 /** A Team that has run a Scan and nothing else: a Member's or a Lead's path opens at step 2, Link your laptop. */
@@ -1408,14 +1415,102 @@ describe("an Admin's Scan step (#1390)", () => {
       expect(props.refreshStart).toHaveBeenCalledTimes(1);
     });
 
+    // Bug slice 8c (#1395): after a Scan that ended done, the link waits only for the start read asked at its end.
+    type StartRoute = NonNullable<Routes["firstDayStart"]>;
+    /** GET /api/me/first-day/start answering each of `answers` in turn, then the last again. */
+    const startThrough = (...answers: Routes["firstDayStart"][]): StartRoute => {
+      let reads = 0;
+      return () => answers[Math.min(reads++, answers.length - 1)]!();
+    };
+    const REFUSED: StartRoute = () => json(500, { error: "boom" });
+    const NOT_ANSWERED_YET: StartRoute = () => new Promise<Response>(() => {});
+    const kicker = () => stepCard().querySelector(".path-kicker");
+    /** Runs the Scan under way on step 3 to its end, done. */
+    const scanEndsDone = async () => {
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(scanLink()).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+    };
+
     it("keeps Scan now on Setup hidden beside a Scan that ended done, until the start says step 3 is Done", async () => {
-      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, DONE) });
+      // The start read asked at the Scan's end hasn't answered: an answer saying no Scan has run brings the link back
+      // (#1395, below).
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, NOT_ANSWERED_YET),
+        repos: reposThrough(RUNNING, DONE),
+      });
       await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
       await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
       expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
       expect(scanLink()).not.toBeInTheDocument();
+    });
+
+    it("brings back Scan now on Setup beside a Scan that ended done once the start read asked at its end is refused", async () => {
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, REFUSED),
+        repos: reposThrough(RUNNING, DONE),
+      });
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(status()).toHaveTextContent("Scan done.");
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("brings back Scan now on Setup once a second refused start answers, the first refused before the Scan ended", async () => {
+      renderMe("admin", { firstDayStart: REFUSED, repos: reposThrough(RUNNING, DONE) });
+      // A refused start is nothing started: the path opens at step 1, and the person goes to step 3.
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      const step = await vi.waitFor(() => columnStep("Run your first Scan"));
+      act(() => step.click());
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(status()).toHaveTextContent("Scan done.");
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("brings back Scan now on Setup under the panel once the start read asked at the Scan's end says no Scan has run", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, DONE) });
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(before(status(), scanLink()!)).toBe(true);
+      expect(within(stepCard()).getByRole("heading", { level: 3 })).toHaveTextContent(
+        "Run your first Scan",
+      );
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("turns step 3 Done with See your Findings once the start read asked at the Scan's end says a Scan has run, never showing Scan now on Setup between", async () => {
+      const second = deferred<Response>();
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, () => second.promise),
+        repos: reposThrough(RUNNING, DONE),
+        guardCoverage: () => json(200, COVERAGE),
+      });
+      await scanEndsDone();
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(2));
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+
+      second.resolve(
+        json(200, { ...START, githubConnected: true, reposChosen: true, scanRun: true }),
+      );
+      await vi.waitFor(() =>
+        expect(within(stepCard()).getByRole("link", { name: "See your Findings" })).toHaveAttribute(
+          "href",
+          "/findings",
+        ),
+      );
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(status()).toHaveTextContent("Scan done.");
     });
   });
 });
