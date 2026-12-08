@@ -213,6 +213,7 @@ a.conversation-tile:focus-visible,
 .conversation-collects summary:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
+.email-form-home a:focus-visible,
 .first-day h2:focus-visible,
 .first-day h3:focus-visible,
 .device-approved:focus-visible,
@@ -991,6 +992,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   min-height: 44px;
   color: var(--accent);
   border-radius: var(--radius);
+}
+
+/* The email form's h1, the Warden mark, is its way back to `/` (#1292): the heading's own look, underlined on hover,
+   a 44px target with the focus ring. */
+.email-form-home a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.email-form-home a:hover {
+  text-decoration: underline;
 }
 
 .discord-sign-in {
