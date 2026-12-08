@@ -730,7 +730,7 @@ function RepoList({
     return () => clearTimeout(next);
   }, [underWay, list.result, refresh]);
 
-  // A Scan that ends may add Findings to an Admin's first-day header (#945), so the shell reads its start again.
+  // A Scan that ends may move an Admin's first-day path on (spec #1275), so the shell reads its start again.
   const wasUnderWay = useRef(false);
   useEffect(() => {
     if (wasUnderWay.current && !underWay) refreshStart?.();

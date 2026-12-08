@@ -141,6 +141,16 @@ export function pageReached(
   return reached.some((step) => step.page === page);
 }
 
+/**
+ * Whether an Admin's header shows `page` while their first day shows, over the start read (null until it answers):
+ * the pages their path has reached (`pageReached`), and Findings once the Team has one, as a Spot run's Finding can
+ * come before any Scan (#951).
+ */
+export function adminHeaderShows(page: string, start: FirstDayStartBody | null): boolean {
+  if (page === FINDINGS && start?.hasFinding === true) return true;
+  return pageReached(page, start === null ? null : firstDayPath("admin", start), true);
+}
+
 /** The steps before and after `id`, or null at either end. Looking at a step changes nothing on the path. */
 export function stepsBeside(
   path: FirstDayPath,

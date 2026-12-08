@@ -692,7 +692,6 @@ const noMembers: Members = {
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
-  setFirstDayPlace: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,

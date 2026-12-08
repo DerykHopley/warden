@@ -237,8 +237,10 @@ describe("MeBody.firstVisit (People spec #561, story 6)", () => {
 
 describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7)", () => {
   it("accepts whether the section is dismissed, with the Team's Privacy tier", () => {
-    const body = { dismissed: false, privacyTier: "details", place: null };
+    const body = { dismissed: false, privacyTier: "details" };
     expect(FirstDayBody.parse(body)).toEqual(body);
+    // An answer from before the place went (spec #1275) still reads: the key it no longer has is dropped.
+    expect(FirstDayBody.parse({ ...body, place: null })).toEqual(body);
   });
 
   it("refuses a Privacy tier outside the three", () => {

@@ -208,10 +208,7 @@ h1[data-focus]:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .connect-step a:focus-visible,
-.conversation-pages a:focus-visible,
 .module-steps a:focus-visible,
-a.conversation-tile:focus-visible,
-.conversation-collects summary:focus-visible,
 .path-button:focus-visible,
 .path-means summary:focus-visible,
 .install-card-link a:focus-visible,
@@ -3599,103 +3596,13 @@ button.path-step[aria-current="step"] {
   margin-top: 12px;
 }
 
-/* An Admin's first day (#945): Warden's conversation. A wider card: the chat across it, its log bounded and scrolling,
-   the answers as big tiles under it, the quiet other ways under them. The started modules' steps are Your modules',
-   under the card. */
-.first-day.conversation {
-  max-width: 1040px;
-}
-
-.conversation-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-bottom: 12px;
-}
-
-.conversation-head h2 {
-  margin: 0 auto 0 0;
-}
-
-.conversation-chat {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-
-/* The log keeps the card's surface, so each Chat message keeps its own look: Warden's on --bg, the person's on --chip. */
-.conversation-log {
-  max-height: min(60vh, 560px);
-  overflow-y: auto;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.conversation-pages {
-  margin: 8px 0 0;
-  padding-left: 20px;
-}
-
-.conversation-pages li + li {
-  margin-top: 4px;
-}
-
-.conversation-pages a,
+/* A Module's step on Your modules (#945): a link in the accent colour. */
 .module-steps a {
   color: var(--accent);
   border-radius: var(--radius);
 }
 
-.conversation-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-
-/* A choice tile: a button, or a link for Take me there, dressed alike. */
-.conversation-tile {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 120px;
-  padding: 20px;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-family: var(--font-head);
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.25;
-  text-align: left;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.conversation-tile:hover:not([aria-disabled="true"]) {
-  background: var(--focus-bg);
-  border-color: var(--focus-line);
-}
-
-@container app-column (max-width: 639px) {
-  .conversation-tile {
-    min-height: 72px;
-    font-size: 1.125rem;
-  }
-}
-
-.conversation-besides {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 4px;
-  font-size: 0.875rem;
-}
-
-/* A quiet action that reads as a link: Start over, and the conversation's other ways. */
+/* A quiet action that reads as a link: the first-day path's Previous, Next and show every page. */
 button.text-button {
   padding: 0 8px;
   color: var(--accent);
@@ -3710,35 +3617,6 @@ button.text-button {
    under another on a phone. */
 .your-modules {
   margin-top: 32px;
-}
-
-/* While an Admin's first day shows, the conversation and Your modules share Me's full width: from 1100px of column,
-   Your modules is a column of its own beside the chat (300 to 360px, its cards one under another); under that, it
-   stacks under the conversation, its cards in a row. */
-.first-day-layout {
-  display: grid;
-  gap: 32px;
-}
-
-.first-day-layout .first-day.conversation {
-  max-width: none;
-  min-width: 0;
-}
-
-.first-day-layout .your-modules {
-  margin-top: 0;
-  min-width: 0;
-}
-
-@container app-column (min-width: 1100px) {
-  .first-day-layout.has-modules {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
-    align-items: start;
-  }
-
-  .first-day-layout .module-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .your-modules h2 {
@@ -3852,33 +3730,6 @@ button.text-button {
   color: var(--surface);
   background: var(--ok);
   border-color: var(--ok);
-}
-
-.conversation-collects {
-  margin-top: 16px;
-}
-
-.conversation-collects summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  color: var(--muted);
-  border-radius: var(--radius);
-  cursor: pointer;
-  list-style: none;
-}
-
-.conversation-collects summary::-webkit-details-marker {
-  display: none;
-}
-
-.conversation-collects summary::before {
-  content: "▸";
-}
-
-.conversation-collects[open] summary::before {
-  content: "▾";
 }
 
 .first-day-end {

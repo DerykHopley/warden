@@ -116,10 +116,10 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
   if (day.kind !== "first-day") return day;
   if (link.kind !== "link") return link;
   if (profile.kind !== "laptop-profile") return profile;
-  const { dismissed, privacyTier, place } = day;
+  const { dismissed, privacyTier } = day;
   return {
     kind: "page",
-    firstDay: { dismissed, privacyTier, place },
+    firstDay: { dismissed, privacyTier },
     link: link.link,
     hasLaptopProfile: profile.hasLaptopProfile,
   };

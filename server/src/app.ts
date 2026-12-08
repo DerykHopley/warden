@@ -6,7 +6,6 @@ import {
   AcceptBody,
   atLeast,
   FirstDayChangeBody,
-  FirstDayPlaceChangeBody,
   InviteBody,
   MarkMovedBody,
   NO_SUCH_LAPTOP_PROFILE,
@@ -380,7 +379,6 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     return c.json({
       dismissed: firstDay.dismissed,
       privacyTier: await deps.privacyTierOf(team),
-      place: firstDay.place,
     } satisfies FirstDayBody);
   });
 
@@ -399,11 +397,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     });
     // The leave step dropped them while their session token still holds the Team.
     if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
-    return c.json({
-      dismissed: result.dismissed,
-      privacyTier,
-      place: result.place,
-    } satisfies FirstDayBody);
+    return c.json({ dismissed: result.dismissed, privacyTier } satisfies FirstDayBody);
   });
 
   // Each check every Role's first day needs (`FirstDayStartBody`, #1336). A Member already reads each fact through the
@@ -411,24 +405,6 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   app.get("/api/me/first-day/start", requireRole("member"), async (c) =>
     c.json((await deps.firstDayStartOf(c.get("team"))) satisfies FirstDayStartBody),
   );
-
-  // An Admin saves their own place in their first day (#945), so they carry on where they left off. Only an Admin's
-  // first day has the conversation. The person is always the session's: the body holds the place and nothing else,
-  // and only a place the first day's script has.
-  app.put("/api/me/first-day/place", requireRole("admin"), async (c) => {
-    // A body that isn't JSON parses as undefined, which the schema refuses like a missing place.
-    const parsed = FirstDayPlaceChangeBody.safeParse(await c.req.json().catch(() => undefined));
-    if (!parsed.success)
-      return c.json({ error: "Send JSON with a place the conversation has" }, 400);
-    const result = await deps.members.setFirstDayPlace({
-      team: c.get("team"),
-      userId: c.get("session").userId,
-      place: parsed.data.place,
-    });
-    // The leave step dropped them while their session token still holds the Team.
-    if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
-    return c.json({ place: result.place } satisfies FirstDayPlaceChangeBody);
-  });
 
   // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team
   // and the person are always the session's. Only the pseudonym reaches the members module: the user name is never

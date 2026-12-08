@@ -252,8 +252,8 @@ test.describe("Name your Team (spec #845)", () => {
       await expectMeOf(page, baseURL!, "Ruth's first-day Team");
       const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
       const links = pages.getByRole("link");
-      // A new Team has no Product and no Scan yet.
-      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      // A new Team's path is at step 1, Connect GitHub on Setup (spec #1275, story 5).
+      await expect(links).toHaveText(["Setup", "Me"]);
 
       // Spec #1275's story 6 (#1358): show every page hides the path, focus on Show your first day again.
       const { firstDay } = firstDayPath(page);
@@ -268,7 +268,7 @@ test.describe("Name your Team (spec #845)", () => {
       await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
 
       await showAgain.click();
-      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      await expect(links).toHaveText(["Setup", "Me"]);
       await expectFirstDayStart(page);
       await expect(page.getByRole("heading", { level: 2, name: "Your first day" })).toBeFocused();
     },
@@ -283,14 +283,11 @@ test.describe("Name your Team (spec #845)", () => {
       await page.goto("/");
       await create(page, "Ruth's first-day Team");
       await expectMeOf(page, baseURL!, "Ruth's first-day Team");
-      // Looking at a step is never stored: no place saved, and nothing but reads of the first day.
+      // Looking at a step is never stored: nothing but reads of the first day.
       const sent: string[] = [];
       page.on("request", (request) => {
         const { pathname } = new URL(request.url());
-        if (
-          pathname === "/api/me/first-day/place" ||
-          (pathname === "/api/me/first-day" && request.method() !== "GET")
-        ) {
+        if (pathname === "/api/me/first-day" && request.method() !== "GET") {
           sent.push(`${request.method()} ${pathname}`);
         }
       });

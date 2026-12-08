@@ -13,7 +13,10 @@ type StartResult = { kind: "start"; start: HeaderStart } | { kind: "off" } | Ref
 export type FirstDayStart = {
   /** The start as read; null until it answers, while it isn't read, and when it's refused. */
   read: HeaderStart | null;
-  /** Refused, not answering, or answered the session ended (the shell then signs the person out). */
+  /**
+   * Refused (by the server or the Team check), not answering, answered in a shape it doesn't know, or answered the
+   * session ended (the shell then signs the person out). The header then shows every page.
+   */
   refused: boolean;
   /**
    * The start Me's path opens on: null until it answers and while it isn't read, so the path never opens at a step it

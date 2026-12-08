@@ -1,6 +1,6 @@
 // An Admin's first day by module (#945): each step's link, and whether it's done, read from the Team's data the way a
 // Level is. No step waits on another. How Me shows them is Me.test.tsx's; the header's pages, AppShell.test.tsx's.
-import { FIRST_DAY_MODULES, FIRST_DAY_STEPS, type OverviewBody } from "@warden/contracts";
+import { FIRST_DAY_MODULES, type OverviewBody } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   firstDaySteps,
@@ -30,12 +30,11 @@ const steps = (start: TeamStart) => {
 };
 
 describe("firstDaySteps", () => {
-  it("gives a new Team each module's steps, by the conversation's step ids, every step a link and none done", () => {
+  it("gives a new Team each module's steps, by their ids, every step a link and none done", () => {
     const { cards, invite } = firstDaySteps(NOTHING);
 
-    // The first day's script names each step by these ids (FIRST_DAY_STEPS); a step missing here isn't one it can
-    // reach. Patch shows one of GitHub's two steps, or neither, by how far the Team is, so across those starts it
-    // shows each of its own.
+    // Each module's step ids, in order. Patch shows one of GitHub's two steps, or neither, by how far the Team is, so
+    // across those starts it shows each of its own.
     const idsAcross = (...starts: Partial<TeamStart>[]) =>
       Object.fromEntries(
         FIRST_DAY_MODULES.map((module) => [
@@ -54,11 +53,11 @@ describe("firstDaySteps", () => {
       );
     expect(
       idsAcross({}, { githubConnected: true }, { githubConnected: true, reposChosen: true }),
-    ).toEqual(
-      Object.fromEntries(
-        Object.entries(FIRST_DAY_STEPS).map(([module, ids]) => [module, [...ids].sort()]),
-      ),
-    );
+    ).toEqual({
+      guard: ["agent-hook", "choose-repos", "connect-github", "first-scan"],
+      patch: ["add-product", "choose-repos", "connect-github", "product-findings"],
+      vouch: ["audit-ready", "catalogue"],
+    });
     expect(
       cards.map((card) => card.steps.map(({ words, href, optional }) => [words, href, optional])),
     ).toEqual([
@@ -317,20 +316,22 @@ describe("readHeaderStart", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
+  // Refused, never nothing started: the header then shows every page (#1360), and Me's path opens at step 1
+  // (useFirstDayStart's forPath).
   it.each([
     ["refused", () => json(500, {})],
     ["answered in a shape it doesn't know", () => json(200, { productAdded: "yes" })],
-  ])("counts a read that's %s as not started", async (_, firstDayStart) => {
+    ["refused as no Team", () => json(403, { error: "No team" })],
+    [
+      "not answered",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("answers not-answering for a read that's %s", async (_, firstDayStart) => {
     serve({ firstDayStart });
 
-    expect(await readHeaderStart(getToken)).toEqual({
-      productAdded: false,
-      scanRun: false,
-      hasFinding: false,
-      githubConnected: false,
-      reposChosen: false,
-      invited: false,
-    });
+    expect(await readHeaderStart(getToken)).toEqual({ kind: "not-answering" });
   });
 
   it("answers session-ended when its session ended", async () => {

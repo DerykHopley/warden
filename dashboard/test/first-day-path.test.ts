@@ -1,9 +1,11 @@
 // Every Role's first day as one path (spec #1275, slice 5b, #1337): its numbered steps, each step's done-check read
 // from the start read, the current step, the step Me opens at, and the header pages the path has reached. How Me shows
-// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's.
+// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's; which pages an Admin's header
+// shows over the start read is here too (adminHeaderShows).
 import type { FirstDayStartBody, Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  adminHeaderShows,
   firstDayPath,
   pageReached,
   stepsBeside,
@@ -332,6 +334,24 @@ describe("pageReached", () => {
     ["a hidden first day before the start is read", null, false, EVERY_PAGE],
   ])("%s", (_who, path, firstDayShown, reached) => {
     expect(PAGES.filter((page) => pageReached(page, path, firstDayShown))).toEqual(reached);
+  });
+});
+
+// The pages the path reaches are pageReached's (above); here, what the header adds to them.
+describe("adminHeaderShows", () => {
+  const PAGES = ["/findings", "/overview", "/products", "/people", "/setup", "/me"];
+
+  it.each<[string, FirstDayStartBody | null, string[]]>([
+    ["the start isn't read yet", null, ["/me"]],
+    ["a new Team's Admin, with no Finding", NOTHING, ["/setup", "/me"]],
+    // #951: a Spot run's Finding, before any Scan, keeps the Findings link the path hasn't reached yet.
+    [
+      "an Admin whose Team's only Finding came from a Spot run",
+      start({ hasFinding: true }),
+      ["/findings", "/setup", "/me"],
+    ],
+  ])("%s", (_who, read, shown) => {
+    expect(PAGES.filter((page) => adminHeaderShows(page, read))).toEqual(shown);
   });
 });
 

@@ -983,7 +983,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     const { members, list } = leaveCheck(inClerk);
     expect(
       await members.setFirstDayDismissed({ team, userId: "user_gone", dismissed: true }),
-    ).toEqual({ kind: "set", dismissed: true, place: null });
+    ).toEqual({ kind: "set", dismissed: true });
 
     inClerk.delete("user_gone");
     expect(ids(await list(team, "user_admin"))).toEqual(["user_admin"]);
@@ -1001,7 +1001,6 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     expect(await members.firstDay(team, "user_gone")).toEqual({
       kind: "in_team",
       dismissed: false,
-      place: null,
     });
     expect(await firstDays(team)).toEqual([
       { user_id: "user_gone", lands_on_me: false, dismissed_at: null },
