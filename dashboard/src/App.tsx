@@ -231,6 +231,7 @@ const PAGES: (Page & {
  * established rule would never trim a Team that always has a second person. With no Role yet, Me only.
  */
 function firstDayHeaderShows(page: string, role: Role | null, start: HeaderStart | null): boolean {
+  if (role === null) return page === ME_PAGE;
   if (role === "member" || role === "lead") {
     return pageReached(page, start === null ? null : firstDayPath(role, start), true);
   }

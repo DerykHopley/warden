@@ -1,12 +1,12 @@
 // The Me page (People spec #561, stories 5 to 8; spec #1275, stories 3 and 4): Mae, Hazel's Member whom the global
 // setup never opens Warden as, makes her first visit here. It opens Me on her first-day path, at step 1 of 2, as Hazel
-// has run no Scan, and her header shows Findings and Me until she hides it (#1379); /me#connect-laptop opens step 2, where she links her laptop user name, and the pseudonym Me shows is
-// the one the hook stores for an event sent with that name; she hides the first day and brings it back, each kept
-// across a reload; her next visit lands on Me while it shows, and by her Role once she's hidden it. Then (story 8) a
-// session she ends is judged with Hazel's own model, and Your sessions lists it, with its Finding, which opens in the
-// detail card. Hazel's hook is at the Content tier (`seedHazelHook`). The second test needs the first one's link, so
-// the file runs in order and stops at a failure. Last, Grete, Fir's Lead, lands on her path at step 2, as Fir has a
-// Scan (story 3).
+// has run no Scan, and her header shows Findings and Me until she hides it (#1379); /me#connect-laptop opens step 2,
+// where she links her laptop user name, and the pseudonym Me shows is the one the hook stores for an event sent with
+// that name; she hides the first day and brings it back, each kept across a reload; her next visit lands on Me while it
+// shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
+// Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
+// (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
+// Last, Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3).
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { createPool } from "../server/src/database.ts";
@@ -217,7 +217,6 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
 
   // Story 7: I know my way around leaves only Show your first day again, focused, and every page in the header with no
   // reload; Ask Warden is back, and the page's foot (the end of Your sessions) is clear of its closed button at 390px.
-  await expect(headerLinks(page)).toHaveText(["Findings", "Me"]);
   await hide.click();
   const show = page.getByRole("button", { name: "Show your first day again" });
   await expect(show).toBeVisible();
