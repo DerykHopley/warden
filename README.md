@@ -33,12 +33,13 @@ In plain words, for anyone deciding whether to trust Warden with their code.
   snippet, never a secret's value. Warden also keeps which Repos and Rules each Scan checked, and when it ran.
 - **Models:** a Repo Scan runs rules, not an AI model, and sends your code nowhere. Ask Warden sends a model your
   question, your earlier questions and answers in that chat and what Warden keeps about the Finding, through
-  OpenRouter, routed only to providers that keep no data.
+  OpenRouter, routed only to providers that keep no data. Langfuse, in the EU, gets metadata of Warden's model calls
+  (Team id, outcome, module, Rule, tools used, model, tokens, cost, times), never a prompt, event, question or answer.
 - **Guard Local, only if your Team turns on a Laptop profile:** its login sends Warden the laptop's user name, kept
   only as a pseudonym. Each Device's reports send the agents it watches and the org each is signed in to, Guard
   Local's version and hashes, and from a Company device a count of other Claude settings folders: never a file,
-  prompt, path or folder name. Warden keeps the Findings they raise. A Company device's traces go to your company's
-  own Langfuse, never through Warden.
+  prompt, path or folder name. Warden keeps each Device's latest report, when it was last seen, and the Findings
+  they raise. A Company device's traces go to your company's own Langfuse, never through Warden.
 - **Agent sessions, only if you turn on the agent hook or Guard Local:** their events, and a Device's SafeAgents
   checks, are sent at your Team's Privacy tier, redacted on arrival, and stored under a pseudonym. The Judge reads
   them, and any repo text in them, through OpenRouter, routed only to providers that keep no data, or through a model
