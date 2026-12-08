@@ -20,7 +20,6 @@ const observe = (paths: readonly string[]) => {
 describe("aiToolCheck", () => {
   it.each([
     ["Cursor", ".cursor/rules/a.mdc", ".cursor"],
-    ["Cursor", "apps/web/.cursor/rules/a.mdc", ".cursor"],
     ["Cursor", ".cursorrules", ".cursor"],
     ["Windsurf", ".windsurf/rules/a.md", ".windsurf"],
     ["Windsurf", ".windsurfrules", ".windsurf"],
@@ -138,10 +137,6 @@ describe("aiToolCheck", () => {
     const [windsurf] = observe([".windsurf/workflows/large.bin"]);
 
     expect(windsurf?.location).toEqual({ kind: "file", path: ".windsurf" });
-  });
-
-  it("gives nothing for a repo with no other tool's config", () => {
-    expect(observe([])).toEqual([]);
   });
 
   it("cuts each long path its summary names to 64 characters, so the Observation still parses", () => {

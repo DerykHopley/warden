@@ -505,6 +505,44 @@ describe("serverStart's customRegistry: the runner option or env key that points
       withEnv(server("uvx", ["acme-mcp"]), { PIP_FIND_LINKS: PRIVATE }),
       "PIP_FIND_LINKS",
     ],
+    // Moved from fixedEdit's table, where each was the only row naming its option or key.
+    ["npx --registry=", server("npx", ["-y", `--registry=${PRIVATE}`, "acme-mcp"]), "--registry"],
+    [
+      "pnpm dlx --registry",
+      server("pnpm", ["dlx", "--registry", PRIVATE, "acme-mcp"]),
+      "--registry",
+    ],
+    ["uvx --index-url", server("uvx", ["--index-url", PRIVATE, "acme-mcp"]), "--index-url"],
+    [
+      "uvx --extra-index-url=",
+      server("uvx", [`--extra-index-url=${PRIVATE}`, "acme-mcp"]),
+      "--extra-index-url",
+    ],
+    [
+      "uv tool run --index",
+      server("uv", ["tool", "run", "--index", PRIVATE, "acme-mcp"]),
+      "--index",
+    ],
+    [
+      "uv's index env key",
+      withEnv(server("uvx", ["acme-mcp"]), { UV_INDEX_URL: PRIVATE }),
+      "UV_INDEX_URL",
+    ],
+    [
+      "bun's env key",
+      withEnv(server("bunx", ["acme-mcp"]), { BUN_CONFIG_REGISTRY: PRIVATE }),
+      "BUN_CONFIG_REGISTRY",
+    ],
+    [
+      "uv's config file env key",
+      withEnv(server("uvx", ["acme-mcp"]), { UV_CONFIG_FILE: PRIVATE }),
+      "UV_CONFIG_FILE",
+    ],
+    [
+      "pip's config file env key",
+      withEnv(server("pipx", ["run", "acme-mcp"]), { PIP_CONFIG_FILE: PRIVATE }),
+      "PIP_CONFIG_FILE",
+    ],
   ])("names it for %s", (_case, entry, named) => {
     expect(serverStart(entry)?.customRegistry).toBe(named);
   });

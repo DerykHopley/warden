@@ -193,6 +193,7 @@ describe("openRouterStreamingModel's stream", () => {
         usagePiece(USAGE, "tool_calls"),
         "[DONE]" as const,
       ],
+      /tool call with no id or name/,
     ],
     [
       "a tool call with no name",
@@ -201,11 +202,16 @@ describe("openRouterStreamingModel's stream", () => {
         usagePiece(USAGE, "tool_calls"),
         "[DONE]" as const,
       ],
+      /tool call with no id or name/,
     ],
-    ["an end with no [DONE] after the usage chunk", [piece("Upgrade "), usagePiece(USAGE)]],
+    [
+      "an end with no [DONE] after the usage chunk",
+      [piece("Upgrade "), usagePiece(USAGE)],
+      /ended before \[DONE\]/,
+    ],
   ])(
-    "throws a ModelCallFailed carrying the usage the stream stated before it broke off, for %s",
-    async (_case, frames) => {
+    "throws a billed ModelCallFailed carrying the usage the stream stated before it broke off, naming no text, for %s",
+    async (_case, frames, words) => {
       const { answer } = await streamedCall(streamed(frames));
 
       const error = await answer.catch((thrown: unknown) => thrown);
@@ -215,6 +221,9 @@ describe("openRouterStreamingModel's stream", () => {
         outputTokens: 60,
         costUsd: 0.0012,
       });
+      expect((error as ModelCallFailed).billed).toBe(true);
+      expect((error as Error).message).toMatch(words);
+      expect((error as Error).message).not.toContain("Upgrade");
     },
   );
 
@@ -226,23 +235,14 @@ describe("openRouterStreamingModel's stream", () => {
     expect((error as ModelCallFailed).usage).toBeUndefined();
   });
 
+  // A tool call with no id or name, and an end with no [DONE], are the usage rows above.
   it.each([
-    [
-      "a tool call with no id",
-      [
-        toolCallPiece({ index: 0, name: "fix_pr", arguments: "{}" }),
-        usagePiece(USAGE, "tool_calls"),
-        "[DONE]" as const,
-      ],
-      /tool call with no id or name/,
-    ],
     [
       "an error chunk after a piece, naming its code",
       [piece("Upgrade "), errorPiece(502)],
       /^the test's call failed mid-stream: 502$/,
     ],
     ["an error chunk as its first and only event", [errorPiece(503)], /mid-stream: 503/],
-    ["an end with no [DONE]", [piece("Upgrade "), usagePiece(USAGE)], /ended before \[DONE\]/],
     ["a data line that isn't JSON", [{ raw: "not json" }], /isn't JSON/],
     [
       "a chunk that isn't a chat completion chunk",

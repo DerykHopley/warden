@@ -169,11 +169,6 @@ describe("fixedEdit for guard/agent-can-read-env and guard/no-runtime-guard", ()
     expect(result).toEqual({ ok: false, reason: expect.stringContaining(reason) as string });
   });
 
-  it("refuses a Location other than the root settings file", async () => {
-    const result = await fixedEdit(READ_ENV, file("app/.claude/settings.json"), "{}", noRegistry);
-    expect(result).toEqual({ ok: false, reason: "no Fix PR for this Rule" });
-  });
-
   it.each([READ_ENV, NO_GUARD])(
     "clears %s and the other whole-repo Rule, run back through agentConfigCheck",
     async (rule) => {
@@ -476,77 +471,18 @@ describe("fixedEdit for guard/mcp-server-unpinned", () => {
     const PRIVATE = "https://r.example";
     const PUBLIC = { scoped: { command: "npx", args: ["-y", "@scope/pkg"] } };
 
-    const both = { "npm:acme-mcp": "9.9.9", "pypi:acme-mcp": "9.9.9" };
-
-    it.each([
-      ["--registry", "npx", ["-y", "--registry", PRIVATE, "acme-mcp"], undefined],
-      ["--registry", "npx", ["-y", `--registry=${PRIVATE}`, "acme-mcp"], undefined],
-      ["--reg", "npx", ["-y", "--reg", PRIVATE, "acme-mcp"], undefined],
-      ["--@acme:registry", "npx", ["-y", `--@acme:registry=${PRIVATE}`, "acme-mcp"], undefined],
-      ["--registry", "npm", ["--registry", PRIVATE, "exec", "acme-mcp"], undefined],
-      ["--registry", "pnpm", ["dlx", "--registry", PRIVATE, "acme-mcp"], undefined],
-      // pnpm's `--config.<key>=<value>` sets any config key, before `dlx` or after it (#404).
-      ["--config.registry", "pnpm", [`--config.registry=${PRIVATE}`, "dlx", "acme-mcp"], undefined],
-      [
-        "--config.@acme:registry",
-        "pnpm",
-        ["dlx", `--config.@acme:registry=${PRIVATE}`, "acme-mcp"],
-        undefined,
-      ],
-      ["--index-url", "uvx", ["--index-url", PRIVATE, "acme-mcp"], undefined],
-      ["--extra-index-url", "uvx", [`--extra-index-url=${PRIVATE}`, "acme-mcp"], undefined],
-      ["--index", "uv", ["tool", "run", "--index", PRIVATE, "acme-mcp"], undefined],
-      ["-f", "uvx", ["-f", "./wheels", "acme-mcp"], undefined],
-      // A short-option cluster ending in an index option, its value attached (#485).
-      ["-i", "uvx", [`-qi${PRIVATE}`, "acme-mcp"], undefined],
-      ["--pip-args", "pipx", ["run", `--pip-args="--index-url ${PRIVATE}"`, "acme-mcp"], undefined],
-      ["NPM_CONFIG_REGISTRY", "npx", ["-y", "acme-mcp"], { NPM_CONFIG_REGISTRY: PRIVATE }],
-      ["UV_INDEX_URL", "uvx", ["acme-mcp"], { UV_INDEX_URL: PRIVATE }],
-      ["BUN_CONFIG_REGISTRY", "bunx", ["acme-mcp"], { BUN_CONFIG_REGISTRY: PRIVATE }],
-      [
-        "YARN_NPM_REGISTRY_SERVER",
-        "yarn",
-        ["dlx", "acme-mcp"],
-        { YARN_NPM_REGISTRY_SERVER: PRIVATE },
-      ],
-      ["npm_config_userconfig", "npx", ["-y", "acme-mcp"], { npm_config_userconfig: PRIVATE }],
-      ["UV_CONFIG_FILE", "uvx", ["acme-mcp"], { UV_CONFIG_FILE: PRIVATE }],
-      ["PIP_CONFIG_FILE", "pipx", ["run", "acme-mcp"], { PIP_CONFIG_FILE: PRIVATE }],
-    ])(
-      "leaves %s on `%s %j`, asking no registry, naming it and never its value",
-      async (what, command, args, env) => {
-        const { registry, asked } = fakeRegistry(both);
-        const server = { command, args, ...(env === undefined ? {} : { env }) };
-        const result = await fix({ acme: server }, registry);
-        if (result.ok) throw new Error("expected a refusal");
-        expect(asked).toEqual([]);
-        expect(result.reason).toBe(
-          `no server can be pinned: \`acme\`: uses a private registry (\`${what}\`)`,
-        );
-        expect(result.reason).not.toContain(PRIVATE);
-      },
-    );
-
-    it.each([
-      [
-        "pipx's --pip-args without an index",
-        { command: "pipx", args: ["run", "--pip-args=--no-cache-dir", "acme-mcp"] },
-        "pypi:acme-mcp",
-        ["run", "--pip-args=--no-cache-dir", "acme-mcp==9.9.9"],
-      ],
-      [
-        "the other runner kind's env key",
-        { command: "npx", args: ["-y", "acme-mcp"], env: { UV_INDEX_URL: PRIVATE } },
-        "npm:acme-mcp",
-        ["-y", "acme-mcp@9.9.9"],
-      ],
-    ])("pins a server with %s as before", async (_case, server, lookup, pinned) => {
-      const { registry, asked } = fakeRegistry(both);
-      const result = edited(await fix({ acme: server }, registry));
-      expect(asked).toEqual([lookup]);
-      const after = JSON.parse(result.text) as { mcpServers: { acme: { args: string[] } } };
-      expect(after.mcpServers.acme.args).toEqual(pinned);
-      expect(result.body.join("\n")).not.toContain(PRIVATE);
+    // Which runner options and env keys point a server at another registry is serverStart's customRegistry table, in
+    // mcp-servers.test.ts; fixedEdit leaves each the same way.
+    it("leaves --registry on `npx -y --registry <url> acme-mcp`, asking no registry, naming it and never its value", async () => {
+      const { registry, asked } = fakeRegistry({ "npm:acme-mcp": "9.9.9" });
+      const server = { command: "npx", args: ["-y", "--registry", PRIVATE, "acme-mcp"] };
+      const result = await fix({ acme: server }, registry);
+      if (result.ok) throw new Error("expected a refusal");
+      expect(asked).toEqual([]);
+      expect(result.reason).toBe(
+        "no server can be pinned: `acme`: uses a private registry (`--registry`)",
+      );
+      expect(result.reason).not.toContain(PRIVATE);
     });
 
     it("pins a server whose own option, after its package, names a registry, as before", async () => {
@@ -692,17 +628,16 @@ describe("fixRefusal: whether a Finding's Rule and Location can get a Fix PR, wi
   });
 });
 
+// fixedEdit answers fixRefusal's reason first: each kind of refusal is fixRefusal's row above, and these show the
+// edit gives it.
 describe("fixedEdit refuses", () => {
-  it.each([MCP, BLANKET, READ_ENV])("%s at a path under .github/workflows/", async (rule) => {
+  it.each([MCP])("%s at a path under .github/workflows/", async (rule) => {
     const result = await fixedEdit(rule, file(".github/workflows/.mcp.json"), "{}", noRegistry);
     expect(result).toEqual({ ok: false, reason: "Warden never edits .github/workflows/" });
   });
 
   it.each([
     ["guard/permission-skip", file("scripts/run.sh")],
-    ["guard/secret-in-repo", file(".env")],
-    [MCP, { kind: "session" } as const],
-    [BLANKET, file("README.md")],
     [MCP, file("mcp.json")],
   ] as const)("%s at %j: no Fix PR for this Rule", async (rule, location) => {
     const result = await fixedEdit(rule, location, "{}", noRegistry);

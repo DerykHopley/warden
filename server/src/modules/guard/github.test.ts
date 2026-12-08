@@ -536,7 +536,7 @@ describe("createGitHub", () => {
       },
     );
 
-    it.each([0, 1.5])(
+    it.each([0, -1, 1.5])(
       "refuses installation id %s, which isn't a positive integer, before any call",
       async (installationId) => {
         const { github, calls } = fakeGitHub();
@@ -566,30 +566,8 @@ describe("createGitHub", () => {
       expect(header(list!, "Authorization")).toBe(`Bearer ${INSTALLATION_TOKEN}`);
     });
 
-    it.each([403, 404])(
-      "throws GitHubInstallationUnreachable when the token call answers %i",
-      async (status) => {
-        const { github } = fakeGitHub({
-          accessToken: () => json({ message: "Not Found" }, status),
-        });
-
-        const error = await rejection(installationRepoCount(github));
-
-        expect(error).toBeInstanceOf(GitHubInstallationUnreachable);
-      },
-    );
-
-    it.each([0, -1, 1.5])(
-      "refuses installation id %s, which isn't a positive integer, before any call",
-      async (installationId) => {
-        const { github, calls } = fakeGitHub();
-
-        const error = await rejection(github.installationRepoCount(installationId));
-
-        expect(error).toBeInstanceOf(RangeError);
-        expect(calls).toEqual([]);
-      },
-    );
+    // Its token comes from the same installation token step as installationPermissions', whose rows refuse a 403, a 404
+    // and an id that isn't a positive integer.
   });
 
   const appSlug = (github: ReturnType<typeof createGitHub>) => github.appSlug();
@@ -610,18 +588,19 @@ describe("createGitHub", () => {
       });
     });
 
-    it.each([
-      ["no slug", { id: 1, name: "Warden reader" }],
-      ["an empty slug", { id: 1, slug: "" }],
-    ])("throws GitHubUnavailable when GET /app answers %s", async (_name, body) => {
-      const { github } = fakeGitHub({ app: () => json(body) });
+    // No slug at all is the 2xx-shape rows' app case, below.
+    it.each([["an empty slug", { id: 1, slug: "" }]])(
+      "throws GitHubUnavailable when GET /app answers %s",
+      async (_name, body) => {
+        const { github } = fakeGitHub({ app: () => json(body) });
 
-      const error = await rejection(appSlug(github));
+        const error = await rejection(appSlug(github));
 
-      expect(error).toBeInstanceOf(GitHubUnavailable);
-      expect((error as GitHubUnavailable).step).toBe(STEPS.app);
-      expect((error as GitHubUnavailable).status).toBe(200);
-    });
+        expect(error).toBeInstanceOf(GitHubUnavailable);
+        expect((error as GitHubUnavailable).step).toBe(STEPS.app);
+        expect((error as GitHubUnavailable).status).toBe(200);
+      },
+    );
   });
 
   it("sends GitHub's JSON media type and API version on every API call", async () => {
