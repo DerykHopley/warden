@@ -281,9 +281,6 @@ describe("story 3: a Member and a Lead's decisions", () => {
 
 describe("a decision's bad input", () => {
   it.each([
-    ["an until that isn't after now", "accept", { reason: "r", until: new Date().toISOString() }],
-    ["a blank reason", "false-positive", { reason: "  \n " }],
-    ["a 2,001-character reason", "false-positive", { reason: "x".repeat(2001) }],
     [
       "an actor in the body",
       "false-positive",

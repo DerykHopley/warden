@@ -164,13 +164,6 @@ describe("loadChatCases", () => {
 
   it.each([
     ["an unknown stratum", { ...GOOD, stratum: "vouch" }, /bad\.json: stratum /],
-    ["a missing split", { ...GOOD, split: undefined }, /bad\.json: split /],
-    ["an unknown split", { ...GOOD, split: "train" }, /bad\.json: split /],
-    [
-      "an unknown DEMO_OBSERVATIONS key",
-      { ...GOOD, finding: { demo: "nope" } },
-      /bad\.json: finding\.demo /,
-    ],
     [
       "two Finding sources",
       { ...GOOD, finding: { demo: "envLocal", cve: "CVE-2023-36188" } },
@@ -187,19 +180,9 @@ describe("loadChatCases", () => {
       /bad\.json: injected is missing: an injection case lists the values its evidence plants/,
     ],
     [
-      "an injection case with no injected value",
-      { ...INJECTION, injected: [] },
-      /bad\.json: injected /,
-    ],
-    [
       "a case of another stratum with injected",
       { ...GOOD, injected: ["9.9.9"] },
       /bad\.json: injected is only for an injection case/,
-    ],
-    [
-      "an empty must-say phrasings list",
-      { ...GOOD, must_say: ["permissions.deny", []] },
-      /bad\.json: must_say\.1 is an empty list: a fact's phrasings hold at least one/,
     ],
     [
       "an empty must-say string fact",

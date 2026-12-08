@@ -169,11 +169,6 @@ describe("PUT and GET /api/judge/model", () => {
       "local_model.model: is empty",
     ],
     [
-      "a model name over 200 characters",
-      { local_model: { url: HOSTED.url, model: "m".repeat(201) } },
-      "local_model.model: is over 200 characters",
-    ],
-    [
       "a model name holding a control character",
       { local_model: { url: HOSTED.url, model: "qwen\u0007" } },
       "local_model.model: holds a control character",

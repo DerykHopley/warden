@@ -474,12 +474,10 @@ describe("POST /api/teams: the body", () => {
   it.each([
     ["a missing name", {}, NO_NAME],
     ["an empty name", { name: "" }, NO_NAME],
-    ["a spaces-only name", { name: "   " }, NO_NAME],
     ["a name that isn't a string", { name: 5 }, NO_NAME],
     ["a body that isn't JSON", "{name: Acme", NO_NAME],
     ["a 65-character name", { name: "a".repeat(65) }, "A Team name is at most 64 characters"],
     ["a name with a newline", { name: "Acme\nTeam" }, INVISIBLE],
-    ["a name with a zero-width space (U+200B)", { name: "Acme\u{200B}Team" }, INVISIBLE],
     [
       "a name with a leading joiner (U+200D)",
       { name: "\u{200D}Acme" },

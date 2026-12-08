@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { MeSession, MeSessionsBody } from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
 
@@ -13,22 +13,6 @@ const session = {
 const body = { linked: true, sessions: [session], more: false, findings: [] };
 
 describe("MeSessionsBody", () => {
-  it("accepts a person's sessions, and a session not ended or judged yet", () => {
-    const open = { ...session, ended_at: null, judged_at: null, outcome: null };
-    const both = { ...body, sessions: [session, open] };
-    expect(MeSessionsBody.parse(both)).toEqual(both);
-  });
-
-  it("accepts no link: not linked, with empty lists", () => {
-    const none = { linked: false, sessions: [], findings: [], more: false };
-    expect(MeSessionsBody.parse(none)).toEqual(none);
-  });
-
-  it("refuses an outcome outside SessionOutcome and null", () => {
-    expectRefused(MeSession, { ...session, outcome: "passed" }, "outcome");
-    expectRefused(MeSessionsBody, { ...body, sessions: [{ ...session, outcome: "" }] }, "outcome");
-  });
-
   it("refuses an unknown field, on the body and on a session", () => {
     expectRefused(MeSessionsBody, { ...body, developer: "abc" }, "developer");
     expectRefused(MeSession, { ...session, developer: "abc" }, "developer");

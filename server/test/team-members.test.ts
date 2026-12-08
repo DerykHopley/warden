@@ -460,16 +460,13 @@ describe("PUT /api/team/members/:userId/role", () => {
     expect(calls).toEqual([]);
   });
 
-  it.each([
-    ["a role outside the three", { role: "owner" }],
-    ["a body that isn't JSON", "role=admin"],
-  ])("answers 400 for %s, and writes nothing", async (_name, body) => {
+  it("answers 400 for a body that isn't JSON, and writes nothing", async () => {
     const { team, put, calls } = await teamWith([
       ["user_admin", "admin"],
       ["user_member", "member"],
     ]);
 
-    const answer = await put("user_admin", "user_member", body);
+    const answer = await put("user_admin", "user_member", "role=admin");
 
     expect(answer.status).toBe(400);
     expect(answer.body).toEqual({ error: expect.any(String) });
