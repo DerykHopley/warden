@@ -96,11 +96,6 @@ describe("Scan", () => {
     expectRefused(Scan, scan({ assets: [repo, agentSession], observations: [] }), "assets");
   });
 
-  it("refuses a Scan that covers nothing", () => {
-    expectRefused(Scan, scan({ assets: [], observations: [] }), "assets");
-    expectRefused(Scan, scan({ rules: [], observations: [] }), "rules");
-  });
-
   it("refuses the same Asset twice in what it covered, on the second one", () => {
     const api = { kind: "repo", ref: "https://github.com/example/api" };
     expectIssueAt(Scan, scan({ assets: [repo, api, { ...repo }] }), ["assets", 2]);

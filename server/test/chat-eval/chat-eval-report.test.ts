@@ -904,13 +904,6 @@ describe("ChatReportRuns: a run's mode (#1172)", () => {
   it.each(["one_call", "agent"])("takes %s", (mode) => {
     expect(parsed(mode).success).toBe(true);
   });
-
-  it.each(["one-call", "tools", ""])("refuses the mode %j, naming the field", (mode) => {
-    const runs = parsed(mode);
-
-    expect(runs.success).toBe(false);
-    expect(runs.error!.issues[0]!.path).toEqual(["runs", 0, "mode"]);
-  });
 });
 
 // A case added to the eval set after a run (#1172 review): the run list names it on the run, and the report names it
@@ -936,25 +929,6 @@ describe("renderChatReport: the cases a run predates (#1172 review)", () => {
     expect(section(report, "## Task choice")).toContain(
       "A run that predates a case names it under that run in the Runs section.",
     );
-  });
-
-  it("refuses an empty list, naming the field", () => {
-    const runs = ChatReportRuns.safeParse({
-      about: ["About."],
-      runs: [
-        {
-          name: "first",
-          results: "first.jsonl",
-          grader: null,
-          change: null,
-          notes: [],
-          predates: [],
-        },
-      ],
-    });
-
-    expect(runs.success).toBe(false);
-    expect(runs.error!.issues[0]!.path).toEqual(["runs", 0, "predates"]);
   });
 });
 

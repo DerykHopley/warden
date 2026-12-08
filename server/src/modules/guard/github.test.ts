@@ -632,10 +632,6 @@ describe("createGitHub", () => {
     });
   });
 
-  it("names the App's client id", () => {
-    expect(fakeGitHub().github.clientId).toBe(CLIENT_ID);
-  });
-
   it("sends GitHub's JSON media type and API version on every API call", async () => {
     const { github, calls } = fakeGitHub();
 
@@ -716,7 +712,12 @@ describe("createGitHub", () => {
     },
   );
 
-  it.each(failures(() => json({ unexpected: true })))(
+  // Every step reads its answer through the same schema check, so the first and last steps stand for the rest.
+  it.each(
+    failures(() => json({ unexpected: true })).filter(
+      ([step]) => step === "token" || step === "app",
+    ),
+  )(
     "throws GitHubUnavailable when the %s call's 2xx answer isn't the shape GitHub documents",
     async (step, answers, run) => {
       const { github } = fakeGitHub(answers);

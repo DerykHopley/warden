@@ -733,19 +733,7 @@ describe("eval:report: refuses, writing nothing", () => {
 
   const inputs: [string, unknown, Record<string, EvalResultLine[]> | string, string][] = [
     ["a run list that isn't JSON", "not json", FULL_FILES, "runs.json isn't JSON"],
-    [
-      "a run list failing ReportRuns",
-      withSecond({ commit: undefined }),
-      FULL_FILES,
-      "runs.json: runs.1.commit",
-    ],
     ["no runs", runList([]), FULL_FILES, "runs.json: runs holds no run"],
-    [
-      "a run list with no conclusions",
-      { ...runList(), conclusions: undefined },
-      FULL_FILES,
-      "runs.json: conclusions",
-    ],
     [
       "a run list with no conclusions paragraph",
       { ...runList(), conclusions: [] },

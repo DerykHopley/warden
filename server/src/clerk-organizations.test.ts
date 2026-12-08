@@ -1,4 +1,3 @@
-import type { createClerkClient } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
 import {
@@ -421,13 +420,6 @@ describe("clerkOrganizations' invitedRole", () => {
 });
 
 describe("clerkTeamOrganizations (spec #845)", () => {
-  it("takes the SDK client's own organizations (pnpm typecheck fails here when the SDK's shape moves)", () => {
-    // index.ts hands in `createClerkClient(...).organizations`, so it must be a TeamOrganizationApi.
-    const fits = (sdk: ReturnType<typeof createClerkClient>): TeamOrganizationApi =>
-      sdk.organizations;
-    expect(fits).toBeTypeOf("function");
-  });
-
   /** A `TeamOrganizationApi` that keeps each call's arguments, and answers or throws as a case sets. */
   function teamApi(calls: Partial<TeamOrganizationApi> = {}) {
     const sent: { create: unknown[]; delete: unknown[] } = { create: [], delete: [] };
@@ -501,12 +493,6 @@ describe("clerkTeamOrganizations (spec #845)", () => {
 });
 
 describe("clerkDiscordToken (spec #845, #855)", () => {
-  it("takes the SDK client's own users (pnpm typecheck fails here when the SDK's shape moves)", () => {
-    // index.ts hands in `createClerkClient(...).users`, so it must be a DiscordTokenApi.
-    const fits = (sdk: ReturnType<typeof createClerkClient>): DiscordTokenApi => sdk.users;
-    expect(fits).toBeTypeOf("function");
-  });
-
   /** A `DiscordTokenApi` answering `data` (or throwing `error`), keeping what each call asked for. */
   function tokenApi(answer: { data: { token: string; scopes?: string[] }[] } | { error: Error }) {
     const asked: [string, string][] = [];

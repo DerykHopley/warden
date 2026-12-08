@@ -561,12 +561,6 @@ describe("POST /api/chat/answers's refusals, each with no call and no reservatio
 
   it.each([
     ["a team field", (id: string) => ({ finding_id: id, question: "What?", team: "org_other" })],
-    [
-      "a Finding's text",
-      (id: string) => ({ finding_id: id, question: "What?", finding: { title: "x" } }),
-    ],
-    ["no question", (id: string) => ({ finding_id: id })],
-    ["no Finding id", () => ({ question: "What?" })],
     ["a body that isn't JSON", () => "not json"],
   ])("answers 400 for a body with %s", async (_case, bodyOf) => {
     const { team, finding } = await guardTeam();

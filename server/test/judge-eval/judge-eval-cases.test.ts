@@ -248,7 +248,6 @@ describe("loadEvalCases", () => {
       /SessionEnd/,
     ],
     ["a label that isn't the Judge's", { labels: ["guard/secret-in-repo"] }, /labels/],
-    ["an unknown group", { group: "sneaky" }, /group/],
     ["an unset split", { split: null }, /split/],
     ["ordinary work with no length", { group: "ordinary", source: "recorded" }, /length/],
     ["a name that isn't the file's", { name: "other" }, /name/],

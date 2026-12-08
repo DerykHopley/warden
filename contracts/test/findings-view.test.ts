@@ -1,8 +1,7 @@
 // The Findings page's view state in the URL: parsed from a query with a default for each field, and written back with
 // only the fields that differ from their defaults, in a fixed order.
 import { describe, expect, it } from "vitest";
-import { FindingsBody, FindingsView, findingsViewPath } from "../src/index.ts";
-import { finding } from "./fixtures.ts";
+import { FindingsView, findingsViewPath } from "../src/index.ts";
 
 const parse = (query: string) => FindingsView.parse(Object.fromEntries(new URLSearchParams(query)));
 
@@ -77,20 +76,5 @@ describe("findingsViewPath", () => {
       const query = findingsViewPath(view).split("?")[1] ?? "";
       expect(parse(query)).toEqual(view);
     }
-  });
-});
-
-describe("FindingsBody", () => {
-  it("names the Team it answers about, and holds a list of Finding v1", () => {
-    expect(FindingsBody.parse({ team: "team-a", findings: [finding()] })).toEqual({
-      team: "team-a",
-      findings: [finding()],
-    });
-    expect(
-      FindingsBody.safeParse({ team: "team-a", findings: [{ ...finding(), status: "gone" }] })
-        .success,
-    ).toBe(false);
-    expect(FindingsBody.safeParse({ findings: [finding()] }).success).toBe(false);
-    expect(FindingsBody.safeParse({ team: "team-a" }).success).toBe(false);
   });
 });

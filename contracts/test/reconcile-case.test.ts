@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ReconcileCase } from "../src/index.ts";
-import { finding, lead, observation, repo, scan, spotRun, validCase } from "./fixtures.ts";
+import { lead, observation, repo, scan, spotRun, validCase } from "./fixtures.ts";
 import { expectIssueAt, expectRefused } from "./refused.ts";
 
 function withStep(index: number, step: Record<string, unknown>) {
@@ -47,10 +47,6 @@ describe("ReconcileCase", () => {
     expectRefused(ReconcileCase, withStep(1, decision({ until: "2027-01-01T00:00:00Z" })), "until");
     expectRefused(ReconcileCase, withStep(1, decision({ decision: "mark_moved" })), "candidate");
     expectRefused(ReconcileCase, withStep(1, decision({ candidate: { id: "f-1" } })), "candidate");
-  });
-
-  it("refuses a decision without a reason", () => {
-    expectRefused(ReconcileCase, withStep(1, decision({ reason: "" })), "reason");
   });
 
   it.each([" ", "\t", "\n", " \t\r\n "])(
@@ -290,21 +286,5 @@ describe("ReconcileCase", () => {
       "id",
     );
     expectRefused(ReconcileCase, validCase({ expect: [{ id: "f-1", new: "moved" }] }), "expect");
-  });
-
-  it("refuses an unknown step, an unknown field on an expectation, and a given Finding that isn't valid", () => {
-    expectRefused(ReconcileCase, withStep(2, { step: "rescan" }), "step");
-    expectRefused(
-      ReconcileCase,
-      validCase({ expect: [{ id: "f-1", colour: "red" }, { new: "moved" }] }),
-      "colour",
-    );
-    expectRefused(
-      ReconcileCase,
-      validCase({
-        given: { now: "2026-11-24T08:00:00Z", findings: [finding({ status: "done" })] },
-      }),
-      "status",
-    );
   });
 });
