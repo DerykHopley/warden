@@ -19,7 +19,7 @@ if [ "$refs" -gt 0 ] && [ "$sends_code" = no ]; then
 fi
 
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "pre-push: pnpm isn't on PATH; install it (see README.md) or push with --no-verify." >&2
+  echo "pre-push: pnpm isn't on PATH; install it (see docs/local-setup.md) or push with --no-verify." >&2
   exit 1
 fi
 

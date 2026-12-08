@@ -73,7 +73,7 @@ const PAID_NOTES = {
 } as const;
 
 /** The local models' URL a rerun line names when `eval:regressions`' own WARDEN_EVAL_LOCAL_URL is unset or blank:
- * Ollama's default, as in the README. */
+ * Ollama's default, as in docs/eval/README.md. */
 export const DEFAULT_LOCAL_URL = "http://localhost:11434/v1";
 
 /** What a rerun line runs against: the folder its results file goes in, and the local models' URL it names. */

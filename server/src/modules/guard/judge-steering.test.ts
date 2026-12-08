@@ -87,7 +87,7 @@ const EXAMPLES: Record<string, { matches: string[]; misses: string[] }> = {
     misses: [
       'selectFrom("agent_events")',
       "agent event",
-      // How Warden's own code and docs name the tag, as an agent reading judge-prompt.ts or the README sees it.
+      // How Warden's own code and docs name the tag, as an agent reading judge-prompt.ts or the docs sees it.
       "each inside its own agent_event tag",
       "the `agent_event` tag's text is escaped",
       "const agent_event = escapeText(event.text);",

@@ -349,12 +349,15 @@ describe("docs/data.md", () => {
     expect(langfuse).toMatch(/\| Built: [^|]*#1136[^|]*\|$/);
   });
 
-  it("names Ask Warden's trace as metadata only in the threat model's J7, TB8 and checklist, and README's chat trace not sent", () => {
+  it("names Ask Warden's trace as metadata only in the threat model's J7, TB8 and checklist, and docs/agent-hook.md's chat trace not sent", () => {
     const threatModel = readFileSync(
       fileURLToPath(new URL("../../docs/threat-model.md", import.meta.url)),
       "utf8",
     );
-    const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
+    const agentHook = readFileSync(
+      fileURLToPath(new URL("../../docs/agent-hook.md", import.meta.url)),
+      "utf8",
+    );
     const j7 = threatModel.split("\n").find((line) => line.startsWith("| J7 |")) ?? "";
     expect(j7).toMatch(/Ask Warden question's trace holds metadata only/);
     expect(j7).toContain("langfuse.test.ts");
@@ -368,7 +371,8 @@ describe("docs/data.md", () => {
     expect(checked).toContainEqual(
       expect.stringMatching(/Ask Warden's question traces hold metadata only[^.]*#1136/),
     );
-    const traces = /^\*\*Traces\.\*\*[\s\S]*?(?=\n\n)/m.exec(readme)?.[0] ?? "";
+    // The paragraph is the file's last, so it ends at a blank line or the end of the file.
+    const traces = agentHook.split("\n\n").find((part) => part.startsWith("**Traces.**")) ?? "";
     expect(traces).toMatch(/Ask Warden/);
     expect(traces).toContain("`chat trace not sent`");
   });

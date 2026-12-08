@@ -7,7 +7,7 @@
 #      afresh as a release sets it (scripts/lib/cloud-run.sh), then the Scan Job warden-scan the same, with the GitHub
 #      app's client id and private key, so the Jobs and the service run the same code;
 #   4. check that the service's own /api/health answers 200.
-# README.md's "Releasing" says when to use it.
+# docs/releasing.md says when to use it.
 #
 # Usage: scripts/cloud-run-rollback.sh [revision]
 #        With a revision: that one, which must be one of warden's release revisions (warden-rel-…), never Google's

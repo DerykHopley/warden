@@ -1158,7 +1158,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
       left: true,
     });
 
-    // The README's way: the Organization's admin adds them back, they make someone Admin, and they're removed again.
+    // docs/people.md's way: the Organization's admin adds them back, they make someone Admin, and they're removed again.
     inClerk.add("user_admin");
     await withTeam(team, (tx) =>
       tx

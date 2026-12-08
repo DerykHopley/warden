@@ -5,7 +5,7 @@
 # and owner previews), GitHub's deploy identities, the two public services, the preview migration job, the daily
 # expiry Job with the Cloud Scheduler job that starts it, and the Scan Jobs (warden-scan, and warden-scan-preview for
 # owner previews), which the service starts for a Lead's Scan. Safe to run again: it creates only what's missing, and
-# sets each setting to the value below whatever it was. README.md's "Setting up Google Cloud" says what it makes, and
+# sets each setting to the value below whatever it was. docs/google-cloud.md says what it makes, and
 # why.
 #
 # Usage: [DRY_RUN=1] scripts/gcp-setup.sh <project-id> <instance>
@@ -389,7 +389,7 @@ preflight() {
     missing+=("secret ${write_missing[0]} (the write app needs both its secrets, or neither)")
   fi
   if [[ -n ${missing[*]+set} ]]; then
-    echo "gcp-setup: make these first (README.md, \"Setting up Google Cloud\"); nothing was changed:" >&2
+    echo "gcp-setup: make these first (docs/google-cloud.md); nothing was changed:" >&2
     printf '  %s\n' ${missing[@]+"${missing[@]}"} >&2
     exit 1
   fi
@@ -831,7 +831,7 @@ main() {
     printf '%s\n' 'gh variable set WARDEN_GITHUB_WRITE_APP_CLIENT_ID --body "$(secret-tool lookup service warden-github-write-app-client-id)" --repo '"$GITHUB_REPO"
   else
     note "Fix PRs stay off: the write app's secrets ${WRITE_APP_SECRETS[0]} and ${WRITE_APP_SECRETS[1]} don't exist." \
-      "Make both (README.md, \"Granting write access\"), then run this script again"
+      "Make both (docs/connecting-github.md, \"Granting write access\"), then run this script again"
   fi
   # The Judge's three exist (preflight checked them), so the Scan Jobs and the services may pin them: a deploy does
   # once it's set (#482, #1135).
