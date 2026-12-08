@@ -1,10 +1,11 @@
 // Spec #101, stories 5 and 6: a Patch Finding's detail card says whether the Product's version is affected and why,
 // what fixes it, who acts, and how urgent it is and when it's due, as the assessment route answers it. In Cedar, on its
-// own LangChain Product; and in Acme, a demo Finding whose CVE the snapshot doesn't hold says so. A failed
-// assessment's line sits as the failed Proposals' line does (a 503 from each, faked in the browser).
+// own LangChain Product. A failed assessment's line sits as the failed Proposals' line does (a 503 from each, faked in
+// the browser). A Finding whose CVE the snapshot doesn't hold is PatchSection.test.tsx's and
+// patch-assessment-api.test.ts's.
 import type { Locator, Route } from "@playwright/test";
 import { assessmentOf, cedarCveFinding, openCveCard, selectCveRow } from "./cedar-cve.ts";
-import { ACME, CEDAR, expect, GRACE, HEDY, test } from "./session.ts";
+import { CEDAR, expect, HEDY, test } from "./session.ts";
 
 test("Hedy opens a CVE Finding from Findings, and its Patch section says what the assessment route answers", async ({
   page,
@@ -54,20 +55,6 @@ test("Hedy opens a CVE Finding from Findings, and its Patch section says what th
     "href",
     assessment.links.nvd,
   );
-});
-
-test("Grace opens the @aws-sdk demo Finding in Acme, and its Patch section says the snapshot doesn't hold its CVE", async ({
-  page,
-  signIn,
-}) => {
-  await signIn(GRACE, ACME);
-  await page.goto("/findings");
-  await page.locator(".finding-link", { hasText: "@aws-sdk" }).click();
-  const patch = page.locator(".detail-card").getByRole("region", { name: "Patch" });
-  await expect(patch).toContainText(
-    "The CVE snapshot doesn't hold GHSA-demo-0001, so its Finding can't be assessed",
-  );
-  await expect(patch.getByRole("button")).toHaveCount(0);
 });
 
 test("#510: a keyboard Retry of the CVE assessment keeps focus on Retry while it waits, then moves it to the Patch heading", async ({
