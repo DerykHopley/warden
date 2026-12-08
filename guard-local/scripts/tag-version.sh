@@ -40,8 +40,15 @@ fi
 changelog="$(dirname "$cargo_toml")/CHANGELOG.md"
 [[ -f "$changelog" ]] ||
   error "there's no CHANGELOG.md beside $cargo_toml (looked for $changelog): each release has a changelog entry."
-# A CRLF changelog's lines end in a carriage return: one is dropped first, so it passes and fails as with LF (#1099).
-heading=$(awk -v v="$version" '{ sub(/\r$/, "") } index($0, "## " v " ") == 1 || $0 == "## " v { print; exit }' "$changelog")
+# Every carriage return becomes a line break, so a changelog with CRLF (#1099), CR-only or CR CR LF line endings
+# (#1147) passes and fails as with LF: only blank lines are added. A UTF-8 byte order mark before line 1 is dropped
+# (#1147), counted by awk's own length, which is one character in a UTF-8 locale and three bytes in C. awk reads to
+# the end rather than exiting at the heading, so tr never meets a closed pipe.
+bom=$'\xef\xbb\xbf'
+heading=$(tr '\r' '\n' <"$changelog" | awk -v v="$version" -v bom="$bom" '
+  NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
+  !found && (index($0, "## " v " ") == 1 || $0 == "## " v) { print; found = 1 }
+')
 [[ -n "$heading" ]] ||
   error "CHANGELOG.md ($changelog) has no heading for $version: add \"## $version (unreleased)\" with what changed, and date it when releasing."
 date=${heading#"## $version"}
