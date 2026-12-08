@@ -16,6 +16,7 @@ import {
   DAHLIA,
   DAHLIA_REPO,
   DAHLIA_REPO_FULL_NAME,
+  DOROTHY,
   expect,
   signInEachTest,
   SIGNS_IN_ITSELF,
@@ -179,6 +180,42 @@ test("a Member opens a Fix PR from the Finding's detail card, and a second click
   await expect(reloaded.locator(".fix-pr-opened")).toContainText("Opened by you");
 });
 
+// Story 11 (#1326): a card with no "Open a Fix PR" says why. After story 6, so the Finding holds its Fix PR; it's left
+// Open, as the tests after it need. Dorothy, Dahlia's Admin, can accept and reopen.
+test(
+  "an Admin accepts the fixable Finding and its card says to reopen it, with no button; after Reopen, Open a Fix PR shows again (story 11)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(DOROTHY, DAHLIA);
+    const fixPr = await openFixPrSection(page);
+    const card = page.locator(".detail-card");
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toBeVisible();
+
+    await card.getByRole("button", { name: "Accept" }).click();
+    const accept = card.getByRole("form", { name: "Accept" });
+    await accept
+      .getByRole("textbox", { name: "Why accept this risk?" })
+      .fill("Story 11: the card says why there's no Fix PR");
+    await accept.getByLabel("Reopens on").fill("2099-01-15");
+    await accept.getByRole("button", { name: "Accept" }).click();
+    await expect(card.locator(".detail-status")).toContainText("Accepted");
+
+    await expect(fixPr.getByText("Reopen it to open a Fix PR.")).toBeVisible();
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
+
+    await card.getByRole("button", { name: "Reopen" }).click();
+    const reopen = card.getByRole("form", { name: "Reopen" });
+    await reopen
+      .getByRole("textbox", { name: "Reason" })
+      .fill("Story 11: open the Fix PR after all");
+    await reopen.getByRole("button", { name: "Reopen" }).click();
+    await expect(card.locator(".detail-status")).toContainText("Open");
+
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toBeVisible();
+    await expect(fixPr.getByText("Reopen it to open a Fix PR.")).toHaveCount(0);
+  },
+);
+
 // #585: at 1024px, Enter on "Open a Fix PR" keeps focus on the busy button while the POST waits (a disabled one would
 // drop it to <body>, which jsdom doesn't show), and a second Enter sends nothing. After story 6 the PR is open, so the
 // held POST, let through once looked at, answers "still open" and writes nothing.
@@ -256,6 +293,26 @@ for (const width of WIDTHS) {
     await expectTargets(targets);
     await expectRings(page, targets);
   });
+
+  // Dahlia holds a write grant, so the grants' read answers none here: the Admin's card then links to Setup (#1326).
+  test(
+    `at ${width}px, with no write grant, the Admin's link to Setup is a 44px target with a focus ring, and nothing scrolls sideways`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(DOROTHY, DAHLIA);
+      await page.setViewportSize({ width, height: 900 });
+      await page.route("**/api/github/write-grant", (route) =>
+        route.fulfill({ status: 200, json: { installations: [] } }),
+      );
+      const fixPr = await openFixPrSection(page);
+      const link = fixPr.getByRole("link", { name: "Let Warden open Fix PRs on Setup" });
+      await expect(link).toHaveAttribute("href", "/setup#setup-write");
+      await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
+      await expectNoSidewaysScroll(page);
+      await expectTargets([link]);
+      await expectRings(page, [link]);
+    },
+  );
 }
 
 test("with reduced motion, the detail card holding the Fix PR appears without moving", async ({

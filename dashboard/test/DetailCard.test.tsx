@@ -1705,7 +1705,7 @@ describe("the card's Fix PR section", () => {
     expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull();
   });
 
-  it("an Open Finding a Lead accepts reads its Fix PR again, and loses its button", async () => {
+  it("an Open Finding a Lead accepts reads its Fix PR again, and loses its button for the reopen line", async () => {
     serve({ ...fixable, findingAction: () => json(200, ACCEPTED) });
     const shown = show(OPEN, listed([]), { role: "lead" });
     await shown.card.findByRole("button", { name: "Open a Fix PR" });
@@ -1722,6 +1722,8 @@ describe("the card's Fix PR section", () => {
     await vi.waitFor(() => expect(callsTo(FIX_PR_PATH)).toHaveLength(2));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(shown.card.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+    const fixPr = within(shown.card.getByRole("region", { name: "Fix PR" }));
+    expect(await fixPr.findByText("Reopen it to open a Fix PR.")).toBeVisible();
   });
 
   it("a 409 for a Finding no longer Open keeps the server's words, focused, once the page hands the card its new Status", async () => {
@@ -1741,6 +1743,9 @@ describe("the card's Fix PR section", () => {
     expect(line).toHaveTextContent(`${words}.`);
     expect(line).toHaveFocus();
     expect(fixPr.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+    // The refusal outlasts the change, under the new Status's why-not line.
+    const reopen = fixPr.getByText("Reopen it to open a Fix PR.");
+    expect(reopen.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   // The POST's Fix PR outlives the read a Status change asks for: that read was asked before the PR existed.

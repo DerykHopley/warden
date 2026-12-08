@@ -6,6 +6,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Finding, FixPrBody, Role } from "@warden/contracts";
+import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { DetailCard } from "../src/DetailCard.tsx";
@@ -48,6 +49,30 @@ const clerkUsers = new Map([
 const fixable = (fields: Partial<{ fix_pr: FixPrBody | null }> = {}): Routes => ({
   fixPr: () => json(200, { fixable: true, fix_pr: null, ...fields }),
   writeGrant: () => json(200, GRANTED),
+});
+
+/** The reads of an Open fixable Finding with no Fix PR, in a Team holding no write grant. */
+const noGrant: Routes = {
+  fixPr: () => json(200, { fixable: true, fix_pr: null }),
+  writeGrant: () => json(200, { installations: [] }),
+};
+
+/** The read of a Finding whose Rule and Location get no Fix PR, with none. */
+const notFixable: Routes = { fixPr: () => json(200, { fixable: false, fix_pr: null }) };
+
+/** What an Accepted Finding holds beside its Status. */
+const ACCEPTED_FIELDS: Partial<Finding> = {
+  accepted_reason: "Patched next sprint",
+  accepted_until: "2099-02-22T12:00:00Z",
+};
+
+/** An Open Guard Finding on a Device. */
+const ON_DEVICE: Finding = finding(ID, { ...DEMO_OBSERVATIONS.disk });
+
+/** An Open Guard Finding on an Agent session, with no session record, so the card asks for none. */
+const ON_SESSION: Finding = finding(ID, {
+  ...DEMO_OBSERVATIONS.printed,
+  evidence: { summary: DEMO_OBSERVATIONS.printed.evidence.summary },
 });
 
 const calls = {
@@ -131,60 +156,144 @@ describe("the Fix PR section's button", () => {
     ).toBeTruthy();
   });
 
-  it("while the Role hasn't loaded, shows no button", async () => {
-    const { card } = show(OPEN, fixable(), null);
-    await shownAfterReads(card, 2);
-    expect(card.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+  it.each<[string, Routes, number]>([
+    ["fixable with a grant", fixable(), 2],
+    ["fixable with no grant", noGrant, 2],
+    ["not fixable", notFixable, 1],
+  ])(
+    "while the Role hasn't loaded, shows no button and no why-not line (%s)",
+    async (_, routes, reads) => {
+      const { card } = show(OPEN, routes, null);
+      await shownAfterReads(card, reads);
+      expect(card.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+      expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull();
+      expect(card.queryByText(/Fix PR/)).toBeNull();
+    },
+  );
+
+  it.each<[Finding["status"], boolean]>([
+    ["fixed", true],
+    ["fixed", false],
+  ])(
+    "a %s Finding with no Fix PR (fixable: %s) still shows no section",
+    async (status, isFixable) => {
+      const shown = finding(ID, { status });
+      const { card } = show(
+        shown,
+        { fixPr: () => json(200, { fixable: isFixable, fix_pr: null }) },
+        "admin",
+      );
+      await shownAfterReads(card, 1);
+      expect(card.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+      expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull();
+      expect(card.queryByText(/Fix PR/)).toBeNull();
+    },
+  );
+
+  it("a Fixed Finding holding a Fix PR shows its link and no line", async () => {
+    const { card } = show(finding(ID, { status: "fixed" }), fixable({ fix_pr: FIX_PR }), "admin");
+    const fixPr = await section(card);
+    expect(fixPr.getByRole("link", { name: "Fix PR #12" })).toBeVisible();
+    expect(fixPr.queryByText(/reopen|Repo|Rule|Admin/i)).toBeNull();
   });
+
+  it.each<[Finding["status"], Role, Partial<Finding>]>([
+    ["accepted", "lead", ACCEPTED_FIELDS],
+    ["accepted", "admin", ACCEPTED_FIELDS],
+    ["false_positive", "lead", {}],
+    ["false_positive", "admin", {}],
+  ])(
+    "a %s fixable Finding tells a %s to reopen it, muted under the Fix PR heading, with no button",
+    async (status, role, fields) => {
+      const { card } = show(finding(ID, { status, ...fields }), fixable(), role);
+      const fixPr = await section(card);
+      expect(fixPr.getByRole("heading", { level: 4, name: "Fix PR" })).toBeVisible();
+      expect(await fixPr.findByText("Reopen it to open a Fix PR.")).toHaveClass("muted");
+      expect(fixPr.queryByRole("button")).toBeNull();
+    },
+  );
 
   it.each<[Finding["status"], Partial<Finding>]>([
-    [
-      "accepted",
-      { accepted_reason: "Patched next sprint", accepted_until: "2099-02-22T12:00:00Z" },
-    ],
+    ["accepted", ACCEPTED_FIELDS],
     ["false_positive", {}],
-    ["fixed", {}],
-  ])("a %s Finding answered fixable shows no button and no line", async (status, fields) => {
-    const shown = finding(ID, { status, ...fields });
-    const { card } = show(shown, fixable());
-    await shownAfterReads(card, 1);
-    expect(card.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
-    expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull();
-  });
+  ])(
+    "a %s fixable Finding tells a Member a Lead or an Admin can reopen it",
+    async (status, fields) => {
+      const { card } = show(finding(ID, { status, ...fields }), fixable(), "member");
+      const fixPr = await section(card);
+      expect(
+        await fixPr.findByText("A Lead or an Admin can reopen it to open a Fix PR."),
+      ).toHaveClass("muted");
+      expect(fixPr.queryByText("Reopen it to open a Fix PR.")).toBeNull();
+      expect(fixPr.queryByRole("button")).toBeNull();
+    },
+  );
 
   it("an Accepted Finding holding a Fix PR still shows its link, and no button", async () => {
-    const accepted = finding(ID, {
-      status: "accepted",
-      accepted_reason: "Patched next sprint",
-      accepted_until: "2099-02-22T12:00:00Z",
-    });
+    const accepted = finding(ID, { status: "accepted", ...ACCEPTED_FIELDS });
     const { card } = show(accepted, fixable({ fix_pr: FIX_PR }), "lead");
     const fixPr = await section(card);
-    expect(fixPr.getByRole("link", { name: "Fix PR #12" })).toHaveAttribute("href", FIX_PR.url);
+    const link = fixPr.getByRole("link", { name: "Fix PR #12" });
+    expect(link).toHaveAttribute("href", FIX_PR.url);
     expect(fixPr.queryByRole("button")).toBeNull();
+    // The reopen line sits under the link.
+    const line = await fixPr.findByText("Reopen it to open a Fix PR.");
+    expect(line).toHaveClass("muted");
+    expect(link.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("with no write grant, says an Admin grants write access on Setup, muted, and shows no button", async () => {
-    const { card } = show(OPEN, {
-      fixPr: () => json(200, { fixable: true, fix_pr: null }),
-      writeGrant: () => json(200, { installations: [] }),
-    });
+  it("with no write grant, an Admin gets the link Let Warden open Fix PRs on Setup to Setup's Grant write access, a 44px target, and no button", async () => {
+    const { card } = show(OPEN, noGrant, "admin");
     const fixPr = await section(card);
-    expect(
-      await fixPr.findByText("An Admin grants write access on Setup to open Fix PRs."),
-    ).toHaveClass("muted");
+    const link = await fixPr.findByRole("link", { name: "Let Warden open Fix PRs on Setup" });
+    expect(link).toHaveAttribute("href", "/setup#setup-write");
+    // .fix-pr-setup is a 44px target with the focus ring (styles.css), as the Fix PR's link is.
+    expect(link).toHaveClass("fix-pr-setup");
+    expect(fixPr.queryByText("An Admin can let Warden open Fix PRs.")).toBeNull();
     expect(fixPr.queryByRole("button")).toBeNull();
   });
 
-  it("a Finding that isn't fixable and has no Fix PR shows no heading and no line", async () => {
-    const { card } = show(
-      OPEN,
-      { fixPr: () => json(200, { fixable: false, fix_pr: null }) },
-      "admin",
-    );
-    await shownAfterReads(card, 1);
-    expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull();
-    expect(card.queryByText(/Fix PR/)).toBeNull();
+  it.each<Role>(["lead", "member"])(
+    "with no write grant, a %s's card says An Admin can let Warden open Fix PRs., muted, with no link and no button",
+    async (role) => {
+      const { card } = show(OPEN, noGrant, role);
+      const fixPr = await section(card);
+      expect(await fixPr.findByText("An Admin can let Warden open Fix PRs.")).toHaveClass("muted");
+      expect(fixPr.queryByRole("link")).toBeNull();
+      expect(fixPr.queryByRole("button")).toBeNull();
+    },
+  );
+
+  it.each<Role>(["member", "lead", "admin"])(
+    "a not-fixable Open Finding on a Repo shows a %s the Fix PR heading and that Warden can't open one for this Rule yet",
+    async (role) => {
+      const { card } = show(OPEN, notFixable, role);
+      const fixPr = await section(card);
+      expect(fixPr.getByRole("heading", { level: 4, name: "Fix PR" })).toBeVisible();
+      expect(await fixPr.findByText("Warden can't open a Fix PR for this Rule yet.")).toHaveClass(
+        "muted",
+      );
+      expect(fixPr.queryByRole("button")).toBeNull();
+    },
+  );
+
+  it.each<[string, Finding]>([
+    ["a Device", ON_DEVICE],
+    ["an Agent session", ON_SESSION],
+  ])("a Guard Finding on %s says Warden opens Fix PRs only on a Repo", async (_, shown) => {
+    const { card } = show(shown, notFixable, "admin");
+    const fixPr = await section(card);
+    expect(await fixPr.findByText("Warden opens Fix PRs only on a Repo.")).toHaveClass("muted");
+    expect(fixPr.queryByText("Warden can't open a Fix PR for this Rule yet.")).toBeNull();
+    expect(fixPr.queryByRole("button")).toBeNull();
+  });
+
+  it("an Accepted Guard Finding on a Device says Warden opens Fix PRs only on a Repo, not to reopen it", async () => {
+    const accepted = { ...ON_DEVICE, status: "accepted" as const, ...ACCEPTED_FIELDS };
+    const { card } = show(accepted, notFixable, "lead");
+    const fixPr = await section(card);
+    expect(await fixPr.findByText("Warden opens Fix PRs only on a Repo.")).toBeVisible();
+    expect(fixPr.queryByText(/reopen/i)).toBeNull();
   });
 
   it("shows nothing while the reads are waiting", async () => {
@@ -277,10 +386,13 @@ describe("focus after the Fix PR section's Retry", () => {
   const cardRegion = () => screen.getByRole("region", { name: OPEN.title });
   const heading = () => screen.getByRole("heading", { level: 4, name: "Fix PR" });
 
-  /** The card after a 500, its Retry reached and pressed from the keyboard, with Retry's ask answering `again`. */
-  async function retried(again: () => Response | Promise<Response>) {
+  /**
+   * The card on `focused` after a 500, its Retry reached and pressed from the keyboard, with Retry's ask answering
+   * `again`.
+   */
+  async function retried(again: () => Response | Promise<Response>, focused: Finding = OPEN) {
     const answers = [() => json(500, { error: "boom" }), again];
-    const shown = show(OPEN, { ...fixable(), fixPr: () => answers.shift()!() });
+    const shown = show(focused, { ...fixable(), fixPr: () => answers.shift()!() });
     const retry = await (
       await section(shown.card)
     ).findByRole("button", {
@@ -299,10 +411,19 @@ describe("focus after the Fix PR section's Retry", () => {
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
   });
 
-  it("a read that shows nothing (not fixable) moves focus to the card's title", async () => {
-    const { card } = await retried(() => json(200, { fixable: false, fix_pr: null }));
+  it("a read that shows nothing (a Fixed Finding, not fixable) moves focus to the card's title", async () => {
+    const fixed = finding(ID, { status: "fixed" });
+    const { card } = await retried(() => json(200, { fixable: false, fix_pr: null }), fixed);
     await vi.waitFor(() => expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull());
-    expect(card.getByRole("heading", { level: 3, name: OPEN.title })).toHaveFocus();
+    expect(card.getByRole("heading", { level: 3, name: fixed.title })).toHaveFocus();
+    expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("a read that shows a why-not line (an Open Finding, not fixable) moves focus to the Fix PR heading", async () => {
+    const { card } = await retried(() => json(200, { fixable: false, fix_pr: null }));
+    await card.findByText("Warden can't open a Fix PR for this Rule yet.");
+    expect(card.queryByRole("button", { name: "Retry the Fix PR" })).toBeNull();
+    expect(heading()).toHaveFocus();
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
   });
 
@@ -371,9 +492,10 @@ describe("opening a Fix PR", () => {
     expect(line).toHaveClass("card-line", "refused");
     expect(calls.onFindingChanged).toHaveBeenCalledOnce();
 
-    expect(
-      await fixPr.findByText("An Admin grants write access on Setup to open Fix PRs."),
-    ).toBeVisible();
+    const grantLine = await fixPr.findByText("An Admin can let Warden open Fix PRs.");
+    expect(grantLine).toBeVisible();
+    // The refusal sits under the why-not line.
+    expect(grantLine.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(fixPr.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
     expect(callsTo(FIX_PR_PATH).filter(([, init]) => init?.method !== "POST")).toHaveLength(2);
     expect(callsTo(GRANT_PATH)).toHaveLength(2);
