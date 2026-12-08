@@ -471,6 +471,7 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
 });
 
 describe("the header while an Admin's first day shows (#945)", () => {
+  const DOCS_BOT = { id: "prod_docs", name: "Docs bot", repo_urls: [], dependencies: [] };
   /** A new Team's Admin: their path is at step 1, Connect GitHub, done on Setup (spec #1275, story 5). */
   const NEW_TEAM = ["Setup", "Me"];
   const EVERY = ["Findings", "Overview", "Products", "People", "Setup", "Me"];
@@ -917,7 +918,6 @@ describe("the header while an Admin's first day shows (#945)", () => {
   });
 
   it("shows every page without a reload once a Product is saved in a Team that had none (#1376, refreshStart)", async () => {
-    const DOCS_BOT = { id: "prod_docs", name: "Docs bot", repo_urls: [], dependencies: [] };
     let saved = false;
     openWithFirstDay("admin", "/products", {
       firstDayStart: () => started({ productAdded: saved })(),
@@ -941,7 +941,6 @@ describe("the header while an Admin's first day shows (#945)", () => {
   });
 
   it("shows only Setup and Me without a reload once the Team's only Product is deleted (#1380, refreshStart)", async () => {
-    const DOCS_BOT = { id: "prod_docs", name: "Docs bot", repo_urls: [], dependencies: [] };
     let deleted = false;
     openWithFirstDay("admin", "/products", {
       firstDayStart: () => started({ productAdded: !deleted })(),
@@ -974,7 +973,6 @@ describe("the header while an Admin's first day shows (#945)", () => {
   // The header's links load a new page, so the page that forgets a change without a reload is one a Team switch
   // replaced: the shell, always mounted, reads the start again when the forgotten change answers.
   it("shows every page once a Team's first Product saves after a switch to another Team and back (#1380)", async () => {
-    const DOCS_BOT = { id: "prod_docs", name: "Docs bot", repo_urls: [], dependencies: [] };
     const BLUEBIRD = { id: "prod_b", name: "Bluebird", repo_urls: [], dependencies: [] };
     let saved = false;
     const save = deferred<Response>();
