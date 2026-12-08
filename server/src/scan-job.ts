@@ -2,9 +2,9 @@
 // Scan's id and Team; the Job reads the rest from the row inside `withTeam`, runs the module's scanner through
 // `findings.scan` under the Scan's id, and moves its state: running, then done or failed. While it runs, it records
 // each Repo the Team dropped and each one the scanner reaches and finishes (#1275), and a progress write that fails is
-// logged, never failing the Scan. A retried execution is
-// harmless: a Scan already done changes nothing, and one whose Findings were applied reconciles again under the same id
-// and start, which reconcile applies once. A rerun of an attempt that applied nothing starts afresh.
+// logged, never failing the Scan. A retried execution is harmless: a Scan already done changes nothing, and one whose
+// Findings were applied reconciles again under the same id and start, which reconcile applies once. A rerun of an
+// attempt that applied nothing starts afresh.
 //
 // A start-up file like index.ts (ADR 0005): it wires the modules' scanners and move rules from `wiring.ts`, the list
 // the server shares, so the API's Rules and the Job's scanner can't drift apart.
@@ -31,6 +31,7 @@
 // - It needs no Clerk variable, no admin password and no GitHub client secret. Exit 0 when the Scan is done; 1
 //   otherwise.
 import { assetKey } from "@warden/contracts";
+import { z } from "zod";
 import { ConfigError, gitHubReaderSettings, judgeSettings } from "./config.ts";
 import { createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings, type Findings } from "./findings/index.ts";
@@ -183,10 +184,11 @@ export async function runScanJob({
 }
 
 /**
- * The Scan's progress reporter (#1275), writing each step through `Scans.recordProgress`. A write that throws (the
- * database blips) is logged as a warning with the Scan's id, its Team and the error's name and code only, as its
- * message may hold the Repo it was writing; the Scan goes on. A write `recordProgress` refuses (the running limit ended
- * the Scan) changes nothing and isn't a failure.
+ * The Scan's progress reporter (#1275), writing each step through `Scans.recordProgress`. A write that throws is
+ * caught, and the Scan goes on. It's logged with the Scan's id, its Team and the error's name and code only, as its
+ * message may hold the Repo it was writing: as a warning when the database blips, as an error of its own when only a
+ * code bug throws it (`codeBug`). A write `recordProgress` refuses (the running limit ended the Scan) changes nothing
+ * and isn't a failure.
  */
 function progressReporter({
   scans,
@@ -203,17 +205,37 @@ function progressReporter({
     try {
       await scans.recordProgress(team, scanId, change);
     } catch (error) {
-      logger.warn("scan job: the Scan's progress couldn't be recorded; the Scan goes on", {
-        scanId,
-        team,
-        error: errorName(error),
-      });
+      const fields = { scanId, team, error: errorName(error) };
+      if (codeBug(error)) {
+        logger.error(
+          "scan job: a bug refused the Scan's progress write before the database; the Scan goes on",
+          fields,
+        );
+      } else {
+        logger.warn("scan job: the Scan's progress couldn't be recorded; the Scan goes on", fields);
+      }
     }
   };
   return {
     reading: (repo) => record({ current: repo }),
     done: (entry) => record({ done: entry }),
   };
+}
+
+/**
+ * Whether only a bug in the code throws `error`, never the database: a schema's refusal (ZodError), the language's own
+ * (a TypeError and its kin), or a throw that isn't an Error. A plain Error stays a database blip, code or none, as pg
+ * drops a connection with one that has no code ("Connection terminated unexpectedly").
+ */
+function codeBug(error: unknown): boolean {
+  return (
+    !(error instanceof Error) ||
+    error instanceof z.ZodError ||
+    error instanceof TypeError ||
+    error instanceof RangeError ||
+    error instanceof ReferenceError ||
+    error instanceof SyntaxError
+  );
 }
 
 /** An error's name and its system or database code, never its message. */

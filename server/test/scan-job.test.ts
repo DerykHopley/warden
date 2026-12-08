@@ -594,7 +594,11 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
     expect(await run).toBe(1);
 
     expect(reader.calls).toEqual([]);
-    expect(await scans.get(teamB, scanB.id)).toMatchObject({ state: "failed" });
+    // The repo is recorded dropped before the Scan fails, so its progress shows why (#1275).
+    expect(await scans.get(teamB, scanB.id)).toMatchObject({
+      state: "failed",
+      progress: { current: null, done: [{ asset: repoA, outcome: "dropped", found: 0 }] },
+    });
     expect(await findings.list(teamB)).toEqual([]);
     expect(await findings.list(teamA)).toEqual(teamAFindings);
     expect(logEntries(lines.join(""))).toContainEqual(
@@ -631,20 +635,6 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
     expect(progress!.done).toHaveLength(scan.assets.length);
   });
 
-  it("records a repo dropped before failing a Scan whose Team holds none of its repos (story 15, #1275)", async () => {
-    const teamA = await newTeam();
-    const teamB = await newTeam();
-    await linkRepos(repoAssets, teamA, [repoA.ref], LEAD);
-    const scanB = await queuedGuard(teamB, [repoA]);
-
-    expect(await job(teamB, scanB.id, undefined, wired(fakeReader({}).reader)).run).toBe(1);
-
-    expect(await scans.get(teamB, scanB.id)).toMatchObject({
-      state: "failed",
-      progress: { current: null, done: [{ asset: repoA, outcome: "dropped", found: 0 }] },
-    });
-  });
-
   it("records each repo as it reaches and finishes it: mid-Scan one done and the second current, at the end all three read (#1275)", async () => {
     const team = await newTeam();
     await linkRepos(repoAssets, team, [repoA.ref, repoB.ref, repoC.ref], LEAD);
@@ -655,7 +645,13 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
     );
     const { run } = job(team, scan.id, undefined, wired(paused.reader));
 
-    await paused.reached;
+    // A Job that ends without reaching repo B fails here, rather than hanging to the test's timeout.
+    await Promise.race([
+      paused.reached,
+      run.then((code) => {
+        throw new Error(`the Job ended (exit ${code}) before it reached repo B`);
+      }),
+    ]);
     const midway = await scans.get(team, scan.id);
     paused.release();
     expect(await run).toBe(0);
@@ -721,6 +717,55 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
     ]);
     for (const hidden of [repoA.ref, "example/repo-a", "src/config.ts"]) {
       expect(JSON.stringify(warnings)).not.toContain(hidden);
+    }
+  });
+
+  it("logs a progress write the schema refuses, which only a code bug causes, as an error of its own naming no ref; the Scan still ends done (#1275)", async () => {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [repoA.ref], LEAD);
+    const scan = await queuedGuard(team, [repoA]);
+    // A bug hands the real recordProgress a change with a key its strict schema doesn't know, so it throws a ZodError.
+    const through = {
+      ...scans,
+      recordProgress: (team, id, change) =>
+        scans.recordProgress(team, id, { ...change, stray: true } as unknown as typeof change),
+    } satisfies Scans;
+    const reader = fakeReader({ [repoA.ref]: withSecret }).reader;
+    const { run, lines } = job(team, scan.id, undefined, { through, ...wired(reader) });
+
+    expect(await run).toBe(0);
+
+    expect(await scans.get(team, scan.id)).toMatchObject({
+      state: "done",
+      progress: { current: null, done: [] },
+    });
+    expect(await findings.list(team)).toEqual([
+      expect.objectContaining({ asset: repoA, status: "open", first_seen_scan: scan.id }),
+    ]);
+    const entries = logEntries(lines.join(""));
+    const refused = entries.filter(
+      (entry) => typeof entry.message === "string" && entry.message.includes("progress"),
+    );
+    // One for the repo reached, one for the repo done: errors under their own message, not the database blip's warning.
+    expect(refused).toEqual([
+      expect.objectContaining({
+        severity: "ERROR",
+        message: expect.stringContaining("bug"),
+        scanId: scan.id,
+        team,
+        error: { name: "ZodError" },
+      }),
+      expect.objectContaining({
+        severity: "ERROR",
+        message: expect.stringContaining("bug"),
+        scanId: scan.id,
+        team,
+        error: { name: "ZodError" },
+      }),
+    ]);
+    expect(entries.filter((entry) => entry.severity === "WARNING")).toEqual([]);
+    for (const hidden of [repoA.ref, "example/repo-a", "src/config.ts"]) {
+      expect(JSON.stringify(refused)).not.toContain(hidden);
     }
   });
 
