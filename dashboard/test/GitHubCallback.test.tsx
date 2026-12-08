@@ -37,6 +37,7 @@ const firstScan = (count: number) => ({
   queued_at: "2026-11-25T09:00:00.000Z",
   started_at: null,
   ended_at: null,
+  progress: { current: null, done: [] },
 });
 /** The link's answer for `count` repos: with the first Scan it started, or none (no repos, or the hourly Scan limit). */
 const linked =

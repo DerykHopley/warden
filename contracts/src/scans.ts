@@ -52,6 +52,37 @@ export const StartScanBody = z
   });
 export type StartScanBody = z.infer<typeof StartScanBody>;
 
+/**
+ * How the Scan Job left a Repo it was handed (#1275): `read` in full, `partial` (it stopped part way), `skipped` (never
+ * read, so its 0 found isn't clean), or `dropped` (the Team no longer held it).
+ */
+export const DoneAssetOutcome = z.enum(["read", "partial", "skipped", "dropped"]);
+export type DoneAssetOutcome = z.infer<typeof DoneAssetOutcome>;
+
+/** A Repo Asset: the only kind a Scan's progress names, as the Scan Job reads Repos. */
+export const ProgressRepo = Asset.unwrap()
+  .extend({ kind: z.literal("repo") })
+  .readonly();
+export type ProgressRepo = z.infer<typeof ProgressRepo>;
+
+/** One Repo the Scan Job is done with: its outcome, and how many problems the Scan saw on it as it read. */
+export const DoneAsset = z.strictObject({
+  asset: ProgressRepo,
+  outcome: DoneAssetOutcome,
+  found: z.number().int().nonnegative(),
+});
+export type DoneAsset = z.infer<typeof DoneAsset>;
+
+/**
+ * How far the Scan Job has got (#1275): the Repo it's reading now, or null, and each Repo it's done with, in the order
+ * it finished them. Repo refs and counts only, never code or paths. A queued Scan has none.
+ */
+export const ScanProgress = z.strictObject({
+  current: ProgressRepo.nullable(),
+  done: z.array(DoneAsset),
+});
+export type ScanProgress = z.infer<typeof ScanProgress>;
+
 /** `POST /api/scans` (202) and `GET /api/scans/:id`: one queued Scan and where it is. Each time is null until reached. */
 export const ScanBody = z.strictObject({
   id: Id,
@@ -67,5 +98,7 @@ export const ScanBody = z.strictObject({
   started_at: DateTime.nullable(),
   /** When it was last done or failed. */
   ended_at: DateTime.nullable(),
+  /** How far its Job has got, Repo by Repo: reset when it starts running, its current Repo cleared when it ends. */
+  progress: ScanProgress,
 });
 export type ScanBody = z.infer<typeof ScanBody>;

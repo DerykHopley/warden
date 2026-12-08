@@ -596,6 +596,7 @@ const noScans: Scans = {
   get: noDatabase,
   lastFor: noDatabase,
   move: noDatabase,
+  recordProgress: noDatabase,
 };
 
 /** Vouch's answer for a Team with no Catalogue on. */

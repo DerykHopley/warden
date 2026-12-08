@@ -1,7 +1,7 @@
 // Story 1's list at the API, and story 15 for it: any person in a Team reads its Repo Assets (`GET /api/repos`), and
 // another Team never sees them. Story 2's view of them: each with its last Guard Scan. Through the real app with
 // Guard's routes, on the suite's shared database, each case with Teams and installation ids of its own.
-import { ReposBody, ScanBody, type Asset } from "@warden/contracts";
+import { ReposBody, ScanBody, type ProgressRepo } from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
 import type pg from "pg";
@@ -65,7 +65,7 @@ async function readRepos(team: string, { as = MEMBER, withScans = true } = {}) {
   return { status: res.status, body: (await res.json()) as unknown };
 }
 
-const repo = (name: string): Asset => ({ kind: "repo", ref: repoRef(name) });
+const repo = (name: string): ProgressRepo => ({ kind: "repo", ref: repoRef(name) });
 
 describe("GET /api/repos: any person in the Team reads its Repo Assets (story 1)", () => {
   it("answers a Member 200 with the Team's Repo Assets, by ref, as ReposBody", async () => {
@@ -187,6 +187,50 @@ describe("GET /api/repos: each repo's last Scan (story 2)", () => {
       expect(last).toMatchObject({ id, state: "failed" });
       expect(last.ended_at).toEqual(expect.any(String));
     }
+  });
+
+  it("answers a running Scan's progress in each repo's last_scan (#1302)", async () => {
+    const team = await teamWithMember();
+    await linkRepos(repoAssets, team, [repoRef("web"), repoRef("api")]);
+    const { id } = await queueScan(scans, team, "guard", [repo("web"), repo("api")]);
+    await scans.move(team, id, "running");
+    await scans.recordProgress(team, id, { current: repo("web") });
+    await scans.recordProgress(team, id, {
+      done: { asset: repo("web"), outcome: "read", found: 3 },
+    });
+    await scans.recordProgress(team, id, { current: repo("api") });
+
+    const res = await readRepos(team);
+
+    expect(res.status).toBe(200);
+    const progress = {
+      current: repo("api"),
+      done: [{ asset: repo("web"), outcome: "read", found: 3 }],
+    };
+    expect(lastScans(res.body)).toEqual([
+      [repoRef("api"), expect.objectContaining({ id, state: "running", progress })],
+      [repoRef("web"), expect.objectContaining({ id, state: "running", progress })],
+    ]);
+  });
+
+  it("never carries Team A's progress on a ref to Team B, which lists and scans the same ref (story 15)", async () => {
+    const teamA = await teamWithMember();
+    const teamB = await teamWithMember();
+    await linkRepos(repoAssets, teamA, [repoRef("shared")]);
+    await linkRepos(repoAssets, teamB, [repoRef("shared")]);
+    const scanA = await queueScan(scans, teamA, "guard", [repo("shared")]);
+    await scans.move(teamA, scanA.id, "running");
+    await scans.recordProgress(teamA, scanA.id, { current: repo("shared") });
+    const scanB = await queueScan(scans, teamB, "guard", [repo("shared")]);
+
+    const res = await readRepos(teamB);
+
+    expect(lastScans(res.body)).toEqual([
+      [
+        repoRef("shared"),
+        expect.objectContaining({ id: scanB.id, progress: { current: null, done: [] } }),
+      ],
+    ]);
   });
 
   it("answers last_scan: null for each repo when Guard's routes are built without scans", async () => {

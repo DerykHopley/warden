@@ -74,10 +74,76 @@ describe("ScanBody", () => {
     queued_at: "2026-11-25T09:00:00.000Z",
     started_at: null,
     ended_at: null,
+    progress: { current: null, done: [] },
   };
 
-  it("reads a queued Scan, its later times null", () => {
+  /** A running Scan of two Repos: one read with 3 problems found, the second being read now. */
+  const running = {
+    ...queued,
+    state: "running",
+    assets: [repo(1), repo(2)],
+    started_at: "2026-11-25T09:00:20.000Z",
+    progress: { current: repo(2), done: [{ asset: repo(1), outcome: "read", found: 3 }] },
+  };
+
+  it("reads a queued Scan, its later times null and no progress yet", () => {
     expect(ScanBody.parse(queued)).toEqual(queued);
+  });
+
+  it("reads a running Scan's progress: the Repo being read and each Repo done", () => {
+    expect(ScanBody.parse(running)).toEqual(running);
+  });
+
+  it.each(["read", "partial", "skipped", "dropped"])(
+    "reads a Repo done with the outcome %s, and 0 found",
+    (outcome) => {
+      const scan = {
+        ...running,
+        progress: { current: null, done: [{ asset: repo(1), outcome, found: 0 }] },
+      };
+
+      expect(ScanBody.parse(scan)).toEqual(scan);
+    },
+  );
+
+  it.each([
+    ["a negative found", { asset: repo(1), outcome: "read", found: -1 }, "found"],
+    ["a fractional found", { asset: repo(1), outcome: "read", found: 1.5 }, "found"],
+    ["an outcome outside the four", { asset: repo(1), outcome: "clean", found: 0 }, "outcome"],
+    ["no found", { asset: repo(1), outcome: "read" }, "found"],
+  ])("refuses a Repo done with %s", (_name, done, field) => {
+    expectIssueAt(ScanBody, { ...running, progress: { current: null, done: [done] } }, [
+      "progress",
+      "done",
+      0,
+      field,
+    ]);
+  });
+
+  // Progress names Repos only: the Scan Job reads Repos, so another kind of Asset is a mistake.
+  it.each(["product", "device", "agent_session"])(
+    "refuses a current Asset or an Asset done of kind %s",
+    (kind) => {
+      const other = { kind, ref: "x-1" };
+
+      expectIssueAt(ScanBody, { ...running, progress: { current: other, done: [] } }, [
+        "progress",
+        "current",
+        "kind",
+      ]);
+      expectIssueAt(
+        ScanBody,
+        {
+          ...running,
+          progress: { current: null, done: [{ asset: other, outcome: "read", found: 0 }] },
+        },
+        ["progress", "done", 0, "asset", "kind"],
+      );
+    },
+  );
+
+  it("refuses a Scan with no progress", () => {
+    expectRefused(ScanBody, { ...queued, progress: undefined }, "progress");
   });
 
   it("refuses a state outside the four", () => {

@@ -3,7 +3,13 @@
 // Through the real app on the suite's shared database, each case with Teams of its own, a fake scanner and a fake
 // starter.
 import { randomUUID } from "node:crypto";
-import { assetKey, NUL_MESSAGE, ScanBody, type Asset, type ScanState } from "@warden/contracts";
+import {
+  assetKey,
+  NUL_MESSAGE,
+  ScanBody,
+  type ProgressRepo,
+  type ScanState,
+} from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -51,7 +57,10 @@ afterAll(async () => {
 const LEAD = "user_lead";
 const MEMBER = "user_member";
 const ENV = "guard/agent-can-read-env";
-const repo = (n = 1): Asset => ({ kind: "repo", ref: `https://github.com/example/app-${n}` });
+const repo = (n = 1): ProgressRepo => ({
+  kind: "repo",
+  ref: `https://github.com/example/app-${n}`,
+});
 
 /** A scanner for `guard` that names one Rule and sees nothing: the API never runs it. */
 const fakeGuard: Scanner = { rules: [ENV], scan: async () => {} };
@@ -505,6 +514,26 @@ describe("GET /api/scans/:id: any person in the Team reads a Scan", () => {
     const started = await start(app, teamA);
 
     expect(await read(app, teamB, started.body.id)).toMatchObject({
+      status: 404,
+      body: { error: "No such Scan" },
+    });
+  });
+
+  // What the progress holds is the store's to prove (scan-progress.test.ts); here, that it's answered, and only to its Team.
+  it("answers a Member a running Scan with its progress, and Team B 404 for it (#1302, story 15)", async () => {
+    const teamA = await newTeam();
+    const teamB = await newTeam();
+    const scans = createScans({ withTeam });
+    const { app } = scanApp({ startScanJob: fakeStarter().start });
+    const { id } = (await start(app, teamA, { module: "guard", assets: [repo(1)] })).body;
+    await scans.move(teamA, id, "running");
+    await scans.recordProgress(teamA, id, { current: repo(1) });
+
+    const res = await read(app, teamA, id);
+
+    expect(res.status).toBe(200);
+    expect(ScanBody.parse(res.body)).toHaveProperty("progress");
+    expect(await read(app, teamB, id)).toMatchObject({
       status: 404,
       body: { error: "No such Scan" },
     });

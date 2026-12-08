@@ -130,6 +130,7 @@ test("an Admin who links, follows See Findings and presses Back sees no failure"
           queued_at: "2026-11-25T09:00:00.000Z",
           started_at: null,
           ended_at: null,
+          progress: { current: null, done: [] },
         },
       },
     });
