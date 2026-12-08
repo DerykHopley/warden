@@ -24,6 +24,8 @@ import { poolAs } from "./databases.ts";
 import {
   ADMIN,
   call,
+  createdRow,
+  joinedRow,
   leftRow,
   linkRepos,
   newTeam,
@@ -102,15 +104,6 @@ const onSession: Observation = {
   },
 };
 
-/** The `joined` Role history row a person's first visit writes, as a Member. */
-const joinedRow = (user_id: string) => ({
-  user_id,
-  role_before: null,
-  role_after: "member" as const,
-  change: "joined" as const,
-  actor_id: user_id,
-});
-
 const startOf = async (team: string) => {
   const res = await call(app, key, "GET", PATH, { as: ADMIN, teamId: team });
   expect(res.status).toBe(200);
@@ -173,7 +166,7 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
       tx
         .insertInto("role_history")
         .values([
-          { team_id: other, ...joinedRow("user_other_leaver") },
+          { team_id: other, ...joinedRow("user_other_leaver", "member", "user_other_leaver") },
           { team_id: other, ...leftRow("user_other_leaver", "member") },
         ])
         .execute(),
@@ -196,7 +189,7 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
       ["user_leaver", "member"],
     ]);
     // Clerk's list holds only the Admin: the second person has left the Organization.
-    const { app: leftApp } = testApp({
+    const { app: appAfterLeave } = testApp({
       publicPem,
       withTeam,
       clerkOrganizations: { ...noClerk, memberIds: async () => [ADMIN] },
@@ -207,7 +200,7 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
     expect((await startOf(team)).invited).toBe(true);
 
     // People's read runs it: the leaver's membership goes, and a `left` row is written.
-    const people = await call(leftApp, key, "GET", "/api/team/members", as);
+    const people = await call(appAfterLeave, key, "GET", "/api/team/members", as);
     expect(people.status).toBe(200);
     expect(MembersBody.parse(people.body).members.map((m) => m.userId)).toEqual([ADMIN]);
 
@@ -220,7 +213,7 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
       tx
         .insertInto("role_history")
         .values([
-          { team_id: team, ...joinedRow("user_gone") },
+          { team_id: team, ...joinedRow("user_gone", "member", "user_gone") },
           { team_id: team, ...leftRow("user_gone", "member") },
         ])
         .execute(),
@@ -235,16 +228,9 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
       tx
         .insertInto("role_history")
         .values([
-          {
-            team_id: team,
-            user_id: ADMIN,
-            role_before: null,
-            role_after: "admin",
-            change: "created_team",
-            actor_id: ADMIN,
-          },
+          { team_id: team, ...createdRow(ADMIN) },
           { team_id: team, ...leftRow(ADMIN, "admin") },
-          { team_id: team, ...joinedRow(ADMIN) },
+          { team_id: team, ...joinedRow(ADMIN, "member", ADMIN) },
         ])
         .execute(),
     );
