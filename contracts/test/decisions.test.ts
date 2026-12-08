@@ -115,15 +115,7 @@ describe("ProposeBody", () => {
       { decision: "mark_false_positive", reason: "r", until: tomorrow() },
       "until",
     ],
-    [
-      "an until in the past",
-      {
-        decision: "accept",
-        reason: "r",
-        until: new Date(Date.now() - 3600 * 1000).toISOString(),
-      },
-      "until",
-    ],
+    // An until in the past is AcceptBody's same rule (an until of now), and proposals.test.ts's on the server.
     ["a decision of reopen", { decision: "reopen", reason: "r" }, "decision"],
     ["a blank reason", { decision: "mark_false_positive", reason: "  " }, "reason"],
     [

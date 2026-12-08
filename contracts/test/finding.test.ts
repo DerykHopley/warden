@@ -61,48 +61,8 @@ describe("Finding", () => {
     );
   });
 
-  it("refuses an absolute path or a path with a .. part", () => {
-    for (const path of [
-      "/etc/passwd",
-      "\\etc\\passwd",
-      "C:/Users/dev/.env",
-      "../outside",
-      "a/../../b",
-      "a\\..\\b",
-    ]) {
-      expectRefused(Finding, finding({ location: { kind: "file", path } }), "path");
-    }
-  });
-
-  it("accepts a path with dots that aren't a .. part", () => {
-    const location = { kind: "file", path: "config/..hidden/.env..bak" };
-    const value = finding({
-      location,
-      fingerprint: "guard/agent-can-read-env|file:config/..hidden/.env..bak",
-    });
-    expect(Finding.safeParse(value).success).toBe(true);
-  });
-
-  // One file, one Fingerprint: a path has a single spelling, so no two spellings name the same file.
-  it("refuses a backslash, a . part, an empty part or a trailing slash", () => {
-    for (const path of [
-      "config\\settings.json",
-      "./settings.json",
-      "config/./settings.json",
-      "config/.",
-      "config//settings.json",
-      "config/",
-    ]) {
-      expectRefused(Finding, finding({ location: { kind: "file", path } }), "path");
-    }
-  });
-
-  it("treats a drive letter as absolute only when a separator follows", () => {
-    const location = { kind: "file", path: "C:notes.txt" };
-    const value = finding({ location, fingerprint: "guard/agent-can-read-env|file:C:notes.txt" });
-    expect(Finding.safeParse(value).success).toBe(true);
-    expectRefused(Finding, finding({ location: { kind: "file", path: "c:/notes.txt" } }), "path");
-  });
+  // A path's one spelling (no absolute path, no `..`, `.` or empty part, no `\`) is json-schema.test.ts's: both rules
+  // are patterns, so it reads them from the published schema.
 
   it("refuses a | in a package, vulnerability or setting name, which the Fingerprint uses", () => {
     const patch = findingOfEachAssetKind.product;
@@ -145,12 +105,7 @@ describe("Finding", () => {
       );
     });
 
-    it.each([" ", "\t", "\n", " \t\r\n "])(
-      "refuses an accepted_reason of only whitespace (%j)",
-      (accepted_reason) => {
-        expectRefused(Finding, finding({ ...accepted, accepted_reason }), "accepted_reason");
-      },
-    );
+    // An accepted_reason of only whitespace is json-schema.test.ts's, with the title's and a decision's reason.
 
     it("refuses accepted_reason or accepted_until on a Finding that isn't Accepted", () => {
       for (const status of ["open", "fixed", "false_positive"]) {

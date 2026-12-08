@@ -194,15 +194,4 @@ describe("SpotRun", () => {
   });
 });
 
-describe("Title", () => {
-  it.each([" ", "   ", "\t", "\n", " \t\r\n "])(
-    "refuses a title of only whitespace (%j) on an Observation",
-    (title) => {
-      expectRefused(Observation, observation({ title }), "title");
-    },
-  );
-
-  it("accepts a title with a character among the spaces", () => {
-    expect(Observation.safeParse(observation({ title: "  x  " })).success).toBe(true);
-  });
-});
+// An Observation's title of only whitespace, and one with a character among its spaces, are json-schema.test.ts's.
