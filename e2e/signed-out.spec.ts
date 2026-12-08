@@ -80,6 +80,38 @@ test(
   },
 );
 
+// A way back (#1292): the email form opened from the landing page's Sign up links back to it from its h1, "Warden", so
+// the visitor needs no Back button.
+test(
+  "the email form opened from the landing page's Sign up links back to the landing page from its h1, meeting the accessibility floor at each width",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await page.getByRole("link", { name: "Sign up", exact: true }).click();
+      await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+
+      const home = page
+        .getByRole("heading", { level: 1, name: "Warden" })
+        .getByRole("link", { name: "Warden", exact: true });
+      await expect(home).toHaveAttribute("href", "/");
+      await expectNoSidewaysScroll(page);
+      await expectTargets([home]);
+      await expectRings(page, [home]);
+    }
+
+    await page
+      .getByRole("heading", { level: 1, name: "Warden" })
+      .getByRole("link", { name: "Warden", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Secure agents. Secure business." }),
+    ).toBeVisible();
+  },
+);
+
 // The return path (#892): GitHub's Setup URL after an install, opened signed out, is where either sign-in comes back to.
 test(
   "signed out at a deep link, Discord's sso and the email form both come back to it",

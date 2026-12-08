@@ -222,6 +222,9 @@ async function continueHeldSession(
  * `RedirectUrls`). So `returnPathOf` drops Clerk's redirect keys, and the ClerkProvider's `allowedRedirectOrigins`
  * (main.tsx) keeps any Clerk reads from an address on Warden's own origin. At `/` it's given no props, as before: an
  * invitation's link always comes to `/`.
+ *
+ * Its h1, "Warden", links to `/` (#1292), so a visitor whom the landing page's Sign up brought here has a way
+ * back to it without the browser's Back.
  */
 export function EmailSignInPage({
   sessionEnded,
@@ -234,7 +237,9 @@ export function EmailSignInPage({
     returnPath === "/" ? {} : { forceRedirectUrl: returnPath, signUpForceRedirectUrl: returnPath };
   return (
     <main className="page">
-      <h1>Warden</h1>
+      <h1 className="email-form-home">
+        <a href="/">Warden</a>
+      </h1>
       {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
       <SignIn withSignUp {...comesBack} />
     </main>
