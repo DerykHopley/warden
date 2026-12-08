@@ -237,3 +237,61 @@
     display: inline;
   }
 }
+/* Q26–Q30: what the person is agreeing to. */
+.fdp-trust {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.fdp-trust dt {
+  font-weight: 600;
+}
+.fdp-trust dd {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .fdp-trust {
+    grid-template-columns: 1fr;
+  }
+  .fdp-trust dd {
+    margin-bottom: 6px;
+  }
+}
+.fdp-note {
+  font-size: 0.9rem;
+}
+.fdp-means {
+  margin: 0 0 16px;
+  font-size: 0.95rem;
+}
+.fdp-means summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.fdp-means p {
+  margin: 8px 0 0;
+}
+.fdp-nextcard .fdp-means {
+  margin: 4px 0 0;
+}
+.fdp-keeps {
+  list-style: none;
+  margin-top: 12px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.fdp-keeps a {
+  color: var(--muted);
+}
+.fdp-left .fdp-progress li:nth-last-child(2)::after {
+  display: none;
+}
+@media (max-width: 759px) {
+  .fdp-keeps {
+    flex-basis: 100%;
+  }
+}

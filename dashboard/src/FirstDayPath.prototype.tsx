@@ -46,6 +46,8 @@ const ADMIN_STEPS: Step[] = [
     page: "Setup",
     done: (t) => t.github,
     doneLine: "GitHub connected.",
+    trust: true,
+    note: "You need to be an owner of your GitHub Organization. If you're not, GitHub asks an owner to approve it, and this step shows done once they have.",
   },
   {
     id: "repos",
@@ -56,6 +58,7 @@ const ADMIN_STEPS: Step[] = [
     page: "Setup",
     done: (t) => t.repos,
     doneLine: "3 Repos chosen.",
+    means: "Only these Repos are scanned. Change them any time on Setup.",
   },
   {
     // Q19: the first Scan and reading its Findings are one step (no Team data says the Findings were read).
@@ -69,6 +72,8 @@ const ADMIN_STEPS: Step[] = [
     pageDone: "Findings",
     done: (t) => t.scanned,
     doneLine: SCAN_LINE + " 3 Findings open: 1 High, 2 Medium.",
+    means:
+      "Warden checks with rules, not an AI model. It changes nothing in your Repos. Only your Team sees the Findings.",
   },
   {
     id: "invite",
@@ -79,6 +84,8 @@ const ADMIN_STEPS: Step[] = [
     page: "People",
     done: (t) => t.invited,
     doneLine: "2 people invited.",
+    means:
+      "A Member sees everything in the Team, asks Ask Warden, opens Fix PRs and can propose accepting a Finding. A Lead also decides on Findings: accepts risk, marks False positives, confirms fixes. An Admin also controls what Warden collects and changes: people, Setup and the Privacy tier. Each person's agent sessions show under a pseudonym, never their laptop name.",
   },
 ];
 
@@ -346,6 +353,10 @@ function FirstDay(props: {
               </li>
             );
           })}
+          <li className="fdp-keeps">
+            Read-only · keeps no copy of your code · uninstall any time.{" "}
+            <a href="#">What Warden reads and keeps</a>
+          </li>
         </ol>
         <div className="fdp-main">
           {shown !== null && (
@@ -357,6 +368,14 @@ function FirstDay(props: {
               </p>
               <h2 id="fdp-step-title">{steps[shown].title}</h2>
               <p>{steps[shown].why}</p>
+              {step.trust && !step.done(team) && <TrustBox />}
+              {step.note && !step.done(team) && <p className="muted fdp-note">{step.note}</p>}
+              {step.means && (
+                <details className="fdp-means">
+                  <summary>What does this mean?</summary>
+                  <p>{step.means}</p>
+                </details>
+              )}
               {scanRunning ? (
                 <ScanProgress />
               ) : steps[shown].done(team) ? (
@@ -436,7 +455,7 @@ function FirstDay(props: {
           )}
 
           {cur === null && (
-            <section className="card fdp-step">
+            <section className="card fdp-step fdp-nextcard">
               <h2>{props.role === "member" ? "That's it" : "Next, you could…"}</h2>
               {props.role === "member" ? (
                 <p>Your Team's Findings and your sessions are here whenever you need them.</p>
@@ -454,6 +473,16 @@ function FirstDay(props: {
                         {title}
                       </a>
                       <span className="muted"> {words}</span>
+                      {title === "Let Warden open Fix PRs" && (
+                        <details className="fdp-means">
+                          <summary>What does this mean?</summary>
+                          <p>
+                            A separate app with write access. It only opens a branch and a pull
+                            request for a Finding it can fix. Nothing reaches your default branch
+                            until you merge it.
+                          </p>
+                        </details>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -606,6 +635,30 @@ function SetupPage({ team, back }: { team: Team; back: (() => void) | null }) {
         <p className="muted">Today's sections, unchanged.</p>
       </section>
     </div>
+  );
+}
+
+/** Q26–Q27: step 1's "can and can't", visible, where the person grants access. */
+function TrustBox() {
+  return (
+    <dl className="fdp-trust">
+      <dt>Warden can</dt>
+      <dd>read your Repos' code to check it.</dd>
+      <dt>Warden can't</dt>
+      <dd>
+        change your code, or see issues, pull requests, settings or your Organization's members.
+      </dd>
+      <dt>It keeps</dt>
+      <dd>
+        no copy of your code. A Finding keeps only the file, the line and a masked snippet, never a
+        secret's value.
+      </dd>
+      <dt>You choose</dt>
+      <dd>
+        which Repos it sees: on GitHub, pick "Only select repositories". Uninstall it any time on
+        GitHub, and access ends at once.
+      </dd>
+    </dl>
   );
 }
 
