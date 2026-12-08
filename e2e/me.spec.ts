@@ -1,7 +1,7 @@
 // The Me page (People spec #561, stories 5 to 8): Mae, Hazel's Member whom the global setup never opens Warden as,
 // makes her first visit here. It opens Me, she links her laptop user name, and the pseudonym Me shows is the one the
 // hook stores for an event sent with that name; she hides the first-day section and brings it back, each kept across a
-// reload; her next visit lands by her Role. Then (story 8) a session she ends is judged with Hazel's own model, and
+// reload; her next visit lands on Me while it shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
 import { randomUUID } from "node:crypto";
@@ -146,7 +146,12 @@ test("a first visit opens Me; the link shows the hook's pseudonym; hiding and sh
   await expect(firstDay).toBeVisible();
   await expect(show).toHaveCount(0);
 
-  // Story 6: once Me has loaded, the next visit lands by Role: a Member on Findings.
+  // Spec #1275's story 5: once Me has loaded, her next visit still lands on Me while her first day shows, and by her
+  // Role, a Member's Findings, once she's hidden it.
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/me$/);
+  await hide.click();
+  await expect(show).toBeVisible();
   await page.goto("/");
   await expect(page).toHaveURL(/\/findings$/);
 });
