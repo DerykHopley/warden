@@ -211,6 +211,7 @@ h1[data-focus]:focus-visible,
 .path-button:focus-visible,
 .path-means summary:focus-visible,
 .set-up-next a:focus-visible,
+.path-keeps a:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .email-form-home a:focus-visible,
@@ -3401,8 +3402,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 0;
 }
 
-/* Every Role's first-day path (Me, #1358, #1378): the numbered column of steps and the step card. From 760px of window the
-   column sits left of the card, about 240px wide; under that, above it. Every control a 44px target; long words wrap
+/* Every Role's first-day path (Me, #1358, #1378): the numbered column of steps, with the line on what Warden reads and
+   keeps under it (#1401), and the step card. From 760px of window the column sits left of the card, about 240px wide;
+   under that, above it. Every control a 44px target; long words wrap
    rather than push the page sideways. */
 .first-day-path {
   max-width: 960px;
@@ -3452,6 +3454,28 @@ button.path-step[aria-current="step"] {
   background: var(--focus-bg);
   border-color: var(--focus-line);
   font-weight: 600;
+}
+
+.path-column {
+  min-width: 0;
+}
+
+/* Under the steps (story 13, #1401): what Warden reads and keeps, small and muted, and its link to the README, a
+   45px target as the step's button is (#1305). Under the column at every width, so above the card under 760px. */
+.path-keeps {
+  margin: 12px 0 0;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.path-keeps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  color: var(--muted);
+  border-radius: var(--radius);
 }
 
 .path-main {

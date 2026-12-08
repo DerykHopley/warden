@@ -322,14 +322,15 @@ test.describe("Name your Team (spec #845)", () => {
         /^\/people/,
       );
 
-      // Step 3 shows every kind of control the path has: the column, its link, its disclosure, Back, Previous and Next.
+      // Step 3 shows every kind of control the path has: the column, its link, its disclosure, Back, Previous and Next,
+      // and the link under the column to what Warden reads and keeps (#1401).
       await column.getByRole("button", { name: "Run your first Scan" }).click();
       await expect(card).toHaveAccessibleName("Run your first Scan");
       const controls = firstDay
         .getByRole("button")
         .or(firstDay.getByRole("link"))
         .or(firstDay.locator("summary"));
-      await expect(controls).toHaveCount(10);
+      await expect(controls).toHaveCount(11);
       await expectTargets(await controls.all());
       await expectRings(page, await controls.all());
 

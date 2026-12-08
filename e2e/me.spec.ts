@@ -7,7 +7,8 @@
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
 // Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3). Then Ada, Acme's Admin, watches a Scan
-// on her path's step 3 (story 9). Last, Ada's path done, You're set up says what's next, Your modules under it (story 12).
+// on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
+// Last, a new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13).
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type {
@@ -589,4 +590,62 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
     await expectTargets(await next.all());
   }
   await expectRings(page, await next.all());
+});
+
+// Spec #1275, story 13 (#1401): Ada, Acme's Admin, on a new Team's path, sees under her steps what Warden reads and
+// keeps, linked to the README's section on GitHub: left of the step card from 760px, above it under 760px. The path's
+// start is answered in the browser, nothing done; the test checks the link's address, never GitHub.
+test("a new Admin sees under her steps what Warden reads and keeps, linked to the README, at three widths (spec #1275 story 13)", async ({
+  page,
+  signIn,
+}) => {
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({
+      json: {
+        productAdded: false,
+        scanRun: false,
+        hasFinding: false,
+        githubConnected: false,
+        reposChosen: false,
+        invited: false,
+      } satisfies FirstDayStartBody,
+    }),
+  );
+  await showFirstDay(page);
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const { firstDay, column, card } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Connect GitHub");
+  const line = firstDay.getByText("Read-only · keeps no copy of your code · uninstall any time.");
+  const link = firstDay.getByRole("link", { name: "What Warden reads and keeps" });
+  await expect(line).toBeVisible();
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://github.com/DerykHopley/warden/blob/main/README.md#what-warden-reads-and-keeps",
+  );
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+    await expectTargets([link]);
+    const steps = (await column.boundingBox())!;
+    const words = (await line.boundingBox())!;
+    const target = (await link.boundingBox())!;
+    const stepCard = (await card.boundingBox())!;
+    // Under the steps, at every width.
+    expect(words.y, `at ${width}px`).toBeGreaterThanOrEqual(steps.y + steps.height);
+    expect(target.y, `at ${width}px`).toBeGreaterThanOrEqual(steps.y + steps.height);
+    if (width >= 760) {
+      // Left of the step card, in the column.
+      expect(
+        Math.max(words.x + words.width, target.x + target.width),
+        `at ${width}px`,
+      ).toBeLessThanOrEqual(stepCard.x);
+    } else {
+      // Above the step card.
+      expect(target.y + target.height, `at ${width}px`).toBeLessThanOrEqual(stepCard.y);
+    }
+  }
+  await expectRings(page, [link]);
 });

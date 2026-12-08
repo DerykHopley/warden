@@ -2,7 +2,8 @@
 // slice 7a, #1378), in place of the chat: the column of steps, and the card of the step it shows, with why it matters,
 // what the person gets and its one link, or the step's own action in its place (a Member's step 2, Me's link form or
 // Connect step); once every required step is done, a You're set up card under it says what's next, by Role (story 12,
-// #1391). Which steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
+// #1391); under the column, one line on what Warden reads and keeps, linked to the README (story 13, #1401). Which
+// steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
 // the words round each step are here. Looking at another step is never stored: a reload opens at `opensAt` again, or
 // at the step an address on Me names (`/me#connect-laptop`), as a move to that address does while the path shows.
 import type { Role } from "@warden/contracts";
@@ -16,6 +17,7 @@ import {
 } from "./first-day-path.ts";
 import { WRITE_ANCHOR } from "./github-setup.ts";
 import { HOOK_ANCHOR } from "./hook.ts";
+import { README_KEEPS_URL } from "./install-cards.ts";
 import { ME_PAGE } from "./landing.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { CATALOGUES_ANCHOR } from "./vouch.ts";
@@ -137,6 +139,9 @@ const TRUST: [string, string][] = [
     'which Repos it sees: on GitHub, pick "Only select repositories". Uninstall it any time on GitHub, and access ends at once.',
   ],
 ];
+
+/** The line under the steps (story 13, #1401), before its link to the README's "What Warden reads and keeps". */
+const KEEPS_LINE = "Read-only · keeps no copy of your code · uninstall any time.";
 
 /** One thing to do next once the path is done: its link, the line under it, and what it means, if it says. */
 type NextItem = { title: string; href: string; line: string; means?: string };
@@ -304,30 +309,37 @@ export function FirstDayPath({
         Your first day
       </h2>
       <div className="path-body">
-        <ol className="path-steps" aria-label="Your steps">
-          {path.steps.map((step) => (
-            <li key={step.id}>
-              <button
-                type="button"
-                className="path-step"
-                aria-current={step.id === shown.id ? "step" : undefined}
-                onClick={() => show(step.id, false)}
-              >
-                {/* The mark is drawn from data-mark in CSS, so it adds no words to the step's name. */}
-                <span
-                  className={`step-mark${step.done ? " is-done" : ""}`}
-                  data-mark={step.done ? "✓" : String(step.number)}
-                  aria-hidden="true"
-                />
-                <span>
-                  {step.title}
-                  {step.optional && <span className="step-optional"> (optional)</span>}
-                </span>
-                {step.done && <span className="visually-hidden"> (done)</span>}
-              </button>
-            </li>
-          ))}
-        </ol>
+        <div className="path-column">
+          <ol className="path-steps" aria-label="Your steps">
+            {path.steps.map((step) => (
+              <li key={step.id}>
+                <button
+                  type="button"
+                  className="path-step"
+                  aria-current={step.id === shown.id ? "step" : undefined}
+                  onClick={() => show(step.id, false)}
+                >
+                  {/* The mark is drawn from data-mark in CSS, so it adds no words to the step's name. */}
+                  <span
+                    className={`step-mark${step.done ? " is-done" : ""}`}
+                    data-mark={step.done ? "✓" : String(step.number)}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {step.title}
+                    {step.optional && <span className="step-optional"> (optional)</span>}
+                  </span>
+                  {step.done && <span className="visually-hidden"> (done)</span>}
+                </button>
+              </li>
+            ))}
+          </ol>
+          {/* Story 13 (#1401): what Warden reads and keeps, for every Role and on every step. Outside the list: it
+              isn't a step. */}
+          <p className="path-keeps">
+            <span>{KEEPS_LINE}</span> <a href={README_KEEPS_URL}>What Warden reads and keeps</a>
+          </p>
+        </div>
         <div className="path-main">
           {/* A step whose link names an anchor on Me carries it, so the address lands on its card (#1378). */}
           <section

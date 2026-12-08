@@ -658,6 +658,27 @@ describe("an Admin's first day path (#1358)", () => {
     expect(props.refreshMe).toHaveBeenCalledTimes(2);
   });
 
+  // Story 13 (#1401): the line under the steps is the path's, so hiding the first day takes it too.
+  it("takes the line under the steps away once I know my way around hides the first day", async () => {
+    renderMe("admin", {
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
+    await firstDay();
+    expect(screen.getByRole("link", { name: "What Warden reads and keeps" })).toBeInTheDocument();
+
+    await userEvent.click(hidePath());
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(
+      screen.queryByText("Read-only · keeps no copy of your code · uninstall any time.", {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "What Warden reads and keeps" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("takes the path's start from the shell, reading none of its own, and says it's loading until the shell gives it", async () => {
     const shell = renderAdminOnShell({ shown: true });
     expect(await screen.findByText("Loading your page…")).toBeInTheDocument();
