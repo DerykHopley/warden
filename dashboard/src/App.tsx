@@ -183,6 +183,11 @@ export type PageProps = {
    */
   firstDayStart?: HeaderStart | null;
   /**
+   * How many answers the shell's start read has given (`useFirstDayStart`'s `answers`): after `refreshStart`, a page
+   * knows its answer came when this moves on, even a refusal after a refusal (#1395). Missing never moves on.
+   */
+  firstDayStartAnswers?: number;
+  /**
    * Whether the shell reads the first-day start: while /api/me says the person's first day shows. Me's own read can say
    * otherwise (another tab showed it again), and then asks /api/me again, rather than wait on a start never read
    * (#1378 review). Missing counts as reading.
@@ -516,6 +521,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               panel={pagePanel}
               refreshStart={start.refresh}
               firstDayStart={start.forPath}
+              firstDayStartAnswers={start.answers}
               readsFirstDayStart={readsStart}
             />
           )}

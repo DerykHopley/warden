@@ -329,6 +329,7 @@ export function MePage({
   refreshMe,
   panel,
   firstDayStart = null,
+  firstDayStartAnswers = 0,
   readsFirstDayStart = true,
   refreshStart,
 }: PageProps) {
@@ -473,6 +474,14 @@ export function MePage({
     { getToken, me, onSessionEnded },
     { reading: adminPath, onEnded: onScanEnded },
   );
+  // The start's answers as last seen beside a Scan under way: once that Scan ends done, the start read asked at its end
+  // has answered when the count moves on, whatever it says (a refusal after a refusal too, #1395). Noted while rendering,
+  // so the render that shows the Scan done still compares with the count it had under way.
+  const [answersUnderWay, setAnswersUnderWay] = useState(firstDayStartAnswers);
+  if (scanUnderWay(scanShown) && answersUnderWay !== firstDayStartAnswers) {
+    setAnswersUnderWay(firstDayStartAnswers);
+  }
+  const startAnsweredSinceScan = firstDayStartAnswers !== answersUnderWay;
   const path =
     firstDayShown && pathStart !== null
       ? firstDayPath(me.role ?? "member", pathStart, shown.link !== null)
@@ -557,13 +566,16 @@ export function MePage({
             // An Admin's step 3 (#1390): the Scan's progress, in place of What you'll get and its link while it's
             // under way, kept with its result once it ends; the card stays on it meanwhile. Its empty status region is
             // there from the first render, so a Scan's first line is announced. While the step isn't Done, its link
-            // is gone during a Scan, and after one that ended done until the start read says so; once Done, a
-            // re-Scan keeps See your Findings (#1390 review).
+            // is gone during a Scan, and after one that ended done until the start read asked at its end answers:
+            // Done, or the link back when it's refused or says no Scan has run (#1395); once Done, a re-Scan keeps
+            // See your Findings (#1390 review).
             "first-scan": {
               action: () => <ScanProgressPanel scan={scanShown} />,
               replacesGet: scanShown !== null,
               noButton:
-                !pathStart.scanRun && (scanUnderWay(scanShown) || scanShown?.state === "done"),
+                !pathStart.scanRun &&
+                (scanUnderWay(scanShown) ||
+                  (scanShown?.state === "done" && !startAnsweredSinceScan)),
               doneWords: checked.line ?? undefined,
               holds: scanShown !== null,
             },

@@ -1,7 +1,7 @@
 // The Team's first-day start (#945, #1358, #1378): the one small read the shell makes while anyone's first day shows.
 // The header trims anyone's pages by it (#1379), and Me's first-day path opens on the same answer, so the two never
 // disagree and the start is asked for once per page load.
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { GetToken, Refused } from "./api.ts";
 import { HEADER_NOTHING_STARTED, readHeaderStart, type HeaderStart } from "./first-day.ts";
 import { askInTeam } from "./products.ts";
@@ -25,6 +25,11 @@ export type FirstDayStart = {
   forPath: HeaderStart | null;
   /** Reads it again, after a change that may start a step; the last answer stays meanwhile. */
   refresh: () => void;
+  /**
+   * How many answers the read has given, each counted, refused ones too: a page that asks it again (`refresh`) knows
+   * its answer came when this moves on, even when it says what the last one did (two refusals in a row, #1395).
+   */
+  answers: number;
 };
 
 /**
@@ -37,18 +42,28 @@ export function useFirstDayStart(
   reading: boolean,
   onSessionEnded: () => void,
 ): FirstDayStart {
+  // Each answer a new object, so each one is counted below, however alike.
   const ask = useCallback(
-    (): Promise<StartResult> =>
+    async (): Promise<StartResult> =>
       reading
-        ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readHeaderStart(inTeam);
-            return "kind" in start ? start : { kind: "start" as const, start };
-          })
-        : Promise.resolve({ kind: "off" }),
+        ? {
+            ...(await askInTeam(getToken, team, async (inTeam) => {
+              const start = await readHeaderStart(inTeam);
+              return "kind" in start ? start : { kind: "start" as const, start };
+            })),
+          }
+        : { kind: "off" },
     [reading, getToken, team],
   );
   const { result, refresh } = useWardenCall(ask, onSessionEnded);
+  // Counted while rendering, as React's "storing information from previous renders" does.
+  const [counted, setCounted] = useState(result);
+  const [answers, setAnswers] = useState(0);
+  if (counted !== result) {
+    setCounted(result);
+    if (result !== "loading") setAnswers((n) => n + 1);
+  }
   const read = result !== "loading" && result.kind === "start" ? result.start : null;
   const refused = result !== "loading" && result.kind !== "start" && result.kind !== "off";
-  return { read, refused, forPath: refused ? HEADER_NOTHING_STARTED : read, refresh };
+  return { read, refused, forPath: refused ? HEADER_NOTHING_STARTED : read, refresh, answers };
 }
