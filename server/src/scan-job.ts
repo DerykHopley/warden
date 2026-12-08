@@ -1,6 +1,8 @@
 // The Scan Job (ADR 0009): runs one queued Scan. `POST /api/scans` queues the row and starts the Job with only the
 // Scan's id and Team; the Job reads the rest from the row inside `withTeam`, runs the module's scanner through
-// `findings.scan` under the Scan's id, and moves its state: running, then done or failed. A retried execution is
+// `findings.scan` under the Scan's id, and moves its state: running, then done or failed. While it runs, it records
+// each Repo the Team dropped and each one the scanner reaches and finishes (#1275), and a progress write that fails is
+// logged, never failing the Scan. A retried execution is
 // harmless: a Scan already done changes nothing, and one whose Findings were applied reconciles again under the same id
 // and start, which reconcile applies once. A rerun of an attempt that applied nothing starts afresh.
 //
@@ -28,6 +30,7 @@
 //   isn't RSA, exits 1 before connecting, naming the variables. Neither set, a Guard Scan fails.
 // - It needs no Clerk variable, no admin password and no GitHub client secret. Exit 0 when the Scan is done; 1
 //   otherwise.
+import { assetKey } from "@warden/contracts";
 import { ConfigError, gitHubReaderSettings, judgeSettings } from "./config.ts";
 import { createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings, type Findings } from "./findings/index.ts";
@@ -39,7 +42,9 @@ import {
   SESSION_ID_RULE,
   SESSION_ID_VARIABLE,
   TEAM_VARIABLE,
+  type ProgressChange,
   type Scanners,
+  type ScanProgressReporter,
   type Scans,
 } from "./scans.ts";
 import {
@@ -112,12 +117,24 @@ export async function runScanJob({
     // only those it still holds, so a dropped one is never read and its Findings stay as they are.
     const held = scanner.held ? await scanner.held(team, assets) : assets;
     dropped = assets.length - held.length;
+    // Each Repo dropped is done before the scan starts, so the Repos done reach `assets.length` once every Repo held
+    // is reached, and a Scan with none held shows why it failed.
+    const progress = progressReporter({ scans, scanId, team, logger });
+    const kept = new Set(held.map(assetKey));
+    for (const asset of assets) {
+      if (asset.kind !== "repo" || kept.has(assetKey(asset))) continue;
+      await progress.done({
+        asset: { kind: "repo", ref: asset.ref },
+        outcome: "dropped",
+        found: 0,
+      });
+    }
     if (held.length === 0) {
       throw new Error(`the Team holds none of the Scan's Assets (${dropped} dropped)`);
     }
     outcome = await findings.scan(
       { id: scanId, started_at: startedAt, team, module, assets: held, rules },
-      (recorder) => scanner.scan({ team, assets: held, rules }, recorder),
+      (recorder) => scanner.scan({ team, assets: held, rules, progress }, recorder),
     );
   } catch (error) {
     // findings.scan reconciles nothing when the scanner throws or a report is refused. The message stays in the log,
@@ -163,6 +180,47 @@ export async function runScanJob({
     reopened: outcome.reopened.length,
   });
   return 0;
+}
+
+/**
+ * The Scan's progress reporter (#1275), writing each step through `Scans.recordProgress`. A write that throws (the
+ * database blips) is logged as a warning with the Scan's id, its Team and the error's name and code only, as its
+ * message may hold the Repo it was writing; the Scan goes on. A write `recordProgress` refuses (the running limit ended
+ * the Scan) changes nothing and isn't a failure.
+ */
+function progressReporter({
+  scans,
+  scanId,
+  team,
+  logger,
+}: {
+  scans: Pick<Scans, "recordProgress">;
+  scanId: string;
+  team: string;
+  logger: Logger;
+}): ScanProgressReporter {
+  const record = async (change: ProgressChange) => {
+    try {
+      await scans.recordProgress(team, scanId, change);
+    } catch (error) {
+      logger.warn("scan job: the Scan's progress couldn't be recorded; the Scan goes on", {
+        scanId,
+        team,
+        error: errorName(error),
+      });
+    }
+  };
+  return {
+    reading: (repo) => record({ current: repo }),
+    done: (entry) => record({ done: entry }),
+  };
+}
+
+/** An error's name and its system or database code, never its message. */
+function errorName(error: unknown): { name: string; code?: string } {
+  if (!(error instanceof Error)) return { name: typeof error };
+  const { code } = error as Error & { code?: unknown };
+  return typeof code === "string" ? { name: error.name, code } : { name: error.name };
 }
 
 /**

@@ -12,11 +12,12 @@ import { createLogger, type Logger } from "../src/log.ts";
 import type { GitHubRepo } from "../src/modules/guard/github.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
-import type {
-  ListedFile,
-  RepoFile,
-  RepoReader,
-  UnreadFile,
+import {
+  TreeTooLarge,
+  type ListedFile,
+  type RepoFile,
+  type RepoReader,
+  type UnreadFile,
 } from "../src/modules/guard/repo-reader.ts";
 import { readTarball, RepoTooLarge } from "../src/modules/guard/tarball.ts";
 import { runScanJob } from "../src/scan-job.ts";
@@ -192,7 +193,14 @@ describe("runScanJob", () => {
 
     expect(await job(team, scan.id, scanner).run).toBe(0);
 
-    expect(runs).toEqual([{ team, assets: [app], rules: [ENV] }]);
+    expect(runs).toEqual([
+      {
+        team,
+        assets: [app],
+        rules: [ENV],
+        progress: { reading: expect.any(Function), done: expect.any(Function) },
+      },
+    ]);
     const [finding, ...others] = await findings.list(team);
     expect(others).toEqual([]);
     expect(finding).toMatchObject({ rule_id: ENV, status: "open", first_seen_scan: scan.id });
@@ -212,6 +220,23 @@ describe("runScanJob", () => {
     });
     expect(res.status).toBe(200);
     expect(ScanBody.parse(await res.json())).toMatchObject({ id: scan.id, state: "done" });
+  });
+
+  it("still runs a scanner that ignores the progress reporter: its Scan ends done with empty progress (#1275)", async () => {
+    const team = await newTeam();
+    const scan = await queued(team);
+    const { runs, scanner } = fakeScanner();
+
+    expect(await job(team, scan.id, scanner).run).toBe(0);
+
+    expect(runs).toHaveLength(1);
+    expect(await findings.list(team)).toEqual([
+      expect.objectContaining({ rule_id: ENV, status: "open" }),
+    ]);
+    expect(await scans.get(team, scan.id)).toMatchObject({
+      state: "done",
+      progress: { current: null, done: [] },
+    });
   });
 
   it("marks the Scan failed and opens nothing when the scanner throws", async () => {
@@ -427,7 +452,12 @@ describe("runScanJob", () => {
 describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
   const repoA: Asset = { kind: "repo", ref: "https://github.com/example/repo-a" };
   const repoB: Asset = { kind: "repo", ref: "https://github.com/example/repo-b" };
+  const repoC: Asset = { kind: "repo", ref: "https://github.com/example/repo-c" };
   const withSecret: RepoFile[] = [{ path: "src/config.ts", text: `const key = "${AWS_KEY}";` }];
+  const twoSecrets: RepoFile[] = [
+    ...withSecret,
+    { path: "src/deploy.ts", text: `const key = "${AWS_KEY}";` },
+  ];
   const clean: RepoFile[] = [{ path: "src/config.ts", text: "const key = process.env.KEY;" }];
 
   /** A RepoReader that gives each ref's files and records each call; a ref it has no files for can't be read. */
@@ -443,6 +473,29 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
     };
     return { calls, reader };
   }
+
+  /**
+   * fakeReader's RepoReader, except that reading `ref` waits for `release()`, after resolving `reached`: the test reads
+   * the Scan while the Job is on that repo.
+   */
+  function pausingReader(files: Record<string, RepoFile[]>, ref: string) {
+    const { reader } = fakeReader(files);
+    const reached = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const paused: RepoReader = {
+      async *readRepo(installationId, repo) {
+        if (repo.ref === ref) {
+          reached.resolve();
+          await released.promise;
+        }
+        yield* reader.readRepo(installationId, repo);
+      },
+    };
+    return { reader: paused, reached: reached.promise, release: () => released.resolve() };
+  }
+
+  /** The Scan's progress, as `Scans.get` answers it. */
+  const progressOf = async (team: string, id: string) => (await scans.get(team, id))?.progress;
 
   /** A Guard Scan of `assets` queued for `team`, with the Rules Guard's scanner names. */
   async function queuedGuard(team: string, assets: Asset[]) {
@@ -551,6 +604,160 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
         error: expect.objectContaining({ message: expect.stringContaining("1 dropped") }),
       }),
     );
+  });
+
+  it("records a repo the Team dropped since the Scan was queued as done, dropped with found 0, before the repos it reads (story 15, #1275)", async () => {
+    const team = await newTeam();
+    const installationId = await linkRepos(repoAssets, team, [repoA.ref, repoB.ref], LEAD);
+    const scan = await queuedGuard(team, [repoA, repoB]);
+    await repoAssets.link(team, {
+      installationId,
+      linkedBy: LEAD,
+      repos: [{ ref: repoA.ref, githubId: 1 }],
+    });
+
+    expect(
+      await job(team, scan.id, undefined, wired(fakeReader({ [repoA.ref]: clean }).reader)).run,
+    ).toBe(0);
+
+    const progress = await progressOf(team, scan.id);
+    expect(progress).toEqual({
+      current: null,
+      done: [
+        { asset: repoB, outcome: "dropped", found: 0 },
+        { asset: repoA, outcome: "read", found: 0 },
+      ],
+    });
+    expect(progress!.done).toHaveLength(scan.assets.length);
+  });
+
+  it("records a repo dropped before failing a Scan whose Team holds none of its repos (story 15, #1275)", async () => {
+    const teamA = await newTeam();
+    const teamB = await newTeam();
+    await linkRepos(repoAssets, teamA, [repoA.ref], LEAD);
+    const scanB = await queuedGuard(teamB, [repoA]);
+
+    expect(await job(teamB, scanB.id, undefined, wired(fakeReader({}).reader)).run).toBe(1);
+
+    expect(await scans.get(teamB, scanB.id)).toMatchObject({
+      state: "failed",
+      progress: { current: null, done: [{ asset: repoA, outcome: "dropped", found: 0 }] },
+    });
+  });
+
+  it("records each repo as it reaches and finishes it: mid-Scan one done and the second current, at the end all three read (#1275)", async () => {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [repoA.ref, repoB.ref, repoC.ref], LEAD);
+    const scan = await queuedGuard(team, [repoA, repoB, repoC]);
+    const paused = pausingReader(
+      { [repoA.ref]: withSecret, [repoB.ref]: twoSecrets, [repoC.ref]: clean },
+      repoB.ref,
+    );
+    const { run } = job(team, scan.id, undefined, wired(paused.reader));
+
+    await paused.reached;
+    const midway = await scans.get(team, scan.id);
+    paused.release();
+    expect(await run).toBe(0);
+
+    expect(midway).toMatchObject({ state: "running" });
+    expect(midway!.progress).toEqual({
+      current: repoB,
+      done: [{ asset: repoA, outcome: "read", found: 1 }],
+    });
+    const after = await scans.get(team, scan.id);
+    expect(after).toMatchObject({ state: "done" });
+    expect(after!.progress).toEqual({
+      current: null,
+      done: [
+        { asset: repoA, outcome: "read", found: 1 },
+        { asset: repoB, outcome: "read", found: 2 },
+        { asset: repoC, outcome: "read", found: 0 },
+      ],
+    });
+    // Each found is the Observations reported on its repo: on a first Scan, one opened Finding each.
+    const opened = await findings.list(team);
+    for (const { asset, found } of after!.progress.done) {
+      expect(opened.filter((finding) => finding.asset.ref === asset.ref)).toHaveLength(found);
+    }
+  });
+
+  it("logs a progress write that throws as a warning naming no ref or path; the Scan still ends done, its Findings reconciled (#1275)", async () => {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [repoA.ref], LEAD);
+    const scan = await queuedGuard(team, [repoA]);
+    // The database blips on every progress write; its message names the change it couldn't write.
+    const through = {
+      ...scans,
+      recordProgress: async (_team, _id, change) => {
+        throw new Error(`the connection dropped writing ${JSON.stringify(change)}`);
+      },
+    } satisfies Scans;
+    const reader = fakeReader({ [repoA.ref]: withSecret }).reader;
+    const { run, lines } = job(team, scan.id, undefined, { through, ...wired(reader) });
+
+    expect(await run).toBe(0);
+
+    expect(await scans.get(team, scan.id)).toMatchObject({
+      state: "done",
+      progress: { current: null, done: [] },
+    });
+    expect(await findings.list(team)).toEqual([
+      expect.objectContaining({ asset: repoA, status: "open", first_seen_scan: scan.id }),
+    ]);
+    const warnings = logEntries(lines.join("")).filter((entry) => entry.severity === "WARNING");
+    // One for the repo reached, one for the repo done.
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("progress"),
+        scanId: scan.id,
+        team,
+      }),
+      expect.objectContaining({
+        message: expect.stringContaining("progress"),
+        scanId: scan.id,
+        team,
+      }),
+    ]);
+    for (const hidden of [repoA.ref, "example/repo-a", "src/config.ts"]) {
+      expect(JSON.stringify(warnings)).not.toContain(hidden);
+    }
+  });
+
+  /** A Team's Guard Scan of repos A and B that failed on B: the reader has no files for it, so reading it throws. */
+  async function failedOnSecondRepo() {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [repoA.ref, repoB.ref], LEAD);
+    const scan = await queuedGuard(team, [repoA, repoB]);
+    const reader = fakeReader({ [repoA.ref]: withSecret }).reader;
+    expect(await job(team, scan.id, undefined, wired(reader)).run).toBe(1);
+    return { team, scan };
+  }
+
+  it("keeps the first repo done, with no current repo, when the Scan fails on its second (#1275)", async () => {
+    const { team, scan } = await failedOnSecondRepo();
+
+    expect(await scans.get(team, scan.id)).toMatchObject({ state: "failed" });
+    expect(await progressOf(team, scan.id)).toEqual({
+      current: null,
+      done: [{ asset: repoA, outcome: "read", found: 1 }],
+    });
+  });
+
+  it("counts a failed Scan's rerun from the start: done, it lists each repo once, in order (#1275)", async () => {
+    const { team, scan } = await failedOnSecondRepo();
+    const reader = fakeReader({ [repoA.ref]: withSecret, [repoB.ref]: clean }).reader;
+
+    expect(await job(team, scan.id, undefined, wired(reader)).run).toBe(0);
+
+    expect(await scans.get(team, scan.id)).toMatchObject({ state: "done" });
+    expect(await progressOf(team, scan.id)).toEqual({
+      current: null,
+      done: [
+        { asset: repoA, outcome: "read", found: 1 },
+        { asset: repoB, outcome: "read", found: 0 },
+      ],
+    });
   });
 
   it("skips a file whose path a Finding can't hold, and counts it in the repo's log line without the path (story 3)", async () => {
@@ -674,6 +881,25 @@ describe("runScanJob with Guard's scanner and a repo too large to read (#1268)",
     expect(await coveredBy(team, scan.id)).toEqual([{ asset_ref: repoA.ref }]);
   });
 
+  it("records the skipped repo done as skipped with found 0, though a secret was read before the limit tripped (#1275)", async () => {
+    const team = await teamHolding([bigRepo, repoA]);
+    const scan = await queuedGuard(team, [bigRepo, repoA]);
+    const { reader } = archiveReader({
+      [bigRepo.ref]: tooLarge("src/config.ts"),
+      [repoA.ref]: tarballOf([secret("src/config.ts")]),
+    });
+
+    expect(await run(team, scan.id, reader).run).toBe(0);
+
+    expect((await scans.get(team, scan.id))?.progress).toEqual({
+      current: null,
+      done: [
+        { asset: bigRepo, outcome: "skipped", found: 0 },
+        { asset: repoA, outcome: "read", found: 1 },
+      ],
+    });
+  });
+
   it("leaves the skipped repo's Findings as they are, though the limit tripped after a file with a secret was read", async () => {
     const team = await teamHolding([bigRepo, repoA]);
     const first = await queuedGuard(team, [bigRepo, repoA]);
@@ -753,11 +979,11 @@ describe("runScanJob with Guard's scanner and a repo too large for its tarball, 
 
   /**
    * A RepoReader that reads each ref in `whole` through its tarball. Any other ref is too large for it: its tarball
-   * yields a file with a secret, then throws RepoTooLarge, and its tree gives `tree`.
+   * yields a file with a secret, then throws RepoTooLarge, and its tree gives `tree`, or throws it when it's an error.
    */
   function largeRepoReader(
     whole: Record<string, RepoFile[]>,
-    tree: (RepoFile | UnreadFile | ListedFile)[],
+    tree: (RepoFile | UnreadFile | ListedFile)[] | Error,
   ) {
     const reader: RepoReader = {
       async *readRepo(_installationId, repo) {
@@ -770,6 +996,7 @@ describe("runScanJob with Guard's scanner and a repo too large for its tarball, 
         throw new RepoTooLarge("tarball", "compressed", 50 * 1024 * 1024);
       },
       async *readTree() {
+        if (tree instanceof Error) throw tree;
         yield* tree;
       },
     };
@@ -885,6 +1112,58 @@ describe("runScanJob with Guard's scanner and a repo too large for its tarball, 
       guard!.rules.filter((rule) => rule !== SECRET_IN_REPO && rule !== PERMISSION_SKIP).sort(),
     );
     expect(rulesOn(bigRepo)).toHaveLength(6);
+  });
+
+  it("records the big repo done as partial, found counting its tree pass only, and the other read (#1275)", async () => {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [bigRepo.ref, smallRepo.ref], LEAD);
+    // The tarball pass sees one secret, in src/new.ts, before the limit trips; the tree pass sees what the settings
+    // file and .mcp.json show.
+    const id = await scanBoth(
+      team,
+      largeRepoReader({ [smallRepo.ref]: [secret("src/config.ts")] }, [
+        settings(["Bash(*)"]),
+        unpinnedMcp,
+      ]),
+    );
+
+    // On a first Scan, one opened Finding per Observation reported: all from the tree pass, none from the tarball
+    // pass's secret.
+    const onBig = (await findings.list(team)).filter((f) => f.asset.ref === bigRepo.ref);
+    expect(onBig.map((finding) => finding.rule_id).sort()).toEqual([
+      "guard/agent-can-read-env",
+      BLANKET_BASH_ALLOW,
+      MCP_SERVER_UNPINNED,
+      "guard/no-runtime-guard",
+    ]);
+    expect((await scans.get(team, id))?.progress).toEqual({
+      current: null,
+      done: [
+        { asset: bigRepo, outcome: "partial", found: 4 },
+        { asset: smallRepo, outcome: "read", found: 1 },
+      ],
+    });
+  });
+
+  it("records a repo whose tree is too large to read in part done as skipped, with found 0 (#1275)", async () => {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [bigRepo.ref, smallRepo.ref], LEAD);
+
+    const id = await scanBoth(
+      team,
+      largeRepoReader(
+        { [smallRepo.ref]: [secret("src/config.ts")] },
+        new TreeTooLarge("the tree", "truncated"),
+      ),
+    );
+
+    expect((await scans.get(team, id))?.progress).toEqual({
+      current: null,
+      done: [
+        { asset: bigRepo, outcome: "skipped", found: 0 },
+        { asset: smallRepo, outcome: "read", found: 1 },
+      ],
+    });
   });
 });
 

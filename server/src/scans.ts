@@ -45,13 +45,24 @@ export const QUEUED_SCAN_LIMIT_MINUTES = 15;
 export const RUNNING_SCAN_LIMIT_MINUTES = 150;
 
 /**
+ * Where a scanner tells the Scan Job how far it has got, Repo by Repo (#1275): `reading` as it starts a Repo, `done`
+ * once it has finished one. Each call's promise never rejects: a write that fails is logged by the Job, so progress
+ * never decides a Scan's outcome. Awaited, the calls land in order.
+ */
+export interface ScanProgressReporter {
+  reading(repo: ProgressRepo): Promise<void>;
+  done(entry: DoneAsset): Promise<void>;
+}
+
+/**
  * What a module hands over to be scanned: the Rules it checks, and the function that checks the Assets and reports
- * each problem through the recorder's `saw`. It throws for a Scan that couldn't run.
+ * each problem through the recorder's `saw`, and how far it has got through `progress` when it reports any (a scanner
+ * that ignores it still scans). It throws for a Scan that couldn't run.
  */
 export interface Scanner {
   rules: readonly RuleId[];
   scan(
-    target: { team: string; assets: Asset[]; rules: RuleId[] },
+    target: { team: string; assets: Asset[]; rules: RuleId[]; progress?: ScanProgressReporter },
     recorder: ScanRecorder,
   ): Promise<void>;
   /**
@@ -411,19 +422,19 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
           // Past the running limit, the Scan's Job is taken for dead (endStaleRunning ends it on the next read).
           .where("started_at", ">", sql<Date>`now() - ${RUNNING_LIMIT}`)
           // Only a Repo the Scan was queued with.
-          .where(sql<boolean>`assets @> jsonb_build_array(${repo}::jsonb)`);
+          .where(sql<boolean>`assets @> jsonb_build_array(${repo}::jsonb)`)
+          // Only a Repo not yet done: each is done once, so the Repos done never count past `assets`, and a Repo done
+          // is never current again.
+          .where(
+            sql<boolean>`not progress_done @> jsonb_build_array(jsonb_build_object('asset', ${repo}::jsonb))`,
+          );
         update =
           "current" in parsed
             ? update.set({ progress_current: repo })
-            : update
-                .set({
-                  progress_done: sql<string>`progress_done || ${JSON.stringify([parsed.done])}::jsonb`,
-                  progress_current: null,
-                })
-                // Each Repo done once, so the Repos done never count past `assets`.
-                .where(
-                  sql<boolean>`not progress_done @> jsonb_build_array(jsonb_build_object('asset', ${repo}::jsonb))`,
-                );
+            : update.set({
+                progress_done: sql<string>`progress_done || ${JSON.stringify([parsed.done])}::jsonb`,
+                progress_current: null,
+              });
         const row = await update.returningAll().executeTakeFirst();
         return row && toBody(row);
       });
