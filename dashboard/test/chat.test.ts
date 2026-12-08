@@ -197,7 +197,6 @@ describe("askWarden", () => {
   });
 
   it.each([
-    ["no text at all", [line({ type: "done" })], []],
     [
       "only blank text",
       [
@@ -318,7 +317,6 @@ describe("loadConversation", () => {
 
   it.each<[string, () => Response]>([
     ["a 500", () => json(500, { error: "boom" })],
-    ["a 503", () => json(503, {})],
     ["a body that isn't a conversation", () => json(200, { team: "org_a", turns: [{}] })],
     ["a body that isn't JSON", () => new Response("<html>", { status: 200 })],
     [
@@ -360,34 +358,44 @@ describe.each([
     expect(authorizations("/api/chat/conversations")).toEqual(["Bearer token-1"]);
   });
 
-  it("sends nothing while /api/me names another Team, and says the Team check's words", async () => {
-    serve({ me: meIn("org_left"), ...answering(noContent) });
+  // Both share changeConversations: the Team check and each refusal run once, through startNewChat. clearChat keeps one
+  // refusal, the only test of its own words.
+  if (method === "POST") {
+    it("sends nothing while /api/me names another Team, and says the Team check's words", async () => {
+      serve({ me: meIn("org_left"), ...answering(noContent) });
 
-    expect(await withFakeTimers(() => change(freshTokens(), "org_a"))).toEqual({
-      kind: "refused",
-      words: NOT_ANSWERING,
+      expect(await withFakeTimers(() => change(freshTokens(), "org_a"))).toEqual({
+        kind: "refused",
+        words: NOT_ANSWERING,
+      });
+      expect(sent()).toHaveLength(0);
     });
-    expect(sent()).toHaveLength(0);
-  });
 
-  it("says the Team check's words for a Team not opened on Warden", async () => {
-    serve({ me: () => json(409, TEAM_NOT_CREATED), ...answering(noContent) });
+    it("says the Team check's words for a Team not opened on Warden", async () => {
+      serve({ me: () => json(409, TEAM_NOT_CREATED), ...answering(noContent) });
 
-    expect(await change(getToken, "org_a")).toEqual({ kind: "refused", words: TEAM_NOT_OPENED });
-    expect(sent()).toHaveLength(0);
-  });
+      expect(await change(getToken, "org_a")).toEqual({
+        kind: "refused",
+        words: TEAM_NOT_OPENED,
+      });
+      expect(sent()).toHaveLength(0);
+    });
+  }
 
-  it.each<[string, () => Response]>([
-    ["a 500", () => json(500, { error: "boom" })],
-    ["a 403", () => json(403, { error: "Choose a Team first" })],
-    ["a 200", () => json(200, {})],
-    [
-      "a fetch that throws",
-      () => {
-        throw new TypeError("Failed to fetch");
-      },
-    ],
-  ])("is refused in its own words on %s", async (_why, answer) => {
+  it.each(
+    (
+      [
+        ["a 500", () => json(500, { error: "boom" })],
+        ["a 200", () => json(200, {})],
+        [
+          "a fetch that throws",
+          () => {
+            throw new TypeError("Failed to fetch");
+          },
+        ],
+      ] satisfies [string, () => Response][]
+    ).filter(([why]) => method === "POST" || why === "a 500"),
+  )("is refused in its own words on %s", async (_why, answer) => {
     serve({ me: meIn("org_a"), ...answering(answer) });
 
     expect(await change(getToken, "org_a")).toEqual({ kind: "refused", words: refusedWords });

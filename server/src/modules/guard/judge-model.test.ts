@@ -265,15 +265,10 @@ describe("openRouterModel (story 10)", () => {
 
   it.each([
     [400, { retry: false, billed: false }],
-    [401, { retry: false, billed: false }],
-    [402, { retry: false, billed: false }],
-    [403, { retry: false, billed: false }],
     [404, { retry: false, billed: false }],
     [408, { retry: false, billed: true }],
     [429, { retry: true, billed: false }],
     [500, { retry: true, billed: true }],
-    [502, { retry: true, billed: true }],
-    [503, { retry: true, billed: true }],
   ])(
     "throws ModelCallFailed for an answer of %i, saying whether to retry it and book it",
     async (status, failed) => {

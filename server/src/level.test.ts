@@ -26,8 +26,7 @@ describe("teamLevel", () => {
 
   it.each([
     [false, false],
-    [true, false],
-    [false, true],
+    // Standard's two facts both held: Audit-ready still wins over Standard.
     [true, true],
   ])(
     "gives Audit-ready whenever auditReady, with hookActive %s and sessionsJudged %s",

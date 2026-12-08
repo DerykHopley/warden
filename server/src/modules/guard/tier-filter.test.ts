@@ -42,8 +42,11 @@ const editInput = { file_path: "a.ts", old_string: "a", new_string: "b", replace
 /** An MCP tool's input: none of its keys is a listed one. */
 const mcpInput = { query: "select 1", database: "prod" };
 
-/** Each tier's `tool_input`, `undefined` where the tier keeps none. */
-const TOOL_INPUTS: [string, unknown, Record<PrivacyTier, unknown>][] = [
+/**
+ * Each tier's `tool_input`, `undefined` where the tier keeps none. Metadata drops every tool_input whatever its shape,
+ * so only the Bash command runs there.
+ */
+const TOOL_INPUTS: [string, unknown, Partial<Record<PrivacyTier, unknown>>][] = [
   [
     "a Bash command",
     others.tool_input,
@@ -53,17 +56,9 @@ const TOOL_INPUTS: [string, unknown, Record<PrivacyTier, unknown>][] = [
       content: others.tool_input,
     },
   ],
-  [
-    "a Write",
-    writeInput,
-    { metadata: undefined, details: { file_path: writeInput.file_path }, content: writeInput },
-  ],
-  [
-    "an Edit",
-    editInput,
-    { metadata: undefined, details: { file_path: "a.ts" }, content: editInput },
-  ],
-  ["an MCP tool's", mcpInput, { metadata: undefined, details: undefined, content: mcpInput }],
+  ["a Write", writeInput, { details: { file_path: writeInput.file_path }, content: writeInput }],
+  ["an Edit", editInput, { details: { file_path: "a.ts" }, content: editInput }],
+  ["an MCP tool's", mcpInput, { details: undefined, content: mcpInput }],
   [
     "every listed key",
     {
@@ -79,7 +74,6 @@ const TOOL_INPUTS: [string, unknown, Record<PrivacyTier, unknown>][] = [
       prompt: "fetch it",
     },
     {
-      metadata: undefined,
       details: {
         command: "c",
         description: "d",
@@ -96,11 +90,10 @@ const TOOL_INPUTS: [string, unknown, Record<PrivacyTier, unknown>][] = [
   [
     "a listed key whose value isn't a string",
     { command: ["rm", "-rf"], path: 7 },
-    { metadata: undefined, details: undefined, content: { command: ["rm", "-rf"], path: 7 } },
+    { details: undefined, content: { command: ["rm", "-rf"], path: 7 } },
   ],
-  ["a string", "ls", { metadata: undefined, details: undefined, content: "ls" }],
-  ["an array", ["ls"], { metadata: undefined, details: undefined, content: ["ls"] }],
-  ["null", null, { metadata: undefined, details: undefined, content: null }],
+  ["a string", "ls", { details: undefined, content: "ls" }],
+  ["null", null, { details: undefined }],
 ];
 
 describe("filterToTier: each tier's fields", () => {
@@ -130,7 +123,7 @@ describe("filterToTier: each tier's fields", () => {
   });
 
   describe.each(TOOL_INPUTS)("tool_input: %s", (_name, toolInput, kept) => {
-    it.each(TIERS)("at %s", (tier) => {
+    it.each(TIERS.filter((tier) => tier in kept))("at %s", (tier) => {
       const fields = filterToTier({ tool_input: toolInput }, tier);
       if (kept[tier] === undefined) expect(fields).not.toHaveProperty("tool_input");
       else expect(fields.tool_input).toEqual(kept[tier]);
@@ -139,10 +132,7 @@ describe("filterToTier: each tier's fields", () => {
 
   it.each([
     ["an object", { stdout: "ok", stderr: "" }],
-    ["an array", [{ type: "text", text: "ok" }]],
     ["a string", "ok"],
-    ["a number", 0],
-    ["a boolean", false],
     ["null", null],
   ])("keeps a tool_response that's %s at content only", (_name, toolResponse) => {
     expect(filterToTier({ tool_response: toolResponse }, "metadata")).toEqual({});
@@ -154,9 +144,7 @@ describe("filterToTier: each tier's fields", () => {
 
   it.each([
     ["cwd", { path: "/home/alice" }],
-    ["transcript_path", 7],
     ["error", { message: "failed" }],
-    ["prompt", ["deploy it"]],
   ])("drops a %s that isn't a string at every tier", (field, value) => {
     for (const tier of TIERS) expect(filterToTier({ [field]: value }, tier)).toEqual({});
   });
@@ -169,32 +157,28 @@ describe("filterToTier: each tier's fields", () => {
   });
 });
 
-describe.each(TIERS)("filterToTier: the Metadata fields' rule at %s", (tier) => {
+// The Metadata fields are read before the tier is, so their rule runs once, at metadata.
+describe("filterToTier: the Metadata fields' rule at metadata", () => {
   it.each([
     ["an object", { name: "Bash" }],
-    ["a number", 7],
-    ["a boolean", true],
-    ["null", null],
-    ["an array", ["Bash"]],
     ["a string over 256 characters", "x".repeat(257)],
     // Postgres stores neither in jsonb, so either would refuse the whole event.
     ["a string holding a NUL", "Ba\u0000sh"],
     ["a string with a lone surrogate", "Bash\ud800"],
   ])("drops a kept field whose value is %s", (_name, value) => {
-    expect(filterToTier({ hook_event_name: "PostToolUse", tool_name: value }, tier)).toEqual({
+    expect(filterToTier({ hook_event_name: "PostToolUse", tool_name: value }, "metadata")).toEqual({
       hook_event_name: "PostToolUse",
     });
   });
 
-  it("drops a 257-character model", () => {
-    expect(filterToTier({ model: "m".repeat(257) }, tier)).toEqual({});
-  });
-
   it("keeps a string of exactly 256 characters", () => {
     const model = "m".repeat(256);
-    expect(filterToTier({ model }, tier)).toEqual({ model });
+    expect(filterToTier({ model }, "metadata")).toEqual({ model });
   });
+});
 
+// Each tier reads its own fields (Details' cwd, Content's tool_response), each by its own name alone.
+describe.each(TIERS)("filterToTier: the Metadata fields' rule at %s", (tier) => {
   it("keeps no field from the object's prototype", () => {
     const event = JSON.parse(
       '{"__proto__": {"tool_name": "Bash", "cwd": "/home/alice", "tool_response": "x"}}',
@@ -248,12 +232,9 @@ describe("filterToTier: storable strings at details and content", () => {
     });
   });
 
-  it.each(["details", "content"] as const)(
-    "keeps a well-formed surrogate pair as it is at %s",
-    (tier) => {
-      expect(filterToTier({ cwd: "/srv/\u{1F680}" }, tier)).toEqual({ cwd: "/srv/\u{1F680}" });
-    },
-  );
+  it.each(["details"] as const)("keeps a well-formed surrogate pair as it is at %s", (tier) => {
+    expect(filterToTier({ cwd: "/srv/\u{1F680}" }, tier)).toEqual({ cwd: "/srv/\u{1F680}" });
+  });
 });
 
 // A SafeAgents check (#1068): the route has checked it against SafeAgentsCheckEvent, so these are its edges only.

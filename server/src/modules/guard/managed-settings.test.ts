@@ -43,7 +43,8 @@ describe("managedSettings: the events follow the Privacy tier", () => {
 });
 
 describe("managedSettings: every hook is the same http handler", () => {
-  it.each(["metadata", "details", "content"] as const)(
+  // One handler is built whatever the tier, and content sends every event, so it stands for them all.
+  it.each(["content"] as const)(
     "at %s: http, the events URL, 5 s, USER allowed, the token only in Authorization",
     (tier) => {
       const block = managedSettings({ url: URL_BASE, token: TOKEN, tier });

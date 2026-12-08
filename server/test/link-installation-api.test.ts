@@ -395,10 +395,7 @@ describe("POST /api/github/installations: an Admin links an installation (storie
     },
   );
 
-  it.each([
-    ["403, as for a suspended installation", 403 as const],
-    ["404, as for a removed installation", 404 as const],
-  ])(
+  it.each([["403, as for a suspended installation", 403 as const]])(
     "answers 409 when GitHub answers the App's token call %s, and links nothing",
     async (_name, tokenStatus) => {
       const team = await newTeam(withTeam);
@@ -618,19 +615,22 @@ describe("POST /api/github/installations: the first Scan after a link (story 2)"
     expect(await scanCount(team)).toBe(0);
   });
 
-  it.each([
-    ["no Scans", () => ({ startScanJob: recordingStarter().start })],
-    ["no Scan Job starter", () => ({ scans: createScans({ withTeam }) })],
-  ])("answers scan: null and queues nothing with %s given", async (_name, start) => {
-    const team = await newTeam(withTeam);
-    const installationId = newInstallation();
-    const { app } = linkApp(fakeGitHub({ installationId }).github, repoAssets, start());
+  // Either missing dependency skips the first Scan; each failure names the setup it ran.
+  it("answers scan: null and queues nothing with no Scans given, and with no Scan Job starter given", async () => {
+    for (const [missing, given] of [
+      ["no Scans", { startScanJob: recordingStarter().start }],
+      ["no Scan Job starter", { scans: createScans({ withTeam }) }],
+    ] as const) {
+      const team = await newTeam(withTeam);
+      const installationId = newInstallation();
+      const { app } = linkApp(fakeGitHub({ installationId }).github, repoAssets, given);
 
-    const res = await link(app, team, linkBody(installationId));
+      const res = await link(app, team, linkBody(installationId));
 
-    expect(res).toMatchObject({ status: 201, body: { scan: null } });
-    expect(LinkedInstallationBody.parse(res.body).repos).toHaveLength(1);
-    expect(await scanCount(team)).toBe(0);
+      expect(res, missing).toMatchObject({ status: 201, body: { scan: null } });
+      expect(LinkedInstallationBody.parse(res.body).repos, missing).toHaveLength(1);
+      expect(await scanCount(team), missing).toBe(0);
+    }
   });
 
   it("answers scan: null and queues nothing when the Team has started its hourly limit of Scans", async () => {

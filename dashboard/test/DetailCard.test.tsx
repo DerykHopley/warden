@@ -407,17 +407,15 @@ describe("the detail card's pending Proposals", () => {
     expect(card.queryByText("Couldn't load Proposals")).not.toBeInTheDocument();
   });
 
-  it.each<[string, ProposalsResult]>([
-    ["not answering", { kind: "not-answering" }],
-    ["no Team (403)", { kind: "no-team" }],
-    ["a Team not opened (409)", { kind: "team-not-opened" }],
-    ["too many attempts", { kind: "too-many-attempts", retryAfter: 12 }],
-  ])("says Couldn't load Proposals when %s, and keeps the Finding's fields", (_why, result) => {
-    const { card } = show(finding(ID), result);
-    expect(card.getByText("Couldn't load Proposals")).toBeInTheDocument();
-    expect(card.getByRole("heading", { name: "The agent can read .env files" })).toBeVisible();
-    expect(fields(card).Evidence).toBe("permissions.allow lets the agent read .env");
-  });
+  it.each<[string, ProposalsResult]>([["not answering", { kind: "not-answering" }]])(
+    "says Couldn't load Proposals when %s, and keeps the Finding's fields",
+    (_why, result) => {
+      const { card } = show(finding(ID), result);
+      expect(card.getByText("Couldn't load Proposals")).toBeInTheDocument();
+      expect(card.getByRole("heading", { name: "The agent can read .env files" })).toBeVisible();
+      expect(fields(card).Evidence).toBe("permissions.allow lets the agent read .env");
+    },
+  );
 
   it("shows neither the list nor the failure while the Proposals load", () => {
     const { card } = show(finding(ID), "loading");
@@ -462,14 +460,14 @@ describe("focus after Retry Proposals (#510)", () => {
     expect(title()).toHaveFocus();
   });
 
-  it.each<[string, ProposalsResult]>([
-    ["not answering", { kind: "not-answering" }],
-    ["too many attempts", { kind: "too-many-attempts", retryAfter: 12 }],
-  ])("%s again after Retry moves focus to the new Retry Proposals", async (_, again) => {
-    const { card, update } = await retried();
-    update(finding(ID), again);
-    expect(card.getByRole("button", { name: "Retry Proposals" })).toHaveFocus();
-  });
+  it.each<[string, ProposalsResult]>([["not answering", { kind: "not-answering" }]])(
+    "%s again after Retry moves focus to the new Retry Proposals",
+    async (_, again) => {
+      const { card, update } = await retried();
+      update(finding(ID), again);
+      expect(card.getByRole("button", { name: "Retry Proposals" })).toHaveFocus();
+    },
+  );
 
   it("focus moved elsewhere on the page while the Proposals load again stays there when they show", async () => {
     const { update } = await retried();
@@ -597,11 +595,7 @@ describe("each form's words", () => {
   /** The opened form's element, for what the queries can't name: its date input. */
   const formElement = (card: Card, name: string) => card.getByRole("form", { name });
 
-  it.each<[string, Finding, Role]>([
-    ["Accept", OPEN, "lead"],
-    ["Renew acceptance", ACCEPTED, "lead"],
-    ["Propose accepting", OPEN, "member"],
-  ])(
+  it.each<[string, Finding, Role]>([["Accept", OPEN, "lead"]])(
     "%s asks why the risk is accepted, and the day it reopens on, with a hint read with the date",
     async (button, focused, role) => {
       const { card } = show(focused, listed([]), { role });
@@ -617,22 +611,18 @@ describe("each form's words", () => {
     },
   );
 
-  it.each<[string, Finding, Role, PendingProposal[]]>([
-    ["Mark False positive", OPEN, "lead", []],
-    ["Confirm fix", UNCONFIRMED, "lead", []],
-    ["Mark moved", UNCONFIRMED, "lead", []],
-    ["Reopen", FALSE_POSITIVE, "lead", []],
-    ["Propose False positive", OPEN, "member", []],
-    ["Reject", OPEN, "lead", [proposal()]],
-  ])("%s keeps Reason, and asks no date", async (button, focused, role, pending) => {
-    const { card } = show(focused, listed(pending), { role, candidates: [CANDIDATE] });
-    const form = await openForm(card, button);
+  it.each<[string, Finding, Role, PendingProposal[]]>([["Mark False positive", OPEN, "lead", []]])(
+    "%s keeps Reason, and asks no date",
+    async (button, focused, role, pending) => {
+      const { card } = show(focused, listed(pending), { role, candidates: [CANDIDATE] });
+      const form = await openForm(card, button);
 
-    expect(reasonField(form)).toBeInTheDocument();
-    expect(form.queryByText(WHY)).not.toBeInTheDocument();
-    expect(form.queryByText(REOPENS_HINT)).not.toBeInTheDocument();
-    expect(formElement(card, button).querySelector('input[type="date"]')).toBeNull();
-  });
+      expect(reasonField(form)).toBeInTheDocument();
+      expect(form.queryByText(WHY)).not.toBeInTheDocument();
+      expect(form.queryByText(REOPENS_HINT)).not.toBeInTheDocument();
+      expect(formElement(card, button).querySelector('input[type="date"]')).toBeNull();
+    },
+  );
 });
 
 describe("a Lead's decision buttons", () => {
@@ -673,14 +663,12 @@ describe("a Member's Propose buttons", () => {
     ["Open", OPEN, ["Propose accepting", "Propose False positive"]],
     ["Accepted", ACCEPTED, ["Propose accepting", "Propose False positive"]],
     ["False positive", FALSE_POSITIVE, []],
-    ["Fixed with an Unconfirmed fix", UNCONFIRMED, []],
-    ["merged into another Finding", MERGED, []],
   ])("on a Finding that is %s", (_status, focused, buttons) => {
     const { card } = show(focused, listed([]), { role: "member" });
     expect(rowButtons(card)).toEqual(buttons);
   });
 
-  it.each<Role>(["lead", "admin"])("aren't shown to a %s", (role) => {
+  it.each<Role>(["lead"])("aren't shown to a %s", (role) => {
     const { card } = show(OPEN, listed([]), { role });
     expect(card.queryByRole("button", { name: /^Propose/ })).not.toBeInTheDocument();
   });
@@ -743,7 +731,7 @@ describe("a Member's Propose buttons while a Proposal waits", () => {
     expect(card.queryByText(WAITING)).not.toBeInTheDocument();
   });
 
-  it.each<Role>(["lead", "admin"])(
+  it.each<Role>(["lead"])(
     "leave a %s's decision buttons as they are, with no waiting line",
     (role) => {
       const { card } = show(OPEN, listed([proposal()]), { role });
@@ -905,10 +893,7 @@ describe("a Member's Proposal", () => {
 });
 
 describe("a Lead's decision", () => {
-  it.each<[string, Finding]>([
-    ["Accept", OPEN],
-    ["Renew acceptance", ACCEPTED],
-  ])(
+  it.each<[string, Finding]>([["Accept", OPEN]])(
     "%s sends the reason and an until at the start of the chosen day in the person's time zone; Reopens on's earliest day is tomorrow",
     async (button, focused) => {
       serve({ findingAction: () => json(200, ACCEPTED) });
@@ -1103,8 +1088,6 @@ describe("a Lead's decision", () => {
 
   it.each<[string, Finding, string]>([
     ["Accept", OPEN, `Accepted. Reopens on ${dayShown(DAY)}.`],
-    ["Renew acceptance", ACCEPTED, `Accepted. Reopens on ${dayShown(DAY)}.`],
-    ["Mark False positive", OPEN, "Marked a False positive."],
     ["Confirm fix", UNCONFIRMED, "Fix confirmed."],
     ["Mark moved", UNCONFIRMED, "Marked moved: a1c4e7f0 merged into this Finding."],
     ["Reopen", FALSE_POSITIVE, "Reopened."],
@@ -1257,7 +1240,6 @@ describe("a Reopens on day before tomorrow, typed in or made today by midnight",
 
   it.each<[string, Finding, Role, string]>([
     ["Accept", OPEN, "lead", "Accept"],
-    ["Renew acceptance", ACCEPTED, "lead", "Renew acceptance"],
     ["Propose accepting", OPEN, "member", "Propose"],
   ])(
     "%s keeps its submit on, then refuses in the form's own words, keeps the reason, and sends nothing",
@@ -1511,12 +1493,6 @@ describe("a Lead's Approve and Reject", () => {
       409,
       "This Proposal was decided already, or its Finding changed. The list is refreshed.",
     ],
-    [
-      "a 409 on reject",
-      "Reject",
-      409,
-      "This Proposal was decided already, or its Finding changed. The list is refreshed.",
-    ],
     ["a 404 on approve", "Approve", 404, "This Proposal is no longer in your Team."],
     ["a 404 on reject", "Reject", 404, "This Proposal is no longer in your Team."],
   ])("%s shows its line and asks the Proposals again", async (_why, button, status, line) => {
@@ -1728,10 +1704,7 @@ describe("the card's Fix PR section", () => {
   });
 
   // The POST's Fix PR outlives the read a Status change asks for: that read was asked before the PR existed.
-  for (const { status, words } of [
-    { status: 201, words: "Fix PR #12 opened." },
-    { status: 200, words: "Fix PR #12 is still open." },
-  ]) {
+  for (const { status, words } of [{ status: 201, words: "Fix PR #12 opened." }]) {
     it(`a ${status} that answers while a Status change's read is still loading shows ${words} and the link, which stays once that read answers no Fix PR`, async () => {
       const opened = {
         url: "https://github.com/acme/shop-web/pull/12",

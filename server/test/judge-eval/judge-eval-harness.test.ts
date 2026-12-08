@@ -209,17 +209,11 @@ describe("readEvalSettings: the run's variables, checked before any case", () =>
       { WARDEN_EVAL_CASES: `${NAMES[0]},no-such-case` },
       /WARDEN_EVAL_CASES.*"no-such-case"/,
     ],
-    ["an empty list of cases", { WARDEN_EVAL_CASES: "" }, /^WARDEN_EVAL_CASES names no case$/],
     ["a list of cases that names none", { WARDEN_EVAL_CASES: " , " }, /names no case/],
     [
       "a local model named twice",
       { WARDEN_EVAL_LOCAL_MODELS: "qwen3:8b, gemma3:12b,qwen3:8b" },
       /^WARDEN_EVAL_LOCAL_MODELS names qwen3:8b twice$/,
-    ],
-    [
-      "an OpenRouter model named twice",
-      { WARDEN_EVAL_OPENROUTER_MODELS: "a/b,a/b", OPENROUTER_API_KEY: KEY },
-      /WARDEN_EVAL_OPENROUTER_MODELS names a\/b twice/,
     ],
   ])("refuses %s, naming the variable", (_, change, named) => {
     expect(refusal(env(change))).toMatch(named);

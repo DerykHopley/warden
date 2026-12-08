@@ -409,11 +409,8 @@ async function listProposals(as: string, team: string, claims?: Record<string, u
 }
 
 describe("GET /api/proposals", () => {
-  it.each([
-    ["Member", MEMBER],
-    ["Lead", LEAD],
-    ["Admin", ADMIN],
-  ])(
+  // The list needs only a Member; require-role.test.ts proves a higher Role passes.
+  it.each([["Member", MEMBER]])(
     "answers a %s the Team's id and its pending Proposals, each marked stale or not",
     async (_role, as) => {
       // Which Proposals are listed and in what order, and the stale rule itself, are Findings.pendingProposals'

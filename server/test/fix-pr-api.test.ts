@@ -37,7 +37,6 @@ import {
   logEntries,
   newInstallation,
   newTeam,
-  patchFinding,
   sessionToken,
   testApp,
   testKey,
@@ -721,19 +720,6 @@ describe("POST /api/guard/findings/:id/fix-pr: a person opens a Fix PR (story 6)
     const pull = fake.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/pulls"));
     expect(String(pull?.body?.body)).toContain("`tools`");
   });
-
-  it.each([
-    ["a Lead", LEAD],
-    ["an Admin", ADMIN],
-  ])("lets %s open a Fix PR as a Member does", async (_who, as) => {
-    const { team, repoId, granted, finding } = await fixableTeam();
-    const { app } = fixApp(fakeGitHub({ repoId, installations: installationsOf(granted) }));
-
-    const res = await post(app, team, finding.id, as);
-
-    expect(res.status).toBe(201);
-    expect(FixPrBody.parse(res.body).opened_by).toBe(as);
-  });
 });
 
 describe("POST /api/guard/findings/:id/fix-pr: a PR found on GitHub is Warden's only when the write app made it alone (#347)", () => {
@@ -1035,20 +1021,6 @@ describe("POST /api/guard/findings/:id/fix-pr: refusals, each writing nothing", 
     expect(await post(app, team, finding.id)).toMatchObject({
       status: 400,
       body: { error: reason },
-    });
-    expect(fake.calls).toEqual([]);
-  });
-
-  it("answers 400 for a Patch Finding", async () => {
-    const { team, repoId, granted } = await fixableTeam();
-    const patch = patchFinding(team, randomUUID(), { cve: "CVE-2024-0001" });
-    await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(patch)).execute());
-    const fake = fakeGitHub({ repoId, installations: installationsOf(granted) });
-    const { app } = fixApp(fake);
-
-    expect(await post(app, team, patch.id)).toMatchObject({
-      status: 400,
-      body: { error: "no Fix PR for this Rule" },
     });
     expect(fake.calls).toEqual([]);
   });

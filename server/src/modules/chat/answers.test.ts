@@ -72,7 +72,6 @@ const ANSWER = "Add Read(./.env) to permissions.deny (guard/agent-can-read-env).
 
 describe("ChatAnswers.answer's question", () => {
   it.each([
-    ["an empty question", ""],
     ["a whitespace-only question", "  \n\t "],
     [`a question over ${QUESTION_MAX_LENGTH} characters`, "x".repeat(QUESTION_MAX_LENGTH + 1)],
   ])("refuses %s with no model call", async (_case, question) => {

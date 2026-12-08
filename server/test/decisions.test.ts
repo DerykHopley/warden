@@ -300,15 +300,9 @@ describe("a named decision on a Status its call doesn't allow", () => {
     },
   );
 
+  // Every call takes the same merged check, and the Status table above proves each call's own words.
   it.each<[Call, string]>([
     ["accept", "This Finding was merged into another Finding, so it can't be accepted."],
-    [
-      "markFalsePositive",
-      "This Finding was merged into another Finding, so it can't be marked a False positive.",
-    ],
-    ["confirmFix", "This Finding was merged into another Finding, so its fix can't be confirmed."],
-    ["markMoved", "This Finding was merged into another Finding, so it can't be marked moved."],
-    ["reopen", "This Finding was merged into another Finding, so it can't be reopened."],
   ])("%s refuses a Finding merged into another, in plain words", async (call, words) => {
     const team = await newTeam();
     const into = await given(team);

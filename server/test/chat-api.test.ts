@@ -243,11 +243,8 @@ const userMessage = (calls: FakeCall[]) =>
   )!.content;
 
 describe("POST /api/chat/answers answering a question (stories 1 and 2)", () => {
-  it.each([
-    ["a Member", MEMBER],
-    ["a Lead", LEAD],
-    ["an Admin", ADMIN],
-  ])(
+  // The route needs only a Member; require-role.test.ts proves a higher Role passes.
+  it.each([["a Member", MEMBER]])(
     "answers %s's question about the Team's Guard repo Finding as NDJSON: the streamed text, then done",
     async (_who, as) => {
       const { team, finding } = await guardTeam();
@@ -1102,12 +1099,6 @@ describe("POST /api/chat/answers's trace, one per question past the reservation 
       tracedCall({ inputTokens: 900, outputTokens: 60, costUsd: 0.0021, outcome: "refused" }),
     ],
     [
-      "an answer cut at its token cap: answered",
-      () => streamed([piece("Revoke the key, "), usagePiece(USAGE, "length"), "[DONE]"]),
-      "answered",
-      tracedCall({ inputTokens: 900, outputTokens: 60, costUsd: 0.0021, outcome: "answered" }),
-    ],
-    [
       "an answer stating no cost: answered, at UNPRICED_CALL_USD",
       () => streamedAnswer(ANSWER, { prompt_tokens: 900, completion_tokens: 60 }),
       "answered",
@@ -1253,13 +1244,6 @@ describe("POST /api/chat/answers's trace, one per question past the reservation 
       400,
     ],
     [
-      "an empty question (400)",
-      {},
-      (app: Hono<AppEnv>, team: string, findingId: string) =>
-        ask(app, team, MEMBER, { finding_id: findingId, question: "  " }),
-      400,
-    ],
-    [
       "a body over CHAT_BODY_MAX_BYTES (413)",
       {},
       (app: Hono<AppEnv>, team: string, findingId: string) =>
@@ -1338,7 +1322,6 @@ describe("POST /api/chat/answers's trace, one per question past the reservation 
 
   it.each([
     ["a streamed answer, Langfuse answering 500", {}, { status: 500 }],
-    ["a streamed answer, Langfuse not answering in time", {}, { code: "timeout" }],
     [
       "a 502, Langfuse unreachable",
       { reply: () => Response.json({ error: { code: 500 } }, { status: 500 }) },

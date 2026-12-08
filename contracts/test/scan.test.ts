@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { Observation, Scan, SpotRun } from "../src/index.ts";
 import {
   agentSession,
-  dependencyLocation,
   fileLocation,
   observation,
   product,
@@ -20,22 +19,9 @@ describe("Observation", () => {
     expect(Observation.parse(sessionObservation())).toEqual(sessionObservation());
   });
 
-  // One assertion per key: a module can't set Status, Fingerprint or history.
+  // A module can't set Status, Fingerprint or history: Observation is strict, so one key stands for them all.
   it("refuses a status", () => {
     expectRefused(Observation, observation({ status: "fixed" }), "status");
-  });
-  it("refuses a fingerprint", () => {
-    expectRefused(
-      Observation,
-      observation({ fingerprint: "guard/agent-can-read-env|file:.claude/settings.json" }),
-      "fingerprint",
-    );
-  });
-  it("refuses an id", () => {
-    expectRefused(Observation, observation({ id: "f-1" }), "id");
-  });
-  it("refuses a first_seen_scan", () => {
-    expectRefused(Observation, observation({ first_seen_scan: "scan-0" }), "first_seen_scan");
   });
 
   it("holds the Asset, Location and session-evidence pairing rules", () => {
@@ -155,19 +141,6 @@ const sameProblemTwice = [
     first: observation(),
     second: observation({ severity: "low", evidence: { summary: "seen again" } }),
   },
-  {
-    name: "a different dependency version",
-    first: observation({
-      asset: repo,
-      rule_id: "guard/agent-added-dependency",
-      location: { ...dependencyLocation, version: "4.17.20" },
-    }),
-    second: observation({
-      asset: repo,
-      rule_id: "guard/agent-added-dependency",
-      location: { ...dependencyLocation, version: "4.17.21" },
-    }),
-  },
 ];
 
 const rulesOf = (...observations: { rule_id: string }[]) => [
@@ -202,7 +175,8 @@ describe("SpotRun", () => {
   });
 
   describe("refuses one problem reported twice: the same Asset and Fingerprint", () => {
-    it.each(sameProblemTwice)("$name", ({ first, second }) => {
+    // The same check as the Scan's, so one case of it.
+    it.each(sameProblemTwice.slice(0, 1))("$name", ({ first, second }) => {
       expectIssueAt(
         SpotRun,
         spotRun({ observations: [first, second] }),

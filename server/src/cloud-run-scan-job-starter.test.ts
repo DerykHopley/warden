@@ -159,13 +159,13 @@ describe("cloudRunScanJobStarter", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  // Every non-2xx answer takes the same refusal-reading path, so 403 stands for the rest.
   it.each([
     [
       403,
       "PERMISSION_DENIED",
       "Permission 'run.jobs.runWithOverrides' denied on resource 'warden-scan'",
     ],
-    [404, "NOT_FOUND", "Resource 'warden-scan' of kind 'JOB' does not exist."],
   ])(
     "rejects when jobs.run answers %i, naming the step, the status and Google's reason, never the token",
     async (code, status, message) => {

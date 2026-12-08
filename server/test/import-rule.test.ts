@@ -124,9 +124,8 @@ describe("ADR 0005's import rule", () => {
   );
 
   it.each([
+    // index.ts's and seed.ts's ignores entries are proven by the start-up file tests above.
     "server/src/modules/guard/loader.ts",
-    "server/src/index.ts",
-    "server/src/seed.ts",
     "server/src/findings/loader.test.ts",
   ])("lets %s import() by a computed path and use createRequire", async (filePath) => {
     for (const code of [...Object.values(computedImports), ...Object.values(createRequires)]) {

@@ -58,18 +58,8 @@ describe("aiToolCheck", () => {
     },
   );
 
-  it.each([
-    ["Cursor", ".cursorrules", ".cursor/rules/a.mdc", ".cursor"],
-    ["Windsurf", ".windsurfrules", ".windsurf/rules/a.md", ".windsurf"],
-    [
-      "GitHub Copilot",
-      ".github/copilot-instructions.md",
-      ".github/instructions/ts.instructions.md",
-      ".github/copilot-instructions.md",
-    ],
-    ["Gemini CLI", "GEMINI.md", ".gemini/settings.json", ".gemini"],
-    ["Aider", ".aiderignore", ".aider.conf.yml", ".aider.conf.yml"],
-  ])(
+  // Every tool runs the same code, and the table above puts each of its paths at its fixed Location.
+  it.each([["Cursor", ".cursorrules", ".cursor/rules/a.mdc", ".cursor"]])(
     "keeps %s at one Location whichever of its paths the repo holds: %s, both, or %s",
     (_, one, other, at) => {
       const locations = [[one], [one, other], [other]].map((paths) =>
@@ -122,10 +112,7 @@ describe("aiToolCheck", () => {
     expect(both.map(({ location }) => location)).toEqual([{ kind: "file", path: ".cursor" }]);
   });
 
-  it.each([
-    ["Cursor", ".cursor/.cursorrules", ".cursor"],
-    ["Gemini CLI", ".gemini/GEMINI.md", ".gemini"],
-  ])(
+  it.each([["Cursor", ".cursor/.cursorrules", ".cursor"]])(
     "counts %s's %s, which both a folder and a file signal match, once at %s",
     (tool, path, at) => {
       const found = observe([path]);

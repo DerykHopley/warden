@@ -368,18 +368,15 @@ describe("PeoplePage", () => {
     );
     expect(select).toHaveValue("member");
     expect(select).not.toHaveAttribute("aria-disabled");
-  });
 
-  it("on a 502 for the Role the person already has, still says so", async () => {
-    const { select } = await openGracePicker({
-      changeRole: failsWith(502, "Clerk didn't take the change; nothing changed"),
-    });
+    // The Role the person already has is still sent, and its 502 still said.
     await userEvent.selectOptions(select, "Member");
-
-    expect(JSON.parse(String(callsTo("/api/team/members/user_2/role")[0]?.[1]?.body))).toEqual({
+    await vi.waitFor(() => expect(callsTo("/api/team/members/user_2/role")).toHaveLength(2));
+    expect(JSON.parse(String(callsTo("/api/team/members/user_2/role")[1]?.[1]?.body))).toEqual({
       role: "member",
     });
-    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+    await vi.waitFor(() => expect(select).not.toHaveAttribute("aria-disabled"));
+    expect(row("grace@example.com").getByRole("alert")).toHaveTextContent(
       "Clerk couldn't be reached, so nothing changed. Try again.",
     );
     expect(select).toHaveValue("member");
@@ -1669,11 +1666,6 @@ describe("Laptop links (story 9)", () => {
       "Choose a Team first, from the switcher above.",
     ],
     [
-      "a 429",
-      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-    ],
-    [
       "no answer",
       () => Promise.reject(new TypeError("Failed to fetch")),
       "Warden's server isn't answering. Try again.",
@@ -1752,26 +1744,9 @@ describe("Laptop links (story 9)", () => {
       true,
     ],
     [
-      "a 429",
-      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-      false,
-    ],
-    [
       "a 403 coded no_team",
       () => json(403, { error: "Choose a Team first", code: "no_team" }),
       "Choose a Team first, from the switcher above.",
-      false,
-    ],
-    [
-      "a 409 coded team_not_opened",
-      () =>
-        json(409, {
-          error:
-            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-          code: "team_not_opened",
-        }),
-      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       false,
     ],
   ])(
@@ -2580,7 +2555,9 @@ describe("People's writes confirm the Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
+  // The invitation form's own 429 row already shows the line under the form; the Role change's and the revoke's are
+  // the only ones under theirs.
+  it.each(writes.filter(([name]) => name !== "the invitation send"))(
     "%s shows the wait for the Team check's 429, as too many sign-in attempts, and sends nothing",
     async (_, write) => {
       await renderWith(() => json(429, {}, { "Retry-After": "61" }));

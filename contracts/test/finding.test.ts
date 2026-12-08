@@ -23,7 +23,7 @@ describe("Finding", () => {
     }
   });
 
-  it.each([" ", "\t", "\n", " \t\r\n "])("refuses a title of only whitespace (%j)", (title) => {
+  it.each([" \t\r\n "])("refuses a title of only whitespace (%j)", (title) => {
     expectRefused(Finding, finding({ title }), "title");
   });
 

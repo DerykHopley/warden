@@ -17,10 +17,10 @@ function runJob(env: Record<string, string>) {
 
 describe("the Scan Job's process", () => {
   it.each([
+    // One named() reads both variables, so the blank row (its trim) stands for a blank WARDEN_TEAM too.
     ["WARDEN_SCAN_ID missing", { WARDEN_TEAM: "org_a" }, "WARDEN_SCAN_ID"],
     ["WARDEN_SCAN_ID blank", { WARDEN_TEAM: "org_a", WARDEN_SCAN_ID: "  " }, "WARDEN_SCAN_ID"],
     ["WARDEN_TEAM missing", { WARDEN_SCAN_ID: "scan-1" }, "WARDEN_TEAM"],
-    ["WARDEN_TEAM blank", { WARDEN_SCAN_ID: "scan-1", WARDEN_TEAM: "" }, "WARDEN_TEAM"],
   ])("exits 1 before connecting with %s", async (_name, env, named) => {
     const { code, output } = await runJob({
       ...env,

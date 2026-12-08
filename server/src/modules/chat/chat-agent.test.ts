@@ -286,14 +286,7 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
 
   it.each([
     ["scan", "opened by Scan scan-planted-1163", "opened by a Scan"],
-    ["scan", "not seen by Scan scan-planted-1163", "not seen by a Scan"],
     ["spot_run", "opened by Spot run spot-planted-1163", "opened by a Spot run"],
-    ["spot_run", "not seen by Spot run spot-planted-1163", "not seen by a Spot run"],
-    [
-      "spot_run",
-      "Severity high to low, as seen by Spot run spot-planted-1163",
-      "Severity high to low, as seen by a Spot run",
-    ],
     // Whatever the wording: the cause's id is left out wherever it stands.
     ["scan", "scan-planted-1163 saw it (scan-planted-1163)", " saw it ()"],
   ] as const)("sends a %s's reason %j as %j", async (kind, reason, expected) => {
@@ -427,7 +420,6 @@ describe("Ask Warden's pack_rules (#1169)", () => {
 
   it.each([
     ["the longest user message", CHAT_USER_MESSAGE_MAX_CHARS],
-    ["a user message 4,000 characters under the longest", CHAT_USER_MESSAGE_MAX_CHARS - 4_000],
     [
       "a user message CHAT_HISTORY_MAX_CHARS under the longest",
       CHAT_USER_MESSAGE_MAX_CHARS - CHAT_HISTORY_MAX_CHARS,

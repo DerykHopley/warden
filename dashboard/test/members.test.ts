@@ -549,7 +549,12 @@ describe("People's writes confirm the active Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
+  // Every write hands the refusal back through the one writeInTeam, so two stand for them all.
+  it.each(
+    writes.filter(([name]) =>
+      ["changeMemberRoleInTeam", "changeMemberLaptopProfileInTeam"].includes(name),
+    ),
+  )(
     "%s hands back the Team check's refusal unchanged and sends nothing",
     async (_, route, path, send) => {
       serve({ me: () => json(429, {}, { "Retry-After": "30" }), ...route });

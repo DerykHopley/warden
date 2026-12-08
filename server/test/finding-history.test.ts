@@ -205,9 +205,8 @@ describe("finding_history's proposal_id", () => {
     );
 
   it.each([
+    // The check reads only `actor_kind = 'person'`, so one other kind stands for them all.
     ["job", "daily-expiry"],
-    ["scan", "scan-9"],
-    ["spot_run", "spot-9"],
   ] as const)("refuses it on a %s row, and adds no row", async (kind, id) => {
     const before = await rows();
 

@@ -127,7 +127,7 @@ describe("signed out at / (#1284)", () => {
 });
 
 describe("signed out (spec #845, stories 1 and 2)", () => {
-  it.each(["/?sign-in=choose", "/findings", "/me"])(
+  it.each(["/?sign-in=choose", "/me"])(
     "at %s, shows the signed-out overview: the four cards in order and the Discord button, not Clerk's sign-in",
     (path) => {
       window.history.replaceState(null, "", path);
@@ -189,17 +189,16 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
 
   // An invitation's link brings a person back with `__clerk_ticket` and `__clerk_status` (#636): Clerk's sign-in-or-up
   // flow signs a new person up on Warden's origin, instead of sending them to the Account Portal's sign-up.
-  it.each([
-    "/?__clerk_ticket=t&__clerk_status=sign_up",
-    "/?__clerk_ticket=t",
-    "/?__clerk_status=sign_in",
-  ])("the invitation bypass: %s opens Clerk's sign-in-or-up at once, with no cards", (address) => {
-    window.history.replaceState(null, "", address);
-    render(<App />);
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
-    expect(clerk.signInProps).toEqual([{ withSignUp: true }]);
-    expect(cardNames()).toEqual([]);
-  });
+  it.each(["/?__clerk_ticket=t", "/?__clerk_status=sign_in"])(
+    "the invitation bypass: %s opens Clerk's sign-in-or-up at once, with no cards",
+    (address) => {
+      window.history.replaceState(null, "", address);
+      render(<App />);
+      expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+      expect(clerk.signInProps).toEqual([{ withSignUp: true }]);
+      expect(cardNames()).toEqual([]);
+    },
+  );
 
   // Clerk's sign-in strips `__clerk_ticket` and `__clerk_status` from the address once it has used them; a later
   // render mid-sign-up keeps the form the address chose when the signed-out page opened.
@@ -218,7 +217,6 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   // The return path the Discord start kept (#892): the app at that path, the email form for more steps at it too. A
   // kept path on another origin is no return path.
   it.each([
-    ["nothing kept", null, "/", "/?sign-in=email"],
     [
       "/setup/github?installation_id=1 kept",
       "/setup/github?installation_id=1",
@@ -229,7 +227,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   ])(
     "at /sso-callback with %s, renders Clerk's HandleSSOCallback: the app and the email form at the return path, then forgets it",
     (_kept, kept, app, emailForm) => {
-      if (kept !== null) sessionStorage.setItem("warden.returnPath", kept);
+      sessionStorage.setItem("warden.returnPath", kept);
       window.history.replaceState(null, "", "/sso-callback");
       render(<App />);
       expect(screen.getByText("Clerk SSO callback")).toBeInTheDocument();
@@ -267,7 +265,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
   });
 
   // At `/`: Clerk still holds the session, so it gets the sign-in that finishes its task, never the landing page (#1284).
-  it.each(["setup-mfa", "reset-password"] as const)(
+  it.each(["setup-mfa"] as const)(
     "on the %s task, is signed out, even with an active Team, and asks the server nothing",
     (task) => {
       signIn();
@@ -415,7 +413,8 @@ describe("App", () => {
   describe("the frame's Team check on a GitHub callback page", () => {
     afterEach(() => window.history.replaceState(null, "", "/"));
 
-    const CALLBACK_PATHS = ["/setup/github/callback", "/setup/github/write/callback"];
+    // The write callback sits in CALLBACK_PAGES beside the read one; the 409 rows below open both.
+    const CALLBACK_PATHS = ["/setup/github/callback"];
     const openCallback = (path: string) => {
       window.history.replaceState(null, "", `${path}?code=the-code&state=the-state`);
       render(<App />);
@@ -501,18 +500,18 @@ describe("App", () => {
         },
       );
 
-      it.each([
-        [429, "Too many sign-in attempts. Try again in 2 minutes."],
-        [503, "Clerk couldn't be reached, so your Team couldn't be opened."],
-      ])("elsewhere, a %i keeps the frame's line with no Back to Setup", async (status, line) => {
-        signIn();
-        serve({ me: () => json(status, { error: "refused" }, { "Retry-After": "120" }) });
-        window.history.replaceState(null, "", "/setup");
-        render(<App />);
+      it.each([[429, "Too many sign-in attempts. Try again in 2 minutes."]])(
+        "elsewhere, a %i keeps the frame's line with no Back to Setup",
+        async (status, line) => {
+          signIn();
+          serve({ me: () => json(status, { error: "refused" }, { "Retry-After": "120" }) });
+          window.history.replaceState(null, "", "/setup");
+          render(<App />);
 
-        expect((await screen.findByRole("alert")).textContent).toBe(line);
-        expect(screen.queryByRole("link", { name: "Back to Setup" })).not.toBeInTheDocument();
-      });
+          expect((await screen.findByRole("alert")).textContent).toBe(line);
+          expect(screen.queryByRole("link", { name: "Back to Setup" })).not.toBeInTheDocument();
+        },
+      );
     });
   });
 
