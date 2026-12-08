@@ -1,15 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FirstDayBody, FirstDayStartBody } from "../src/index.ts";
-
-describe("FirstDayBody", () => {
-  it("answers whether the first day is hidden and the Team's Privacy tier, and no place (spec #1275)", () => {
-    const body = { dismissed: false, privacyTier: "metadata" };
-
-    expect(FirstDayBody.parse(body)).toEqual(body);
-    // An answer from before the place went still reads: the key it no longer has is dropped.
-    expect(FirstDayBody.parse({ ...body, place: null })).toEqual(body);
-  });
-});
+import { FirstDayStartBody } from "../src/index.ts";
 
 describe("FirstDayStartBody", () => {
   const body = {

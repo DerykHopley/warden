@@ -283,14 +283,11 @@ test.describe("Name your Team (spec #845)", () => {
       await page.goto("/");
       await create(page, "Ruth's first-day Team");
       await expectMeOf(page, baseURL!, "Ruth's first-day Team");
-      // Looking at a step is never stored: no place saved, and nothing but reads of the first day.
+      // Looking at a step is never stored: nothing but reads of the first day.
       const sent: string[] = [];
       page.on("request", (request) => {
         const { pathname } = new URL(request.url());
-        if (
-          pathname === "/api/me/first-day/place" ||
-          (pathname === "/api/me/first-day" && request.method() !== "GET")
-        ) {
+        if (pathname === "/api/me/first-day" && request.method() !== "GET") {
           sent.push(`${request.method()} ${pathname}`);
         }
       });

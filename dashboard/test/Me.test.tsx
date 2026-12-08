@@ -383,7 +383,7 @@ describe("an Admin's first day path (#1358)", () => {
     expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
   });
 
-  it("shows no chat, no Your modules and no Team start reads beside the path, and saves no place", async () => {
+  it("shows no chat, no Your modules and no Team start reads beside the path, and saves nothing", async () => {
     renderMe("admin", { firstDayStart: startOf({ githubConnected: true }) });
     await firstDay();
     await yourSessions();
@@ -391,7 +391,9 @@ describe("an Admin's first day path (#1358)", () => {
     expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
     expect(yourModules()).not.toBeInTheDocument();
     expect(callsTo("/api/repos")).toHaveLength(0);
-    expect(callsTo("/api/me/first-day/place")).toHaveLength(0);
+    expect(
+      callsTo("/api/me/first-day").filter(([, init]) => (init?.method ?? "GET") !== "GET"),
+    ).toEqual([]);
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 

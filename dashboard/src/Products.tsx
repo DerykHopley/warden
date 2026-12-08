@@ -425,7 +425,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
         list.refresh();
-        // A Product, and the Patch Scan its save ran, may add Products and Findings to the header (#945).
+        // The Patch Scan this save ran may bring the Team a Finding: the start is read again, so the header shows
+        // Findings (#951).
         refreshStart?.();
         focusOn(`name:${result.product.id}`);
         setOpen(null);

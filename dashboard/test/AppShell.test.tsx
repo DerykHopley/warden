@@ -726,22 +726,16 @@ describe("the header while an Admin's first day shows (#945)", () => {
   });
 
   // Refused, the header shows every page, where nothing started would show only Setup and Me (#1358's verifier); Me's
-  // path still opens at step 1 (Me.test.tsx). Which answers count as refused is first-day.test.ts's (readHeaderStart).
-  it.each<[string, Routes["firstDayStart"]]>([
-    ["refused (500)", () => json(500, { error: "boom" })],
-    ["in a shape it doesn't know", () => json(200, { started: "yes" })],
-    ["not answering", () => Promise.reject(new TypeError("Failed to fetch"))],
-  ])(
-    "shows an Admin every page when the first day's start read is %s",
-    async (_, firstDayStart) => {
-      openWithFirstDay("admin", "/people", { firstDayStart });
-      render(<App />);
+  // path still opens at step 1 (Me.test.tsx). Which answers count as refused (a 500, an unknown shape, no answer) is
+  // first-day.test.ts's (readHeaderStart); here, one of them.
+  it("shows an Admin every page when the first day's start read is refused (500)", async () => {
+    openWithFirstDay("admin", "/people", { firstDayStart: () => json(500, { error: "boom" }) });
+    render(<App />);
 
-      await header().findByText("Admin");
-      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
-      await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
-    },
-  );
+    await header().findByText("Admin");
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
+  });
 
   it("shows an Admin every page when the first day's start read is refused at its Team check", async () => {
     // The shell's /api/me answers; the start read's Team check, the next /api/me, is too many sign-in attempts.
