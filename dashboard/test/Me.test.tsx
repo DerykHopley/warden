@@ -1424,6 +1424,14 @@ describe("an Admin's Scan step (#1390)", () => {
     };
     const REFUSED: StartRoute = () => json(500, { error: "boom" });
     const NOT_ANSWERED_YET: StartRoute = () => new Promise<Response>(() => {});
+    const kicker = () => stepCard().querySelector(".path-kicker");
+    /** Runs the Scan under way on step 3 to its end, done. */
+    const scanEndsDone = async () => {
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(scanLink()).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+    };
 
     it("keeps Scan now on Setup hidden beside a Scan that ended done, until the start says step 3 is Done", async () => {
       // The start read asked at the Scan's end hasn't answered: an answer saying no Scan has run brings the link back
@@ -1439,14 +1447,6 @@ describe("an Admin's Scan step (#1390)", () => {
       expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
       expect(scanLink()).not.toBeInTheDocument();
     });
-    const kicker = () => stepCard().querySelector(".path-kicker");
-    /** Runs the Scan under way on step 3 to its end, done. */
-    const scanEndsDone = async () => {
-      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
-      expect(scanLink()).not.toBeInTheDocument();
-      await act(() => vi.advanceTimersByTimeAsync(5_100));
-      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
-    };
 
     it("brings back Scan now on Setup beside a Scan that ended done once the start read asked at its end is refused", async () => {
       renderMe("admin", {

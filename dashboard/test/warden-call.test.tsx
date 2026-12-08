@@ -4,7 +4,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GetToken } from "../src/api.ts";
-import { useLastAnswer, useTeamRead, type WardenCall } from "../src/warden-call.tsx";
+import { useLastAnswer, useTeamRead, useWardenCall, type WardenCall } from "../src/warden-call.tsx";
 import { fetchMock, meIn, serve } from "./fake-api.ts";
 
 type Answer = { kind: "items"; items: string[] } | { kind: "not-answering" };
@@ -74,6 +74,22 @@ describe("useLastAnswer", () => {
     hook.rerender();
     expect(read()).toBe(REFUSED);
     expect(hook.result.current.last).toEqual({ kind: "items", items: ["b"] });
+  });
+});
+
+describe("useWardenCall's answers (#1395)", () => {
+  it("counts each answer, the same one twice in a row too", async () => {
+    // One `call` and one `onSessionEnded` for every render, as a page holds them: new ones would ask again.
+    const call = vi.fn(async () => REFUSED);
+    const onSessionEnded = vi.fn();
+    const hook = renderHook(() => useWardenCall(call, onSessionEnded));
+    expect(hook.result.current.answers).toBe(0);
+    await waitFor(() => expect(hook.result.current.answers).toBe(1));
+
+    act(() => hook.result.current.refresh());
+
+    await waitFor(() => expect(hook.result.current.answers).toBe(2));
+    expect(hook.result.current.result).toBe(REFUSED);
   });
 });
 
