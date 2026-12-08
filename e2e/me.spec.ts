@@ -451,7 +451,21 @@ test("a Lead in a Team with Repos and no Scan follows Scan now from step 1 on Me
     "Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it: Scan now on Setup.",
   );
 
-  await card.getByRole("link", { name: "Scan now" }).click();
+  // Dressed as Findings' own Scan now (#1388's verify): a 44px target in the accent, with the solid focus ring.
+  const link = card.getByRole("link", { name: "Scan now" });
+  await expectTargets([link]);
+  await expectRings(page, [link]);
+  const accent = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--accent)";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(link).toHaveCSS("color", accent);
+
+  await link.click();
   await expect(page).toHaveURL(/\/setup#setup-repos$/);
   const repos = page.getByRole("region", { name: "Repos" });
   const scanNow = repos.getByRole("button", { name: "Scan now" });

@@ -187,6 +187,7 @@ button:focus-visible,
 .new-team:focus-visible,
 .level-line a:focus-visible,
 .setup-line a:focus-visible,
+.path-card .muted a:focus-visible,
 .setup-link a:focus-visible,
 .catalogue-licence a:focus-visible,
 .how-to summary:focus-visible,
@@ -1775,7 +1776,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .level-line a,
 .setup-line a,
-.setup-link a {
+.setup-link a,
+/* A link in a step card's line, as a Lead's Scan now before the first Scan (#1388). */
+.path-card .muted a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
