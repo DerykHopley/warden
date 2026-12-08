@@ -4,7 +4,8 @@
 # scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
 # (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creation
 # settings' form checks, the Team creators list among them (team_creation_settings_problems), so a preview refuses
-# before its build what the deploy would refuse after it (#774, #732, #900). Sourced, never run; the script
+# before its build what the deploy would refuse after it (#774, #732, #900); scripts/release-check.sh runs the key's
+# check before a release's full lane and build (#785). Sourced, never run; the script
 # sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling
 # anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist,
 # WARDEN_JUDGE_KEYS) before update_scan_job; WARDEN_JUDGE_KEYS before judge_secrets too.

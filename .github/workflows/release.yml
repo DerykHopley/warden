@@ -1,9 +1,9 @@
 name: Release
 
-# A release (docs/releasing.md): every push to main, or by hand from main. The full lane runs first; only when
-# it passes does the deploy job build the image, push it to the warden repository and run
-# scripts/cloud-run-deploy.sh <image> release: migrate, a tagged revision with no traffic, its health gate, then all
-# of the traffic and the daily Job's image.
+# A release (docs/releasing.md): every push to main, or by hand from main. The publishable key's form is checked
+# first (scripts/release-check.sh), then the full lane runs; only when it passes does the deploy job build the image,
+# push it to the warden repository and run scripts/cloud-run-deploy.sh <image> release: migrate, a tagged revision
+# with no traffic, its health gate, then all of the traffic and the daily Job's image.
 on:
   push:
     branches: [main]
@@ -13,11 +13,31 @@ permissions:
   contents: read
 
 jobs:
+  # Before the full lane and the image build (#785): with the five variables set, a publishable key the deploy would
+  # refuse (publishable_key_problem in scripts/lib/cloud-run.sh) fails the run here, naming the variable, never the
+  # key. With any of the five unset it passes, so the full lane still runs. No job-level if: a skipped check would skip
+  # the full lane that needs it.
+  check:
+    name: Check the publishable key's form
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v7
+      - name: The publishable key must hold a Clerk Frontend API host
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          CLOUD_SQL_CONNECTION: ${{ vars.CLOUD_SQL_CONNECTION }}
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+        run: scripts/release-check.sh
+
   # Outside the release lock: full lanes for several merges run side by side. GitHub applies the called workflows'
   # concurrency with this run's github context, so full-lane.yml and fast-lane.yml give a called run a group of its
   # own (this run's id); a group per ref would queue them, and a third merge would cancel the second's waiting lane.
   full-lane:
     name: Full lane
+    needs: check
     uses: ./.github/workflows/full-lane.yml
 
   # Without any of the five variables the deploy can't run, so it's skipped and the run stays green.
