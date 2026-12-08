@@ -255,8 +255,8 @@ export interface Findings {
   lastSpotRunAt(team: string, filter: { module: Module; since: Date }): Promise<string | null>;
   /**
    * What the Team's newest applied Scan of `module` (by `started_at`; never a Spot run, nor a Scan only queued, running
-   * or failed) covered, saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first.
-   * One transaction.
+   * or failed, nor a Device report's Scan: one with no `scan_requests` row that covered Device Assets only) covered,
+   * saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
    */
   lastScanCoverage(team: string, module: Module): Promise<LastScanCoverage | null>;
   /** One Finding's history, oldest first. Throws FindingNotFound for an id the Team doesn't have. */
@@ -740,6 +740,29 @@ export function createFindings({
           .select(["id", "started_at"])
           .where("kind", "=", "scan")
           .where("module", "=", module)
+          // Never a Device report's Scan, however recent (#1316): one with no queued row that covered Devices only. A
+          // queued Scan, or one that covered a Repo too (the demo seed's), is kept.
+          .where(({ and, exists, not, selectFrom }) => {
+            const coverage = () =>
+              selectFrom("scan_coverage as c")
+                .select("c.scan_id")
+                .whereRef("c.team_id", "=", "scans.team_id")
+                .whereRef("c.scan_id", "=", "scans.id");
+            return not(
+              and([
+                not(
+                  exists(
+                    selectFrom("scan_requests as r")
+                      .select("r.id")
+                      .whereRef("r.team_id", "=", "scans.team_id")
+                      .whereRef("r.id", "=", "scans.id"),
+                  ),
+                ),
+                exists(coverage().where("c.asset_kind", "=", "device")),
+                not(exists(coverage().where("c.asset_kind", "<>", "device"))),
+              ]),
+            );
+          })
           .orderBy("started_at", "desc")
           .orderBy("applied_at", "desc")
           .orderBy("id", "desc")

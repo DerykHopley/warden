@@ -17,6 +17,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings, type Findings } from "../src/findings/index.ts";
 import { DEFAULT_PACK_RULE_IDS } from "../src/modules/guard/default-pack.ts";
+import { deviceReportCoverage } from "../src/modules/guard/device-report.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { guardRoutes } from "../src/modules/guard/routes.ts";
@@ -722,4 +723,50 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
       kept: [],
     });
   });
+
+  it("answers the last Repo Scan, never a later accepted Device report's Scan (#1316)", async () => {
+    const team = await teamWithMember();
+    const queued = await queueScan(scans, team, "guard", [repo("web")]);
+    const repoScanAt = nextMinute();
+    await findings.scan(
+      {
+        id: queued.id,
+        started_at: repoScanAt,
+        team,
+        module: "guard",
+        assets: [repo("web")],
+        rules: [SECRET],
+      },
+      async (recorder) => {
+        recorder.saw(observation(repo("web"), SECRET));
+      },
+    );
+    await deviceReport(team);
+
+    const read = await findings.lastScanCoverage(team, "guard");
+
+    expect(read).toMatchObject({
+      id: queued.id,
+      started_at: repoScanAt,
+      covered: [{ rule_id: SECRET, asset: repo("web") }],
+      found: [{ rule_id: SECRET, asset: repo("web") }],
+    });
+  });
+
+  it("answers no last Scan for a Team whose only Guard Scans are Device reports (#1316)", async () => {
+    const team = await teamWithMember();
+    await deviceReport(team);
+    await deviceReport(team);
+
+    expect(await findings.lastScanCoverage(team, "guard")).toBeNull();
+  });
 });
+
+/**
+ * An accepted Device report of a Device in the Team, a minute after the run before, stored as Guard's report route
+ * stores it: one Guard Scan of the Device's Asset and the Device Rules.
+ */
+async function deviceReport(team: string) {
+  const device = { team, id: randomUUID() };
+  await findings.scanLocked(deviceReportCoverage(device, nextMinute()), async () => {});
+}
