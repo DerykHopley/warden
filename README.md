@@ -62,6 +62,7 @@ Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what ea
 
 - [Checks](docs/checks.md): the fast lane, the browser tests, and running the tests locally.
 - [Owner previews](docs/owner-previews.md): a running copy of any commit, to try before it reaches `main`.
+- [Architecture map](docs/architecture-map.html): every part, file and API route on one zoomable map, with the main flows. Download it and open it in a browser (GitHub shows HTML as source).
 
 **Also**
 
