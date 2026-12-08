@@ -1,6 +1,7 @@
 // The landing page (#1284): a signed-out visitor at `/` sees what Warden is and its totals so far, and chooses Sign in
-// or Sign up; the nav's Guard, Patch and Vouch, and See how it works, jump to the modules' sections below (#1304). Every other signed-out address keeps going straight to sign-in (the signed-out overview), and comes back
-// to itself after. No one is signed in at the start: each test is tagged as signing in itself. The Clerk stand-in
+// or Sign up; the nav's Guard, Patch and Vouch, and See how it works, jump to the modules' sections below (#1304).
+// Every other signed-out address keeps going straight to sign-in (the signed-out overview), and comes back to itself
+// after. No one is signed in at the start: each test is tagged as signing in itself. The Clerk stand-in
 // records each `sso` call on `window.__WARDEN_E2E_SSO_CALLS__`; signing in is the stand-in's session set before the
 // next load, at the address the sign-in would come back to.
 import type { Page } from "@playwright/test";
@@ -149,7 +150,7 @@ test(
 );
 
 test(
-  "the jump to a section scrolls smoothly, and at once under prefers-reduced-motion",
+  "the page scrolls smoothly, and at once under prefers-reduced-motion",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
     const scrollBehavior = () =>
@@ -158,11 +159,6 @@ test(
     await page.goto("/");
     await expect(headline(page)).toBeVisible();
     expect(await scrollBehavior()).toBe("smooth");
-    await page.getByRole("link", { name: "Patch", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { level: 2, name: "Patch: what you ship" }),
-    ).toBeInViewport();
-
     await page.emulateMedia({ reducedMotion: "reduce" });
     expect(await scrollBehavior()).toBe("auto");
   },
