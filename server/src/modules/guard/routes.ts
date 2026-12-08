@@ -4,6 +4,7 @@ import {
   assetKey,
   MAX_SCAN_ASSETS,
   type Asset,
+  type CoverageSummaryBody,
   type LinkedInstallationBody,
   type ReadInstallationsBody,
   type RepoAssetBody,
@@ -11,9 +12,10 @@ import {
   type ScanBody,
 } from "@warden/contracts";
 import type { MountRoutes } from "../../app.ts";
+import type { Findings, LastScanCoverage } from "../../findings/index.ts";
 import type { Logger } from "../../log.ts";
 import { startScan, type ScanJobStarter, type Scans } from "../../scans.ts";
-import { DEFAULT_PACK_RULE_IDS } from "./default-pack.ts";
+import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "./default-pack.ts";
 import {
   gitHubAppRoute,
   gitHubLinkRoute,
@@ -41,8 +43,50 @@ function repoAssetBody(repo: RepoAsset): RepoAssetBody {
 }
 
 /**
+ * What the last Guard Scan checked (spec #1275, story 10): its Repos, by ref, being those it covered and those the
+ * queued Scan named, skipped ones too; and each Default Pack Rule it covered on one of them or saw a Finding of there,
+ * in the Pack's order, with each Repo found, passed or not checked. Other Assets and Rules aren't answered.
+ */
+function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["last_scan"]> {
+  const onRepo = (pairs: LastScanCoverage["covered"]) =>
+    pairs.filter((pair) => pair.asset.kind === "repo");
+  const covered = onRepo(read.covered);
+  const found = onRepo(read.found);
+  const refs = new Set([
+    ...(read.queued ?? []).filter((asset) => asset.kind === "repo").map((asset) => asset.ref),
+    ...covered.map((pair) => pair.asset.ref),
+  ]);
+  const repos = [...refs].sort().map((ref): Asset => ({ kind: "repo", ref }));
+  const pairKey = (ruleId: string, asset: Asset) => `${ruleId} ${assetKey(asset)}`;
+  const coveredKeys = new Set(covered.map((pair) => pairKey(pair.rule_id, pair.asset)));
+  const foundKeys = new Set(found.map((pair) => pairKey(pair.rule_id, pair.asset)));
+  const ruleIds = new Set([...covered, ...found].map((pair) => pair.rule_id));
+  return {
+    id: read.id,
+    started_at: read.started_at,
+    repos,
+    rules: DEFAULT_PACK.filter((rule) => ruleIds.has(rule.ruleId)).map((rule) => {
+      const state = (repo: Asset) => {
+        const key = pairKey(rule.ruleId, repo);
+        if (foundKeys.has(key)) return "found";
+        return coveredKeys.has(key) ? "passed" : "not_checked";
+      };
+      return {
+        rule_id: rule.ruleId,
+        topic: rule.topic,
+        title: rule.title,
+        found: repos.filter((repo) => state(repo) === "found"),
+        passed: repos.filter((repo) => state(repo) === "passed"),
+        not_checked: repos.filter((repo) => state(repo) === "not_checked"),
+      };
+    }),
+  };
+}
+
+/**
  * Guard's routes; linking needs `github`, which comes with the logger its failures are written to. `now` is the clock
- * the kept slug ages by. With `scans` and `startScanJob`, a link starts the first Scan of its repos.
+ * the kept slug ages by. With `scans` and `startScanJob`, a link starts the first Scan of its repos. `findings` answers
+ * what the last Guard Scan checked.
  */
 export function guardRoutes(
   deps: {
@@ -50,6 +94,7 @@ export function guardRoutes(
     now?: () => number;
     scans?: Scans;
     startScanJob?: ScanJobStarter;
+    findings?: Pick<Findings, "lastScanCoverage">;
   } & GitHubClient,
 ): MountRoutes {
   const { repoAssets, now = Date.now } = deps;
@@ -138,6 +183,17 @@ export function guardRoutes(
           last_scan: last.get(assetKey(repo.asset)) ?? null,
         })),
       } satisfies ReposBody);
+    });
+
+    // Any person in the Team reads what its last Guard Scan checked (spec #1275, story 10): null before its first, or
+    // with no `findings` here.
+    app.get("/api/guard/coverage", requireRole("member"), async (c) => {
+      const team = c.get("team");
+      const read = deps.findings ? await deps.findings.lastScanCoverage(team, "guard") : null;
+      return c.json({
+        team,
+        last_scan: read === null ? null : lastScanBody(read),
+      } satisfies CoverageSummaryBody);
     });
 
     // Any person in the Team reads which installations are linked, and when (#413), as the write grant is read.

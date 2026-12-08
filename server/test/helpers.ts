@@ -576,6 +576,7 @@ const noFindings: Findings = {
   listByRules: noDatabase,
   coverageSince: noDatabase,
   lastSpotRunAt: noDatabase,
+  lastScanCoverage: noDatabase,
   history: noDatabase,
   overview: noDatabase,
   accept: noDatabase,

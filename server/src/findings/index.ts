@@ -90,6 +90,24 @@ export interface CoverageEntry {
   last_covered_at: string;
 }
 
+/** One Rule and Asset pair. */
+export interface RuleAssetPair {
+  rule_id: RuleId;
+  asset: Asset;
+}
+
+/** What a Team's newest applied Scan of one module covered and saw (spec #1275, story 10). */
+export interface LastScanCoverage {
+  id: string;
+  started_at: string;
+  /** The Assets the queued Scan named (its `scan_requests` row of the same id), skipped ones too; null with no row. */
+  queued: Asset[] | null;
+  /** The pairs it covered: an Asset it skipped, or a Rule it couldn't check on an Asset read in part, has none. */
+  covered: RuleAssetPair[];
+  /** The pairs it saw a Finding on: Findings whose `last_seen_scan` is this Scan, whatever their Status now. */
+  found: RuleAssetPair[];
+}
+
 /** What `propose` takes: who asks (a person or an agent), and the decision they suggest. */
 export type ProposeInput = ProposeBody & { requester: Actor };
 
@@ -193,6 +211,11 @@ export interface Findings {
   coverageSince(team: string, filter: { rules: RuleId[]; since: Date }): Promise<CoverageEntry[]>;
   /** When the Team's newest Spot run of `module` started, when that is at or after `since`; otherwise null. */
   lastSpotRunAt(team: string, filter: { module: Module; since: Date }): Promise<string | null>;
+  /**
+   * What the Team's newest applied Scan of `module` (by `started_at`; never a Spot run, nor a Scan only queued, running
+   * or failed) covered and saw, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
+   */
+  lastScanCoverage(team: string, module: Module): Promise<LastScanCoverage | null>;
   /** One Finding's history, oldest first. Throws FindingNotFound for an id the Team doesn't have. */
   history(team: string, findingId: string): Promise<HistoryEntry[]>;
   /**
@@ -583,6 +606,57 @@ export function createFindings({
           .where("started_at", ">=", since)
           .executeTakeFirstOrThrow();
         return row.last === null ? null : isoDateTime(row.last);
+      });
+    },
+
+    lastScanCoverage(team, module) {
+      return withTeam(team, async (tx) => {
+        const scan = await tx
+          .selectFrom("scans")
+          .select(["id", "started_at"])
+          .where("kind", "=", "scan")
+          .where("module", "=", module)
+          .orderBy("started_at", "desc")
+          .orderBy("applied_at", "desc")
+          .orderBy("id", "desc")
+          .limit(1)
+          .executeTakeFirst();
+        if (scan === undefined) return null;
+        const request = await tx
+          .selectFrom("scan_requests")
+          .select("assets")
+          .where("id", "=", scan.id)
+          .where("module", "=", module)
+          .executeTakeFirst();
+        const covered = await tx
+          .selectFrom("scan_coverage")
+          .select(["rule_id", "asset_kind", "asset_ref"])
+          .where("scan_id", "=", scan.id)
+          .orderBy("rule_id")
+          .orderBy("asset_kind")
+          .orderBy("asset_ref")
+          .execute();
+        const found = await tx
+          .selectFrom("findings")
+          .select(["rule_id", "asset_kind", "asset_ref"])
+          .distinct()
+          .where("module", "=", module)
+          .where("last_seen_scan", "=", scan.id)
+          .orderBy("rule_id")
+          .orderBy("asset_kind")
+          .orderBy("asset_ref")
+          .execute();
+        const pair = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) => ({
+          rule_id: row.rule_id,
+          asset: { kind: row.asset_kind, ref: row.asset_ref },
+        });
+        return {
+          id: scan.id,
+          started_at: isoDateTime(scan.started_at),
+          queued: request === undefined ? null : request.assets,
+          covered: covered.map(pair),
+          found: found.map(pair),
+        };
       });
     },
 
