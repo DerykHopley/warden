@@ -193,6 +193,8 @@ button:focus-visible,
 .field select:focus-visible,
 .candidate input:focus-visible,
 .product-name:focus-visible,
+.laptop-profile-name:focus-visible,
+.standing-acceptance:focus-visible,
 h1[data-focus]:focus-visible,
 .connect-heading:focus-visible,
 .setup-section > h2:focus-visible,
@@ -204,6 +206,7 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
+.connect-step a:focus-visible,
 .conversation-pages a:focus-visible,
 .module-steps a:focus-visible,
 a.conversation-tile:focus-visible,
@@ -211,6 +214,8 @@ a.conversation-tile:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .first-day h2:focus-visible,
+.first-day h3:focus-visible,
+.device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
 .role-word:focus-visible,
@@ -487,6 +492,35 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* People's Devices (Guard Local spec #562, story 8; #896): under the People table, above the not-opened list, an h2 as
+   the invitations list's over a table in the People table's look, an Admin's kind select in the Role picker's. The
+   latest report is one short line each, an org's UUID in mono wrapping rather than pushing the page sideways. Under
+   640px a row shows the person and the kind only, as the People table shows the name and Role. */
+.devices {
+  margin-top: 24px;
+}
+
+.devices td {
+  overflow-wrap: anywhere;
+}
+
+.device-report-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-report-lines li + li {
+  margin-top: 4px;
+}
+
+@container app-column (max-width: 639px) {
+  .devices .device-seen,
+  .devices .device-report {
+    display: none;
+  }
 }
 
 /* A refused read's words (the people read again, or the links), and Retry when it has one, above the People table it
@@ -771,6 +805,26 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   cursor: pointer;
 }
 
+/* An Admin's Laptop profile select in a People row (Guard Local story 2): under the Role picker in the same cell, so it
+   shows at every width, labelled above in the field label's words. It is the Role picker's look and states, and never
+   wider than 16rem or its cell, so a long profile name never pushes the page sideways. */
+.profile-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 16rem;
+  margin-top: 8px;
+}
+
+/* Only the label is smaller: the select keeps the Role picker's size. */
+.profile-picker .field-label {
+  font-size: 0.875rem;
+}
+
+.profile-picker .role-picker {
+  width: 100%;
+}
+
 /* A row's message after a change it couldn't make: words in a quiet box, under the Role. */
 .row-message {
   margin: 8px 0 0;
@@ -810,6 +864,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
   .invitation-email {
     flex: 1;
+  }
+
+  /* The Laptop profile select, between Role and Send: a long profile name is cut, not the email field. */
+  .invitation-profile {
+    max-width: 16rem;
   }
 }
 
@@ -1266,7 +1325,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .pending-invitations h2,
-.not-opened h2 {
+.not-opened h2,
+.devices h2 {
   margin: 0 0 12px;
   font-family: var(--font-head);
   font-size: 1.125rem;
@@ -1851,6 +1911,199 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .judge-model-setting dd {
+  margin: 0;
+}
+
+/* Setup's Laptop profiles (Guard Local spec #562, #817): laid out as Products are, under its own names. Add above the
+   list (and a refused read again's line and Retry above that), one card per profile with its name and Edit on one
+   line, its lines spaced as a card's, then its settings as the Judge's model's are: the orgs one per line with no
+   bullets, each value mono and wrapping rather than pushing the page sideways. */
+.laptop-profiles-refused {
+  margin-bottom: 16px;
+}
+
+.laptop-profiles-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.laptop-profile-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.laptop-profile-adding {
+  margin: 0 0 12px;
+}
+
+.laptop-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.laptop-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.laptop-profile > p {
+  margin: 0 0 8px;
+}
+
+.laptop-profile > p:last-child {
+  margin-bottom: 0;
+}
+
+.laptop-profile-setting {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-setting dt {
+  font-weight: 600;
+}
+
+.laptop-profile-setting dd {
+  margin: 0;
+}
+
+.laptop-profile-orgs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile-value {
+  overflow-wrap: anywhere;
+}
+
+/* The form, as the Product form is: its fields in one fieldset, disabled while a save runs, that draws nothing of its
+   own; Save and Cancel, then the refusal line, outside it, so a busy Save keeps focus (#585), each spaced by the
+   form's gap rather than its own margin. */
+.laptop-profile-form,
+.laptop-profile-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.laptop-profile-form fieldset.field {
+  gap: 8px;
+}
+
+.laptop-profile-form .notice {
+  margin: 0;
+}
+
+/* Add's "Use this profile on my laptop" (#1267): the Internet-facing box's look, at the start of its line at every
+   width, where a Product's framework row puts it at the end. */
+.laptop-profile-form .check {
+  align-self: flex-start;
+}
+
+/* A field's label with its "(required)" mark beside it (#1215): the mark in --muted at normal weight, so it reads as a
+   note on the label, not part of it; it wraps under the label on a narrow screen. */
+.laptop-profile-form .field-head {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: baseline;
+}
+
+.laptop-profile-form .field-required {
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+/* What's wrong with a field, under its control: set apart by weight, not colour, as a refused card's line is. */
+.laptop-profile-form .field-problem {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* A profile's Standing acceptances (#842), under its settings: a small heading as the detail card's are, then one entry
+   per Rule and kind, set apart from the next by a rule line, its lines spaced as the card's; Set a Standing acceptance
+   under them, and its form under that, spaced from it as the card's lines are. */
+.standing-acceptances-head {
+  margin: 16px 0 8px;
+  font-size: 0.9375rem;
+}
+
+.standing-acceptance-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.standing-acceptance {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.standing-acceptance:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.standing-acceptance p {
+  margin: 0 0 4px;
+}
+
+.standing-acceptance p:last-child {
+  margin-bottom: 0;
+}
+
+.standing-acceptance-rule {
+  font-weight: 600;
+}
+
+.standing-acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.standing-acceptance-form {
+  margin: 16px 0 0;
+}
+
+.laptop-profile-adding .standing-acceptance-form {
   margin: 0;
 }
 
@@ -2757,6 +3010,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field textarea,
 .field input[type="date"],
 .field input[type="email"],
+.field input[type="password"],
 .field input[type="text"],
 .field select {
   width: 100%;
@@ -2889,18 +3143,59 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* A typed link's Unverified sentence (story 7), under the line saying when it was linked. */
+.linked-line + .linked-line {
+  margin-top: 8px;
+}
+
 .next-steps {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.next-steps a {
+.next-steps a,
+.connect-step a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent);
   border-radius: var(--radius);
+}
+
+/* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
+   profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
+   Copy button. The /device address is a link with Where to go next's 44px target, its long origin wrapping too. */
+.connect-step {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.connect-step li + li {
+  margin-top: 12px;
+}
+
+.connect-step .hook-block {
+  margin: 8px 0;
+}
+
+.connect-step a {
+  overflow-wrap: anywhere;
+}
+
+/* Setup's Laptop profiles end with the same two commands (#1222), under their own heading, apart from the cards. */
+.laptop-profiles-install {
+  margin-top: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.laptop-profiles-install h3 {
+  margin: 0 0 8px;
+}
+
+.laptop-profiles-install > p {
+  margin: 0 0 12px;
 }
 
 .step-done {
@@ -3102,7 +3397,9 @@ button.text-button {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 0 8px;
+  /* 10px above and below: a one-line step stays 44px high, and the link's 12px padding (its target) stays inside the
+     step, so the ring round the step holds it on a step that wraps too (#1225). */
+  padding: 10px 8px;
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
@@ -3114,10 +3411,29 @@ button.text-button {
 }
 
 /* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
-   full; its 12px padding above and below keeps a target at least 44px high round the text. */
+   full; its 12px padding above and below keeps a target at least 44px high round the text. Focus scrolls the link into
+   view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
+   or "Done" line, the step's padding and the ring): the whole ring then stops above the closed Ask Warden strip at
+   390px, which the page's scroll padding keeps clear of (#1248). */
 .module-steps a {
   display: inline;
   padding: 12px 0;
+  scroll-margin-bottom: 32px;
+}
+
+/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place
+   of an aria-current step's outline; the link draws none of its own (#1225). An inline link's outline is drawn round
+   each line it sits on, its padding included, so on a step that wraps it cut through the next line and left "(optional)"
+   and "Done" outside it. A browser without :has() keeps the ring on the link, from the shared rule. */
+@supports selector(:has(a:focus-visible)) {
+  .module-steps li:has(a:focus-visible) {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .module-steps a:focus-visible {
+    outline: none;
+  }
 }
 
 /* A step's mark: its number, or ✓ once Done; drawn from data-mark, so it adds no words to the step. */
@@ -3177,6 +3493,30 @@ button.text-button {
 
 .me-line {
   margin: 12px 0 0;
+}
+
+/* The device approval page (Guard Local spec #562, story 6): Me's card width, the Link step's form, the code in mono,
+   and the warning a step heavier than the line naming the Team. Approved, its one line takes focus where the form was. */
+.device-approval {
+  max-width: 640px;
+}
+
+.device-approval > p:first-child {
+  margin-top: 0;
+}
+
+.device-warning {
+  font-weight: 600;
+}
+
+/* As specific as .field input[type="text"]'s `font: inherit`, and after it, so the typed code stays mono. */
+.field.device-code-field input[type="text"] {
+  font-family: var(--font-mono);
+}
+
+.device-approved {
+  margin: 0;
+  border-radius: var(--radius);
 }
 
 /* Your sessions (Me): the person's own sessions, newest first, a line between each. Under each session's times, a

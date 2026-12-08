@@ -131,13 +131,31 @@ async function migrateTestDatabase(name: string, folder: string, connection: pg.
 /** A folder holding copies of the shipped migrations up to and including `last` (its name without `.sql`), and a way
  * to remove it. Throws when no shipped migration is `last`: a typo would otherwise copy a different set. */
 async function migrationsUpTo(last: string) {
-  const shipped = await readdir(MIGRATIONS_FOLDER);
-  if (!shipped.includes(`${last}.sql`)) throw new Error(`no shipped migration ${last}.sql`);
+  const shipped = await shippedMigrationNames();
+  if (!shipped.includes(last)) throw new Error(`no shipped migration ${last}.sql`);
+  return migrationsNamed(shipped.filter((name) => name <= last));
+}
+
+/** The migrations Warden ships, by name (a file name without `.sql`), in byte order: the order the runner applies
+ * them in. */
+export async function shippedMigrationNames(): Promise<string[]> {
+  return (await readdir(MIGRATIONS_FOLDER))
+    .filter((file) => file.endsWith(".sql"))
+    .map((file) => file.slice(0, -".sql".length))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** A folder holding copies of exactly the shipped migrations `names` (each without `.sql`), and a way to remove it:
+ * a set some database has run, such as a release's, where a name cut-off would also take in a file added since that
+ * sorts below it. Throws when one isn't shipped. */
+export async function migrationsNamed(names: readonly string[]) {
+  const shipped = await shippedMigrationNames();
+  const missing = names.filter((name) => !shipped.includes(name));
+  if (missing.length > 0) throw new Error(`no shipped migration ${missing.join(", ")}`);
   const folder = await mkdtemp(join(tmpdir(), "warden-migrations-"));
-  const files = shipped.filter(
-    (file) => file.endsWith(".sql") && file.slice(0, -".sql".length) <= last,
-  );
-  for (const file of files) await copyFile(join(MIGRATIONS_FOLDER, file), join(folder, file));
+  for (const name of names) {
+    await copyFile(join(MIGRATIONS_FOLDER, `${name}.sql`), join(folder, `${name}.sql`));
+  }
   return { folder, remove: () => rm(folder, { recursive: true }) };
 }
 

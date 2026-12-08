@@ -48,4 +48,26 @@ describe("Guard's move rule", () => {
     expect(guardMoveRule(fixed, finding({ id: "f-2", asset: api }))).toBe(false);
     expect(guardMoveRule(fixed, finding({ id: "f-2", asset: product }))).toBe(false);
   });
+
+  describe("on a Device (#823)", () => {
+    const device = { kind: "device", ref: "3f2a1b0c-0000-4000-8000-000000000001" } as const;
+    const onDevice = (id: string, name: string, status: Finding["status"] = "open") =>
+      finding({
+        id,
+        status,
+        asset: device,
+        rule_id: "guard/device-login-outside-org",
+        location: { kind: "setting", name },
+      });
+
+    it("doesn't match one agent's login put right with another agent's new one", () => {
+      const claude = onDevice("f-1", "claude-code.login-org", "fixed");
+      expect(guardMoveRule(claude, onDevice("f-2", "codex.login-org"))).toBe(false);
+    });
+
+    it("matches only the same agent's setting", () => {
+      const claude = onDevice("f-1", "claude-code.login-org", "fixed");
+      expect(guardMoveRule(claude, onDevice("f-2", "claude-code.login-org"))).toBe(true);
+    });
+  });
 });

@@ -16,12 +16,15 @@ import {
   writeCreatedTeam,
   type ClerkAnswer,
   type ClerkOrganizations,
+  linkVerified,
   type MembershipRoleChange,
 } from "../src/members.ts";
+import type { LaptopProfileTables } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
-import { poolAs } from "./databases.ts";
+import { ownDatabase, poolAs } from "./databases.ts";
 import {
   activeOrganization,
+  makeLaptopProfile,
   leftRow,
   logEntries,
   noClerk,
@@ -638,6 +641,131 @@ describe("an invited person's first visit, with the Role their invitation carrie
   });
 });
 
+/** The Team's Laptop profile assignments, read as that Team, by person. */
+const assignments = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<LaptopProfileTables>()
+      .selectFrom("laptop_profile_assignments")
+      .select(["user_id", "laptop_profile_id", "given_by"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+const warnings = (lines: string[]) =>
+  logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
+
+describe("an invited person's first visit, with the Laptop profile their invitation carries (#809, story 2)", () => {
+  it("gives them the profile by the inviter's hand, with the invited Role, and nothing more at a second visit", async () => {
+    const team = newTeam();
+    await created(team);
+    const profile = await makeLaptopProfile(withTeam, team);
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
+    expect(await assignments(team)).toEqual([
+      { user_id: "user_new", laptop_profile_id: profile, given_by: "user_founder" },
+    ]);
+    expect((await open("user_new", team)).status).toBe(200);
+    expect(await assignments(team)).toHaveLength(1);
+    expect(warnings(lines)).toEqual([]);
+  });
+
+  it("gives it in the join's transaction: when the join is rolled back, so is the profile", async () => {
+    const team = newTeam();
+    await created(team);
+    const profile = await makeLaptopProfile(withTeam, team);
+    const { open, down } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "admin",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+    down.setRole = true;
+
+    expect((await open("user_new", team)).status).toBe(503);
+    expect(await assignments(team)).toEqual([]);
+
+    down.setRole = false;
+    expect((await open("user_new", team)).body).toMatchObject({ role: "admin" });
+    expect(await assignments(team)).toMatchObject([
+      { user_id: "user_new", laptop_profile_id: profile },
+    ]);
+  });
+
+  it("gives it whatever has become of the inviter: one no longer an Admin still gives it, joining them as a Member", async () => {
+    const team = newTeam();
+    await seedTeam(withTeam, team, [
+      ["user_founder", "admin"],
+      ["user_once_admin", "member"],
+    ]);
+    const profile = await makeLaptopProfile(withTeam, team);
+    const { open } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_once_admin",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect(await assignments(team)).toEqual([
+      { user_id: "user_new", laptop_profile_id: profile, given_by: "user_once_admin" },
+    ]);
+  });
+
+  it("joins them with no profile, and logs a warning, when the invited profile has been deleted since", async () => {
+    const team = newTeam();
+    await created(team);
+    const profile = await makeLaptopProfile(withTeam, team);
+    await withTeam(team, (tx) =>
+      tx
+        .$extendTables<LaptopProfileTables>()
+        .deleteFrom("laptop_profiles")
+        .where("id", "=", profile)
+        .execute(),
+    );
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
+    expect((await stored(team)).members.map((row) => row.user_id)).toContain("user_new");
+    expect(await assignments(team)).toEqual([]);
+    expect(warnings(lines)).toMatchObject([{ team, userId: "user_new", laptopProfileId: profile }]);
+  });
+
+  it.each([
+    ["another Team's profile", "other"],
+    ["a value that isn't a profile id", "not-a-uuid"],
+    ["a number", 7],
+  ])("joins them with no profile, and logs a warning, for %s", async (_name, named) => {
+    const team = newTeam();
+    await created(team);
+    const other = newTeam();
+    await seedTeam(withTeam, other, [["user_other_admin", "admin"]]);
+    const laptopProfileId = named === "other" ? await makeLaptopProfile(withTeam, other) : named;
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "member", invitedBy: "user_founder", laptopProfileId },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect(await assignments(team)).toEqual([]);
+    expect(warnings(lines)).toHaveLength(1);
+  });
+});
+
 /**
  * The members module itself on the suite's database, with a Clerk seam whose membership list holds `inClerk` (edited
  * as a case goes), or answers what `memberIds` answers in its place. The log's entries are kept.
@@ -695,6 +823,76 @@ const links = (team: string) =>
       .orderBy("user_id")
       .execute(),
   );
+
+/** The Team's pending claims, read as that Team, by person. */
+const claims = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_claims")
+      .select(["user_id", "pseudonym"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+/** The Team's link log, read as that Team, in the order written. */
+const linkLog = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_log")
+      .select(["user_id", "kind", "held_by"])
+      .orderBy("id")
+      .execute(),
+  );
+
+describe("pseudonym links stored before 0035_verified_links (#804)", () => {
+  const upgraded = `org_upgrade_${randomUUID()}`;
+  let made: Awaited<ReturnType<typeof ownDatabase<"warden_app">>> | undefined;
+
+  beforeAll(async () => {
+    made = await ownDatabase(["warden_app"], {
+      upTo: "0034_standing_acceptances",
+      before: async ({ warden_app }) => {
+        await seedTeam(warden_app, upgraded, [
+          ["user_a", "admin"],
+          ["user_b", "member"],
+        ]);
+        await warden_app(upgraded, (tx) =>
+          tx
+            .insertInto("pseudonym_links")
+            .values([
+              {
+                team_id: upgraded,
+                user_id: "user_a",
+                pseudonym: "a".repeat(64),
+                linked_by: "user_a",
+              },
+              {
+                team_id: upgraded,
+                user_id: "user_b",
+                pseudonym: "b".repeat(64),
+                linked_by: "user_b",
+              },
+            ])
+            .execute(),
+        );
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await made?.end();
+  });
+
+  it("read as typed links: verified is false", async () => {
+    const rows = await made!.withTeamAs.warden_app(upgraded, (tx) =>
+      tx.selectFrom("pseudonym_links").select(["user_id", "verified"]).orderBy("user_id").execute(),
+    );
+    expect(rows).toEqual([
+      { user_id: "user_a", verified: false },
+      { user_id: "user_b", verified: false },
+    ]);
+  });
+});
 
 describe("Members.claimPseudonym for someone with no team_members row (#610)", () => {
   it("answers not_in_team and stores nothing: the leave step dropped them before the insert", async () => {
@@ -897,6 +1095,55 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     expect(
       await members.claimPseudonym({ team, userId: "user_stays", pseudonym: goneLink }),
     ).toMatchObject({ kind: "linked", link: { pseudonym: goneLink } });
+  });
+
+  it("deletes a dropped person's pending claim in the same step, and the link log keeps its rows (#804)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const inClerk = new Set(["user_admin", "user_stays"]);
+    const { members, list } = leaveCheck(inClerk);
+    const held = "d".repeat(64);
+    expect(
+      await members.claimPseudonym({ team, userId: "user_stays", pseudonym: held }),
+    ).toMatchObject({ kind: "linked" });
+    expect(
+      await withTeam(team, (tx) =>
+        linkVerified(tx, { team, userId: "user_gone", pseudonym: held }),
+      ),
+    ).toBe("pending");
+    const logged = [{ user_id: "user_gone", kind: "login_pending", held_by: "user_stays" }];
+    expect(await linkLog(team)).toEqual(logged);
+
+    expect(ids(await list(team, "user_admin"))).toEqual(["user_admin", "user_stays"]);
+
+    expect(await claims(team)).toEqual([]);
+    expect(await linkLog(team)).toEqual(logged);
+  });
+
+  it("deletes a dropped person's Laptop profile assignment with their Role row; the kept Admin keeps theirs (#809)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const inClerk = new Set(["user_gone", "user_stays"]);
+    const { list } = leaveCheck(inClerk);
+    const profile = await makeLaptopProfile(withTeam, team, [
+      "user_admin",
+      "user_gone",
+      "user_stays",
+    ]);
+
+    inClerk.delete("user_gone");
+    expect(ids(await list(team, "user_stays"))).toEqual(["user_admin", "user_stays"]);
+
+    expect((await assignments(team)).map((row) => [row.user_id, row.laptop_profile_id])).toEqual([
+      ["user_admin", profile],
+      ["user_stays", profile],
+    ]);
   });
 
   it("drops the kept Admin, with their left row, at the first read once someone else is Admin", async () => {

@@ -169,6 +169,7 @@ describe("localJudgeJobStarter (#444)", () => {
       GITHUB_APP_CLIENT_SECRET: "never-handed-on",
       CLERK_JWT_KEY: "never-handed-on",
       WARDEN_PSEUDONYM_KEY: "never-handed-on",
+      WARDEN_PROFILE_SECRETS_KEY: "never-handed-on",
     });
 
     const started = start(SESSION);

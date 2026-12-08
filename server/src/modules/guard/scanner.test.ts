@@ -49,6 +49,7 @@ async function scan(files: (RepoFile | UnreadFile)[], rules: readonly RuleId[]) 
   const recorder: ScanRecorder = {
     saw: (observation) => saw.push(observation),
     unread: (_, path) => unread.push(path),
+    standing: () => {},
     skip: () => {},
     partial: () => {},
   };
@@ -115,6 +116,7 @@ describe("guardScanner and a repo too large to read (#1268)", () => {
     const recorder: ScanRecorder = {
       saw: () => {},
       unread: () => {},
+      standing: () => {},
       skip: (asset) => skipped.push(asset),
       partial: () => {},
     };
@@ -201,6 +203,7 @@ describe("guardScanner and a repo too large for its tarball, read through its tr
     const recorder: ScanRecorder = {
       saw: (observation) => events.push({ call: "saw", observation }),
       unread: (asset, path) => events.push({ call: "unread", asset, path }),
+      standing: () => {},
       skip: (asset) => events.push({ call: "skip", asset }),
       partial: (asset, partRules) => events.push({ call: "partial", asset, rules: partRules }),
     };

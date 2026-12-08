@@ -24,6 +24,8 @@ describe("returnPathOf", () => {
     ["/people#/factor-one", "/people"],
     ["/sso-callback", "/"],
     ["/people/", "/people"],
+    // The address `guard-local login` prints (Guard Local spec #562, story 6).
+    ["/device", "/device"],
     ["/", "/"],
   ])("at %s gives %s", (address, path) => {
     const url = new URL(address, location.origin);

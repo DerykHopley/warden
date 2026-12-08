@@ -32,13 +32,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const PSEUDONYM = "ab12cd34".repeat(8);
-const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z" };
+const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z", verified: false };
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
 const ADMIN = { userId: "user_1", role: "admin", joinedAt: "2026-11-24T09:00:00Z" };
+
+/** GET /api/team/laptop-profiles for a Team with none. */
+const NO_LAPTOP_PROFILES = { profiles: [], assignments: [], standingAcceptances: [] };
 
 /** The reads of an Admin's Team start (#945), for a Team that has started nothing: the module cards' facts. */
 const NOTHING_STARTED_ROUTES: Routes = {
@@ -56,6 +59,9 @@ const NOTHING_STARTED_ROUTES: Routes = {
   products: () => json(200, { team: "org_a", products: [] }),
   members: () => json(200, { members: [ADMIN], notOpened: [] }),
   invitations: () => json(200, { invitations: [] }),
+  // Guard's laptop step (#1214): the Team's Laptop profiles for an Admin without one, the Team's Devices for one with.
+  laptopProfiles: () => json(200, NO_LAPTOP_PROFILES),
+  devices: () => json(200, { devices: [] }),
   saveFirstDayPlace: (body) => json(200, body),
 };
 
@@ -68,6 +74,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
     ...routes,
@@ -325,8 +332,9 @@ describe("an Admin's first day (#945)", () => {
     renderMe("admin");
     await firstDay();
     // Every Team check at open, waited for before the calls are counted: the page's read, the Team start's, the
-    // sessions', and the saver's, which goes out after an async getToken once the conversation shows.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(4));
+    // Admin's own laptop's (#1214), the sessions', and the saver's, which goes out after an async getToken once the
+    // conversation shows.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(5));
     const asked = fetchMock.mock.calls.length;
 
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
@@ -363,7 +371,7 @@ describe("an Admin's first day (#945)", () => {
 
     // Guard was started in the conversation; Vouch, from the Team's Catalogue; Patch, neither.
     expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
       ["Vouch", "See how ready you are for an audit.", "Set up"],
     ]);
     expect(moduleSteps("Guard")).toEqual([
@@ -371,6 +379,7 @@ describe("an Admin's first day (#945)", () => {
       ["Choose Repos", "/setup#setup-repos", "step"],
       ["See the first Scan's Findings", "/findings?module=guard", null],
       ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+      ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles", null],
     ]);
     expect(moduleSteps("Vouch").map(([, , current]) => current)).toEqual([null, null]);
     // The conversation keeps no checklist of its own, and the block sits under it, above Your sessions.
@@ -392,9 +401,15 @@ describe("an Admin's first day (#945)", () => {
     await screen.findByRole("button", { name: "Show your first day again" });
 
     expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
     ]);
-    expect(moduleSteps("Guard").map(([, , current]) => current)).toEqual([null, null, null, null]);
+    expect(moduleSteps("Guard").map(([, , current]) => current)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
     expect(before(yourModules()!, await yourSessions())).toBe(true);
   });
 
@@ -559,6 +574,291 @@ describe("an Admin's first day (#945)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
   });
+
+  it("keeps an Admin's typed link there, unverified, until Guard Local verifies it (story 7, #849)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      claimPseudonym: () => json(201, LINK),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
+    expect(
+      screen.getByText(
+        "Unverified: you typed this user name in. Logging in with Guard Local verifies it.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin with a verified link no link card", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }),
+    });
+    await yourSessions();
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(screen.queryByText(/^Linked on /)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Link your laptop" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin with a Laptop profile the Connect step there instead, with no form (#910)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Connect your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads an Admin's page again on a 409 has_laptop_profile there, so the Connect step takes the form's place", async () => {
+    const answers = [{ hasLaptopProfile: false }, { hasLaptopProfile: true }];
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, answers.shift() ?? { hasLaptopProfile: true }),
+      claimPseudonym: () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toHaveFocus();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  // Guard's 5th step, the Admin's own laptop (#1214). Which form it takes and when it's Done are your-modules.test.ts's;
+  // here, that Me's reads reach it: the Team's Devices for an Admin with a profile, its Laptop profiles for one without.
+  describe("Guard's laptop step (#1214)", () => {
+    const WITH_PROFILE: Routes = {
+      installations: INSTALLED,
+      myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+    };
+    const PROFILE = {
+      id: "4f0c1a52-6f0e-4d8e-9f3a-0b6f2c9d1e11",
+      name: "Acme laptops",
+      agents: ["claude-code"],
+      mode: "flag",
+      allowedOrgs: ["0b8f7c52-2d4e-4f6a-9b1c-3e5d7f9a1b2c"],
+      langfuseHost: "https://cloud.langfuse.com",
+    };
+    /** A Device of `userId`'s in the Team, never seen. */
+    const deviceOf = (userId: string) => ({
+      id: "7d3e2c1b-0a9f-4e8d-8c7b-6a5f4e3d2c1b",
+      userId,
+      kind: "company",
+      createdAt: "2026-12-01T09:00:00.000Z",
+      lastSeenAt: null,
+      latestReport: null,
+    });
+    /** Lets every read under way answer, and the page render what it answers. */
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    /**
+     * Guard's card once the Admin's laptop read (the Team's Devices, or its Laptop profiles) has answered: its state, and
+     * its 5th step's text and link. The card shows before that read answers, so a step not Done is read only after it.
+     */
+    const guardCard = async () => {
+      await screen.findByRole("region", { name: "Your modules" });
+      await vi.waitFor(() =>
+        expect(
+          callsTo("/api/team/devices").length + callsTo("/api/team/laptop-profiles").length,
+        ).toBe(1),
+      );
+      await settle();
+      const [guard] = moduleCards();
+      const steps = moduleSteps("Guard");
+      return { state: guard?.[2], steps: steps.length, laptop: steps[4]?.slice(0, 2) };
+    };
+    const TEAM_STEPS = [
+      ["Connect GitHub Done", "/setup#setup-github", null],
+      ["Choose Repos", "/setup#setup-repos", null],
+      ["See the first Scan's Findings", "/findings?module=guard", null],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+    ];
+
+    it("shows an Admin with a Laptop profile and no Device Connect your laptop, not Done, to Me's Connect step, one of 5", async () => {
+      renderMe("admin", WITH_PROFILE);
+
+      expect(await guardCard()).toEqual({
+        state: "1 of 5 done",
+        steps: 5,
+        laptop: ["Connect your laptop (optional)", "/me#connect-laptop"],
+      });
+      expect(callsTo("/api/team/devices")).toHaveLength(1);
+      expect(callsTo("/api/team/laptop-profiles")).toHaveLength(0);
+    });
+
+    it("doesn't tick it for a Device in the Team that is someone else's, as it does for the Admin's own", async () => {
+      // The control: the Admin's own Device ticks it, so the same read with only another person's is what leaves it.
+      const own = renderMe("admin", {
+        ...WITH_PROFILE,
+        devices: () => json(200, { devices: [deviceOf("user_1")] }),
+      });
+      expect((await guardCard()).laptop).toEqual([
+        "Connect your laptop (optional) Done",
+        "/me#connect-laptop",
+      ]);
+      own.unmount();
+      fetchMock.mockClear();
+
+      renderMe("admin", {
+        ...WITH_PROFILE,
+        devices: () => json(200, { devices: [deviceOf("user_2")] }),
+      });
+
+      expect(await guardCard()).toEqual({
+        state: "1 of 5 done",
+        steps: 5,
+        laptop: ["Connect your laptop (optional)", "/me#connect-laptop"],
+      });
+    });
+
+    it.each<[string, Routes, [string, string], [string, string]]>([
+      [
+        "the Team's Devices, with a profile",
+        WITH_PROFILE,
+        ["Connect your laptop (optional)", "/me#connect-laptop"],
+        ["Connect your laptop (optional) Done", "/me#connect-laptop"],
+      ],
+      [
+        "the Team's Laptop profiles, without one",
+        { installations: INSTALLED },
+        ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+      ],
+    ])(
+      "shows the conversation and Your modules while %s are still being read, and fills in the laptop step once they answer",
+      async (_, routes, pending, answered) => {
+        const devices = deferred<Response>();
+        const laptopProfiles = deferred<Response>();
+        renderMe("admin", {
+          ...routes,
+          devices: () => devices.promise,
+          laptopProfiles: () => laptopProfiles.promise,
+        });
+
+        expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+        await screen.findByRole("region", { name: "Your modules" });
+        expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+        expect(moduleCards()).toEqual([
+          ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
+        ]);
+        expect(moduleSteps("Guard").map(([text, href]) => [text, href])).toEqual([
+          ...TEAM_STEPS.map(([text, href]) => [text, href]),
+          pending,
+        ]);
+
+        devices.resolve(json(200, { devices: [deviceOf("user_1")] }));
+        laptopProfiles.resolve(
+          json(200, { profiles: [PROFILE], assignments: [], standingAcceptances: [] }),
+        );
+
+        await vi.waitFor(() => expect(moduleSteps("Guard")[4]?.slice(0, 2)).toEqual(answered));
+      },
+    );
+
+    it.each<[string, Routes["devices"]]>([
+      ["refused (403)", () => json(403, { error: "Leads and Admins only" })],
+      ["not answering (500)", () => json(500, { error: "boom" })],
+      ["not answering (no answer)", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["the Team not opened (409)", () => json(409, { error: "x", code: "team_not_opened" })],
+    ])(
+      "leaves Connect your laptop shown and not Done, and the rest of Your modules as it was, when the Devices read is %s",
+      async (_, devices) => {
+        renderMe("admin", { ...WITH_PROFILE, devices });
+
+        expect(await guardCard()).toEqual({
+          state: "1 of 5 done",
+          steps: 5,
+          laptop: ["Connect your laptop (optional)", "/me#connect-laptop"],
+        });
+        expect(moduleSteps("Guard").slice(0, 4)).toEqual(TEAM_STEPS);
+      },
+    );
+
+    it("signs out when the Devices read answers the session ended", async () => {
+      const props = renderMe("admin", {
+        ...WITH_PROFILE,
+        devices: () => json(401, { error: "signed out" }),
+      });
+
+      await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+    });
+
+    it.each<[string, Routes["laptopProfiles"], [string, string]]>([
+      [
+        "answers none: Add a Laptop profile, on Setup",
+        () => json(200, NO_LAPTOP_PROFILES),
+        ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+      ],
+      [
+        "answers one: Give yourself a Laptop profile, on Setup",
+        () =>
+          json(200, {
+            profiles: [PROFILE],
+            assignments: [{ userId: "user_2", laptopProfileId: PROFILE.id }],
+            standingAcceptances: [],
+          }),
+        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+      ],
+      [
+        "is refused (403): Add a Laptop profile, on Setup",
+        () => json(403, { error: "Admins only" }),
+        ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+      ],
+      [
+        "gets no answer: Add a Laptop profile, on Setup",
+        () => Promise.reject(new TypeError("Failed to fetch")),
+        ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+      ],
+    ])(
+      "for an Admin without a profile, whose Team's Laptop profiles read %s",
+      async (_, laptopProfiles, laptop) => {
+        renderMe("admin", { installations: INSTALLED, laptopProfiles });
+
+        expect(await guardCard()).toEqual({ state: "1 of 5 done", steps: 5, laptop });
+        expect(moduleSteps("Guard").slice(0, 4)).toEqual(TEAM_STEPS);
+        expect(callsTo("/api/team/devices")).toHaveLength(0);
+      },
+    );
+
+    it("gives a Member with a profile no Your modules, and reads neither the Team's Devices nor its profiles", async () => {
+      renderMe("member", { myLaptopProfile: () => json(200, { hasLaptopProfile: true }) });
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" });
+      await yourSessions();
+
+      expect(yourModules()).not.toBeInTheDocument();
+      expect(callsTo("/api/team/devices")).toHaveLength(0);
+      expect(callsTo("/api/team/laptop-profiles")).toHaveLength(0);
+    });
+  });
 });
 
 describe("the link step", () => {
@@ -636,6 +936,26 @@ describe("the link step", () => {
     expect(
       screen.queryByRole("textbox", { name: "Your laptop user name" }),
     ).not.toBeInTheDocument();
+  });
+
+  const UNVERIFIED =
+    "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
+
+  it("says a typed link is unverified, after the line saying when it was linked (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: LINK }) });
+
+    const linked = await screen.findByText(
+      /^Linked on .*\. Your sessions show under the pseudonym/,
+    );
+    const unverified = screen.getByText(UNVERIFIED);
+    expect(linked.compareDocumentPosition(unverified)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("says nothing about verifying a link a Guard Local login made (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }) });
+
+    await screen.findByText(/^Linked on .*\. Your sessions show under the pseudonym/);
+    expect(screen.queryByText(/Unverified/)).not.toBeInTheDocument();
   });
 
   it.each<[string, () => Response, string]>([
@@ -951,6 +1271,7 @@ function renderSwitchable(routes: Routes) {
     me: () => meIn(at.team, "member")(),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
   });
