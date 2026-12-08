@@ -197,6 +197,7 @@ function App() {
   const [everyPage, setEveryPage] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
   const [page, setPage] = useState<Page>("Me");
+  const [layout, setLayout] = useState(new URLSearchParams(location.search).get("steps") ?? "left");
   const states = STATES[role === "admin" ? "admin" : "other"];
   const team = states[Math.min(stateIx, states.length - 1)].team;
   const steps = stepsFor(role);
@@ -255,6 +256,7 @@ function App() {
               </section>
             ) : (
               <FirstDay
+                layout={layout}
                 role={role}
                 steps={steps}
                 team={team}
@@ -292,6 +294,8 @@ function App() {
           setStateIx(i);
           setViewing(null);
         }}
+        layout={layout}
+        setLayout={setLayout}
         info={`Header: ${pages.join(", ")} · current step: ${cur === null ? "done" : steps[cur].title} · every page: ${everyPage ? "on" : "off"}`}
       />
     </div>
@@ -299,6 +303,7 @@ function App() {
 }
 
 function FirstDay(props: {
+  layout: string;
   role: Role;
   steps: Step[];
   team: Team;
@@ -315,7 +320,7 @@ function FirstDay(props: {
   const step = shown === null ? null : steps[shown];
   const scanRunning = step?.id === "scan" && team.scanning;
   return (
-    <div className="fdp">
+    <div className={`fdp fdp-${props.layout}`}>
       <h1>
         {cur === null
           ? "You're set up"
@@ -323,138 +328,145 @@ function FirstDay(props: {
             ? "Let's get your Team started"
             : "Welcome to Acme Robotics"}
       </h1>
-      <ol className="fdp-progress" aria-label="Your steps">
-        {steps.map((s, i) => {
-          const done = s.done(team);
-          return (
-            <li key={s.id}>
-              <button
-                type="button"
-                className={`fdp-dot${done ? " done" : ""}${i === shown ? " here" : ""}`}
-                aria-current={i === shown ? "step" : undefined}
-                onClick={() => props.setViewing(i === cur ? null : i)}
-              >
-                <span className="fdp-num">{done ? "✓" : i + 1}</span>
-                <span className="fdp-label">{s.title}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-
-      {shown !== null && (
-        <section className="card fdp-step" aria-labelledby="fdp-step-title">
-          <p className="fdp-kicker">
-            Step {shown + 1} of {steps.length}
-            {steps[shown].optional && " · optional"}
-            {steps[shown].done(team) && " · done"}
-          </p>
-          <h2 id="fdp-step-title">{steps[shown].title}</h2>
-          <p>{steps[shown].why}</p>
-          {scanRunning ? (
-            <ScanProgress />
-          ) : steps[shown].done(team) ? (
-            <p className="fdp-result">
-              <span className="fdp-ok">Done.</span> {steps[shown].doneLine}
-            </p>
-          ) : (
-            <p className="fdp-get">
-              <strong>What you'll get:</strong> {steps[shown].get}
-            </p>
-          )}
-          {props.role !== "admin" && steps[shown].id === "findings" && !team.scanned && (
-            <p className="notice">
-              Your Admin hasn't run a Scan yet. Your Team's Findings show here once they do.
-            </p>
-          )}
-          {steps[shown].id === "laptop" && !team.laptop ? (
-            <form className="fdp-laptop" onSubmit={(e) => e.preventDefault()}>
-              <label>
-                Your laptop user name
-                <input type="text" placeholder="for example, alex" />
-              </label>
-              <button type="submit" className="primary">
-                Link your laptop
-              </button>
-            </form>
-          ) : scanRunning ? null : (
-            <div className="fdp-actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={() =>
-                  props.go(step.done(team) && step.pageDone ? step.pageDone : step.page)
-                }
-              >
-                {step.done(team) && step.buttonDone ? step.buttonDone : step.button}
-              </button>
-              {props.viewing !== null && cur !== null && (
-                <button type="button" className="secondary" onClick={() => props.setViewing(null)}>
-                  Back to step {cur + 1}
+      <div className="fdp-body">
+        <ol className="fdp-progress" aria-label="Your steps">
+          {steps.map((s, i) => {
+            const done = s.done(team);
+            return (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  className={`fdp-dot${done ? " done" : ""}${i === shown ? " here" : ""}`}
+                  aria-current={i === shown ? "step" : undefined}
+                  onClick={() => props.setViewing(i === cur ? null : i)}
+                >
+                  <span className="fdp-num">{done ? "✓" : i + 1}</span>
+                  <span className="fdp-label">{s.title}</span>
                 </button>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="fdp-main">
+          {shown !== null && (
+            <section className="card fdp-step" aria-labelledby="fdp-step-title">
+              <p className="fdp-kicker">
+                Step {shown + 1} of {steps.length}
+                {steps[shown].optional && " · optional"}
+                {steps[shown].done(team) && " · done"}
+              </p>
+              <h2 id="fdp-step-title">{steps[shown].title}</h2>
+              <p>{steps[shown].why}</p>
+              {scanRunning ? (
+                <ScanProgress />
+              ) : steps[shown].done(team) ? (
+                <p className="fdp-result">
+                  <span className="fdp-ok">Done.</span> {steps[shown].doneLine}
+                </p>
+              ) : (
+                <p className="fdp-get">
+                  <strong>What you'll get:</strong> {steps[shown].get}
+                </p>
               )}
-            </div>
-          )}
-          {/* Q20: Previous and Next only look; nothing is stored and the current step doesn't move. */}
-          <p className="fdp-prevnext">
-            {shown > 0 ? (
-              <a
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  props.setViewing(shown - 1 === cur ? null : shown - 1);
-                }}
-              >
-                ← Previous step
-              </a>
-            ) : (
-              <span />
-            )}
-            {shown < steps.length - 1 && (
-              <a
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  props.setViewing(shown + 1 === cur ? null : shown + 1);
-                }}
-              >
-                Next step →
-              </a>
-            )}
-          </p>
-        </section>
-      )}
-
-      {cur === null && (
-        <section className="card fdp-step">
-          <h2>{props.role === "member" ? "That's it" : "Next, you could…"}</h2>
-          {props.role === "member" ? (
-            <p>Your Team's Findings and your sessions are here whenever you need them.</p>
-          ) : (
-            <ul className="fdp-next">
-              {(props.role === "admin" ? NEXT_ADMIN : NEXT_LEAD).map(([title, words, page]) => (
-                <li key={title}>
+              {props.role !== "admin" && steps[shown].id === "findings" && !team.scanned && (
+                <p className="notice">
+                  Your Admin hasn't run a Scan yet. Your Team's Findings show here once they do.
+                </p>
+              )}
+              {steps[shown].id === "laptop" && !team.laptop ? (
+                <form className="fdp-laptop" onSubmit={(e) => e.preventDefault()}>
+                  <label>
+                    Your laptop user name
+                    <input type="text" placeholder="for example, alex" />
+                  </label>
+                  <button type="submit" className="primary">
+                    Link your laptop
+                  </button>
+                </form>
+              ) : scanRunning ? null : (
+                <div className="fdp-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() =>
+                      props.go(step.done(team) && step.pageDone ? step.pageDone : step.page)
+                    }
+                  >
+                    {step.done(team) && step.buttonDone ? step.buttonDone : step.button}
+                  </button>
+                  {props.viewing !== null && cur !== null && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => props.setViewing(null)}
+                    >
+                      Back to step {cur + 1}
+                    </button>
+                  )}
+                </div>
+              )}
+              {/* Q20: Previous and Next only look; nothing is stored and the current step doesn't move. */}
+              <p className="fdp-prevnext">
+                {shown > 0 ? (
                   <a
                     href="#"
                     onClick={(e) => {
                       e.preventDefault();
-                      props.go(page);
+                      props.setViewing(shown - 1 === cur ? null : shown - 1);
                     }}
                   >
-                    {title}
+                    ← Previous step
                   </a>
-                  <span className="muted"> {words}</span>
-                </li>
-              ))}
-            </ul>
+                ) : (
+                  <span />
+                )}
+                {shown < steps.length - 1 && (
+                  <a
+                    href="#"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      props.setViewing(shown + 1 === cur ? null : shown + 1);
+                    }}
+                  >
+                    Next step →
+                  </a>
+                )}
+              </p>
+            </section>
           )}
-          {props.role === "admin" && (
-            <p className="muted fdp-modules">
-              Your modules shows here from now on: Guard, 4 of 4 done.
-            </p>
+
+          {cur === null && (
+            <section className="card fdp-step">
+              <h2>{props.role === "member" ? "That's it" : "Next, you could…"}</h2>
+              {props.role === "member" ? (
+                <p>Your Team's Findings and your sessions are here whenever you need them.</p>
+              ) : (
+                <ul className="fdp-next">
+                  {(props.role === "admin" ? NEXT_ADMIN : NEXT_LEAD).map(([title, words, page]) => (
+                    <li key={title}>
+                      <a
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          props.go(page);
+                        }}
+                      >
+                        {title}
+                      </a>
+                      <span className="muted"> {words}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {props.role === "admin" && (
+                <p className="muted fdp-modules">
+                  Your modules shows here from now on: Guard, 4 of 4 done.
+                </p>
+              )}
+            </section>
           )}
-        </section>
-      )}
+        </div>
+      </div>
 
       <p className="fdp-out">
         <a
@@ -711,6 +723,8 @@ function Switcher(props: {
   states: string[];
   stateIx: number;
   setStateIx: (i: number) => void;
+  layout: string;
+  setLayout: (l: string) => void;
   info: string;
 }) {
   return (
@@ -732,6 +746,13 @@ function Switcher(props: {
               {s}
             </option>
           ))}
+        </select>
+      </label>
+      <label>
+        Steps{" "}
+        <select value={props.layout} onChange={(e) => props.setLayout(e.target.value)}>
+          <option value="left">Left column</option>
+          <option value="top">Across the top</option>
         </select>
       </label>
       <span className="fdp-info">{props.info}</span>

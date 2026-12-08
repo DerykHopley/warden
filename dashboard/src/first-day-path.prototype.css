@@ -194,3 +194,46 @@
   margin: 0;
   font-size: 0.9rem;
 }
+/* Owner's ask (2026-12-08): the numbered steps as a column left of the step card, from 760px; above it on a phone. */
+.fdp-left {
+  max-width: 920px;
+}
+@media (min-width: 760px) {
+  .fdp-left .fdp-body {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .fdp-left .fdp-progress {
+    position: sticky;
+    top: 16px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0;
+    margin: 0;
+  }
+  .fdp-left .fdp-progress li {
+    position: relative;
+    padding-bottom: 14px;
+  }
+  /* The line joining one step's number to the next. */
+  .fdp-left .fdp-progress li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 16px;
+    top: 30px;
+    bottom: 0;
+    width: 1px;
+    background: var(--line);
+  }
+  .fdp-left .fdp-dot {
+    width: 100%;
+    text-align: left;
+    border-radius: var(--radius);
+    padding: 4px 8px 4px 4px;
+  }
+  .fdp-left .fdp-dot:not(.here) .fdp-label {
+    display: inline;
+  }
+}
