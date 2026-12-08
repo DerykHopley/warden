@@ -77,7 +77,8 @@ a Lead has run the first Scan, and the button still opens Findings. Step 2, Link
 action itself: the form to link their laptop user name, or, with a Laptop profile, the two Guard Local commands. It
 shows done once they have a link, typed or verified. Its "What does this mean?" says what Warden collects about them,
 at the Team's Privacy tier. The path opens at step 1 until the Team has a Scan, then at step 2 until they link;
-`/me#connect-laptop` opens it at step 2. Me's Ask Warden panel waits while it shows, as for an Admin, and "I know my
+`/me#connect-laptop` opens it at step 2, as does a move to that address while Me is open. Me's Ask Warden panel waits
+while it shows, as for an Admin, and "I know my
 way around: show every page" hides it. Their header shows all six pages.
 
 **Who passes, in order:**

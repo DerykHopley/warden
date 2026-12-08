@@ -257,6 +257,7 @@ export function MePage({
   refreshMe,
   panel,
   firstDayStart = null,
+  readsFirstDayStart = true,
 }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
@@ -274,6 +275,8 @@ export function MePage({
   const busy = busyTeams.includes(me.team);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const saving = useRef(new Set<string | null>());
+  // Whether /api/me was asked again since the page's read and the shell last disagreed on the first day (below).
+  const meAsked = useRef(false);
   const [line, setLine] = useState<string | null>(null);
   // A new Team drops the line at once: one Team's refusal never shows under another's hide button.
   const [lineTeam, setLineTeam] = useState(me.team);
@@ -328,7 +331,9 @@ export function MePage({
     );
     focusNext.current = { target: result.dismissed ? "show" : "heading", team, from };
     // The shell reads the first day again: an Admin's header shows fewer pages while it shows (#945), and `/` lands on Me
-    // while it shows, for any Role (#1337).
+    // while it shows, for any Role (#1337). After a show, it's the ask the shell's start waits on, so the check below
+    // sends no second one.
+    if (!result.dismissed) meAsked.current = true;
     refreshMe();
   }
 
@@ -362,6 +367,20 @@ export function MePage({
   // The path opens once the shell has read its start, at the first step not done: the header's answer, so the two
   // agree and the start is read once (#1358).
   const pathStart = firstDayStart;
+  // The shell reads the start only while /api/me says the first day shows. When this page's read says it shows and
+  // /api/me didn't (another tab showed it again), the path would wait on a start never read, so /api/me is asked again,
+  // once each time the two part (#1378 review). Checked on each answer and write, so an ask is forgotten once they agree.
+  const shellBehind = firstDayShown && !readsFirstDayStart;
+  const pageResult = page.result;
+  useEffect(() => {
+    if (!shellBehind) {
+      meAsked.current = false;
+      return;
+    }
+    if (meAsked.current) return;
+    meAsked.current = true;
+    refreshMe();
+  }, [shellBehind, refreshMe, pageResult]);
   // Your modules shows only once an Admin's first day is hidden, so its six reads wait until then (#1358).
   const modulesShown = admin && shown.firstDay.dismissed;
   const start = useTeamStart(getToken, me.team, modulesShown, onSessionEnded);

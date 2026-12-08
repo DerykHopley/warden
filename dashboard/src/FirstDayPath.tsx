@@ -3,8 +3,9 @@
 // what the person gets and its one link, or the step's own action in its place (a Member's step 2, Me's link form or
 // Connect step). Which steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
 // the words round each step are here. Looking at another step is never stored: a reload opens at `opensAt` again, or
-// at the step an address on Me names (`/me#connect-laptop`).
+// at the step an address on Me names (`/me#connect-laptop`), as a move to that address does while the path shows.
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import {
   stepsBeside,
   type FirstDayPath as Path,
@@ -85,6 +86,11 @@ function anchorOf(step: PathStep): string | undefined {
   return step.href.startsWith(prefix) ? step.href.slice(prefix.length) : undefined;
 }
 
+/** The step whose anchor on Me an address's hash (`#connect-laptop`) names, if any. */
+function stepAt(steps: readonly PathStep[], hash: string): PathStep | undefined {
+  return steps.find((step) => anchorOf(step) !== undefined && `#${anchorOf(step)}` === hash);
+}
+
 /** What Me puts inside a step's card: its action in the button's place, and what its What does this mean? holds. */
 export type StepParts = {
   /** Given the card title's id, so a form in it is named by the title. */
@@ -132,16 +138,30 @@ export function FirstDayPath({
   // The step the person chose to look at, or null for where the path opens. Never saved. Opened at an address on Me
   // that a step's link names (`/me#connect-laptop`), it starts at that step (#1378).
   const [viewing, setViewing] = useState<PathStepId | null>(
-    () =>
-      path.steps.find(
-        (step) => anchorOf(step) !== undefined && `#${anchorOf(step)}` === location.hash,
-      )?.id ?? null,
+    () => stepAt(path.steps, location.hash)?.id ?? null,
   );
+  // Moved to such an address while the path shows, it moves to that step, then brings its card into view (#1378
+  // review). The step is shown at once (flushSync), so the card carries the anchor before Me's own landing looks for it.
+  const steps = useRef(path.steps);
+  useEffect(() => {
+    steps.current = path.steps;
+  });
+  const cardRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    function onHashChange() {
+      const step = stepAt(steps.current, location.hash);
+      if (step === undefined) return;
+      flushSync(() => setViewing(step.id));
+      cardRef.current?.scrollIntoView();
+    }
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   const last = path.steps[path.steps.length - 1]!;
   const shown = path.steps.find((step) => step.id === viewing) ?? path.opensAt ?? last;
   const { previous, next } = stepsBeside(path, shown.id);
   const words = wordsOf(shown);
-  const { action, means = words.means } = parts[shown.id] ?? {};
+  const { means = words.means } = parts[shown.id] ?? {};
 
   // Next, Previous and Back may go as they're pressed, so focus moves to the card's title, which says where it is now.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -190,7 +210,12 @@ export function FirstDayPath({
         </ol>
         <div className="path-main">
           {/* A step whose link names an anchor on Me carries it, so the address lands on its card (#1378). */}
-          <section className="card path-card" id={anchorOf(shown)} aria-labelledby={`${id}-step`}>
+          <section
+            className="card path-card"
+            id={anchorOf(shown)}
+            ref={cardRef}
+            aria-labelledby={`${id}-step`}
+          >
             <p className="path-kicker">
               Step {shown.number} of {path.steps.length}
               {shown.done ? " · done" : shown.optional && " · optional"}
@@ -233,12 +258,23 @@ export function FirstDayPath({
                 </>
               )}
             </p>
-            {action !== undefined && (
-              // Keyed by its step, so a form half-filled in one step's card never shows in another's.
-              <div className="path-action" key={`action-${shown.id}`}>
-                {action(`${id}-step`)}
-              </div>
-            )}
+            {path.steps.map((step) => {
+              const action = parts[step.id]?.action;
+              // Each step's action stays mounted, hidden while another step's card shows, so a Link under way keeps its
+              // busy state, its answer's line and an opened How do I find it? across Previous and Next (#1378 review).
+              // Keyed by its step, so one step's form never shows in another's card.
+              return (
+                action !== undefined && (
+                  <div
+                    className="path-action"
+                    key={`action-${step.id}`}
+                    hidden={step.id !== shown.id}
+                  >
+                    {action(`${id}-step`)}
+                  </div>
+                )
+              );
+            })}
             {(words.button !== undefined || back !== null) && (
               <div className="path-actions">
                 {words.button !== undefined && (

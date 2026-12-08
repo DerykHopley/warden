@@ -1212,6 +1212,29 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
+  it("keeps a Link under way across a move to step 1 and back: a second press sends nothing, and its refusal and an opened How do I find it? stay (#1378 review)", async () => {
+    const late = deferred<Response>();
+    await linkAda({ claimPseudonym: () => late.promise });
+    await userEvent.click(screen.getByText("How do I find it?"));
+
+    await userEvent.click(screen.getByRole("button", { name: /Previous step/ }));
+    expect(cardSays().title).toBe("See your Team's Findings");
+    await userEvent.click(screen.getByRole("button", { name: /Next step/ }));
+    expect(cardSays().title).toBe("Link your laptop");
+    expect(linkButton()).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(linkButton());
+    late.resolve(
+      json(409, { error: "You've already linked another user name", code: "already_linked" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You've already linked another user name.",
+    );
+    expect(userNameField()).toHaveValue("ada");
+    expect(findItSteps()).toBeVisible();
+    expect(callsTo("/api/me/pseudonym").filter(([, i]) => i?.method === "PUT")).toHaveLength(1);
+  });
+
   it("opens with step 2 done for a person linked already, even before the Team's first Scan, at step 1", async () => {
     renderMe("member", { ...noScan, pseudonymLink: () => json(200, { link: LINK }) });
     await firstDay();
@@ -1319,6 +1342,35 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
         expect(screen.getByRole("button", { name: "Back to step 1" })).toBeVisible();
       },
     );
+  });
+
+  describe("moved to /me#connect-laptop while Me is open", () => {
+    const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+    beforeEach(() => {
+      scrolled.mockReset();
+      Element.prototype.scrollIntoView = scrolled;
+    });
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("moves a Member's path from step 1 to step 2 and brings its card into view (#1378 review)", async () => {
+      renderMe("member", noScan);
+      await firstDay();
+      await yourSessions();
+      expect(cardSays().title).toBe("See your Team's Findings");
+
+      act(() => {
+        window.history.replaceState(null, "", "/me#connect-laptop");
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+
+      expect(cardSays().title).toBe("Link your laptop");
+      expect(stepCard()).toHaveAttribute("id", "connect-laptop");
+      expect(scrolled).toHaveBeenCalled();
+      expect(scrolled.mock.contexts.at(-1)).toBe(stepCard());
+    });
   });
 });
 
@@ -1632,6 +1684,50 @@ describe("hiding the first day", () => {
       expect(props.refreshMe).toHaveBeenCalledTimes(2);
     },
   );
+
+  // #1378 review: the shell reads the start only while /api/me says the first day shows (`readsFirstDayStart`), so Me
+  // asks /api/me again when its own read says it shows and /api/me didn't; once each time, and never beside a show's.
+  it("asks /api/me again once when only the page's read says a Member's first day shows, and only once after a show", async () => {
+    let dismissed = false;
+    serve({
+      me: meIn("org_a", "member"),
+      firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
+      setFirstDay: (body) => {
+        dismissed = (body as { dismissed: boolean }).dismissed;
+        return json(200, { dismissed, privacyTier: "details", place: null });
+      },
+      pseudonymLink: () => json(200, { link: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
+      mySessions: () => json(200, NOT_LINKED),
+    });
+    const props = {
+      getToken: vi.fn(async () => "session-token" as string | null),
+      me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
+      onSessionEnded: vi.fn(),
+      refreshMe: vi.fn(),
+      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
+    };
+    // The shell's /api/me said hidden; the page's read says it shows.
+    const { rerender } = render(<MePage {...props} readsFirstDayStart={false} />);
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+
+    // /api/me now says it shows, and the shell gives the start it read.
+    rerender(<MePage {...props} readsFirstDayStart firstDayStart={SCANNED} />);
+    await firstDay();
+    await userEvent.click(hidePath());
+    const show = await screen.findByRole("button", { name: "Show your first day again" });
+    expect(props.refreshMe).toHaveBeenCalledTimes(2);
+
+    // /api/me says hidden again; a show then asks it once, its own ask.
+    rerender(<MePage {...props} readsFirstDayStart={false} />);
+    await userEvent.click(show);
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledTimes(3));
+    rerender(<MePage {...props} readsFirstDayStart firstDayStart={SCANNED} />);
+    await firstDay();
+
+    expect(props.refreshMe).toHaveBeenCalledTimes(3);
+  });
 
   it("shows only Show your first day again when the server says it's hidden", async () => {
     renderMe("member", {

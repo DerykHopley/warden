@@ -187,6 +187,12 @@ export type PageProps = {
    * while the shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
    */
   firstDayStart?: HeaderStart | null;
+  /**
+   * Whether the shell reads the first-day start: while /api/me says the person's first day shows. Me's own read can say
+   * otherwise (another tab showed it again), and then asks /api/me again, rather than wait on a start never read
+   * (#1378 review). Missing counts as reading.
+   */
+  readsFirstDayStart?: boolean;
 };
 
 type Page = { path: string; label: string; Page: ComponentType<PageProps> };
@@ -370,12 +376,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // (`firstDayStart`), so the start is read once (#1358). A Member's and a Lead's path opens on it too (#1378), so it's
   // read while anyone's first day shows; their header shows every page until slice 7b.
   const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
-  const start = useFirstDayStart(
-    getToken,
-    team,
-    signedIn !== null && firstDayShows(signedIn),
-    onSessionEnded,
-  );
+  const readsStart = signedIn !== null && firstDayShows(signedIn);
+  const start = useFirstDayStart(getToken, team, readsStart, onSessionEnded);
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
   const everyPage = meFirstAnswered && (!adminFirstDay || start.refused);
   const headerPages = PAGES.filter(({ path }) => everyPage || adminHeaderShows(path, start.read));
@@ -494,6 +496,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               panel={pagePanel}
               refreshStart={start.refresh}
               firstDayStart={start.forPath}
+              readsFirstDayStart={readsStart}
             />
           )}
         </main>

@@ -834,6 +834,22 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
+  // #1378 review: another tab showed the first day again, so Me's own read says it shows while this tab's /api/me still
+  // says it's hidden, and the shell reads no start. Me asks /api/me again, rather than wait on a start never read.
+  it("asks /api/me again when Me's read shows a Member's first day that /api/me said was hidden, and opens the path", async () => {
+    let meAnswers = 0;
+    openWithFirstDay("member", "/me", {
+      me: () => me("org_a", "member", false, meAnswers++ > 0),
+      firstDayStart: started(SCANNED),
+    });
+    render(<App />);
+
+    expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
+    expect(currentStep()).toBe("Link your laptop (optional)");
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+  });
+
   it("reads the start again when the Scan on Setup ends, adding Findings and People without a reload (refreshStart)", async () => {
     // Only the timeouts are fake: Setup reads its Repos again 5 s after each answer while a Scan is under way.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
