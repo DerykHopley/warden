@@ -78,13 +78,15 @@ export type HoldsLaptopProfile = (tx: Transaction<Database>, userId: string) => 
 /**
  * Closes the Findings on every Device each of `leavers` holds in `team`, inside the leave step's transaction
  * (`dropLeavers`, #1063), before their rows are locked and deleted: it takes the Team's Findings lock first, as a
- * Device report, a poll and a take-away take it before a Role row. Built by the Guard module (ADR 0005), as the
- * start-up file wires it.
+ * Device report, a poll and a take-away take it before a Role row. `kept` is the departed Admin the step keeps so the
+ * Team keeps one (threat A8): their row stays, so no cascade takes their Devices, and they're deleted here, their
+ * Findings closed the same way (#1165). Built by the Guard module (ADR 0005), as the start-up file wires it.
  */
 export type CloseLeaversDevices = (
   tx: Transaction<Database>,
   team: string,
   leavers: readonly string[],
+  kept?: string,
 ) => Promise<void>;
 
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
@@ -836,9 +838,10 @@ export function createMembers({
    * stored after the list was read (someone joining meanwhile, or rejoining after a drop) isn't judged by it. When no
    * Admin is left, the departed Admin who joined first is kept, so the Team keeps one (threat A8). Every dropped row is
    * locked, by `user_id`, before the first delete (#851). Before that, the Findings on each dropped person's Devices
-   * are closed (`closeLeaversDevices`, #1063), which takes the Team's Findings lock and holds it to the commit. A step
-   * that drops nobody doesn't take it, so the common People read never waits on a Scan. Two costs of a step that drops
-   * someone, each once per leaver, accepted:
+   * are closed (`closeLeaversDevices`, #1063), which takes the Team's Findings lock and holds it to the commit. The kept
+   * Admin's Devices are deleted there, their Findings closed the same way, as their row stays (#1165). A step that drops
+   * nobody and keeps no Admin holding a Device doesn't take it, so the common People read never waits on a Scan. Two
+   * costs of a step that drops someone, or deletes the kept Admin's Devices, each once per leaver, accepted:
    * - The step holds the members lock while its close waits for the Findings lock, so it, and the first visits,
    *   invitations and Role changes behind it, wait for a long Scan's reconcile.
    * - The Findings lock is held across what the transaction does after the step, `invite`'s and `changeRole`'s Clerk
@@ -864,12 +867,16 @@ export function createMembers({
     // which a poll or a typed link holds while it waits on them (#851). Each takes their own row first, as this does.
     // Their Devices' Findings are closed before that, as the cascade deletes the Devices: the close takes the Team's
     // Findings lock, which a report, a poll and a take-away take before a Role row, so it comes before the rows too.
-    if (dropped.length > 0) {
+    // The kept Admin's Devices go there too, as no cascade reaches them (#1165).
+    if (dropped.length > 0 || kept !== undefined) {
       await closeLeaversDevices?.(
         tx,
         team,
         dropped.map((row) => row.user_id),
+        kept?.user_id,
       );
+    }
+    if (dropped.length > 0) {
       await tx
         .selectFrom("team_members")
         .select("user_id")
