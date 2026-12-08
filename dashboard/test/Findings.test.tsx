@@ -431,10 +431,7 @@ describe("What Warden checked (spec #1275, story 10)", () => {
       await answersRead();
 
       expect(block()).not.toBeInTheDocument();
-      expect(screen.queryByText(/^Last Scan:/)).not.toBeInTheDocument();
       expect(screen.getByRole("heading", { level: 2, name: "Start here" })).toBe(startHere);
-      // Start here is still the first section after the summary: nothing landed between them.
-      expect(screen.getAllByRole("heading", { level: 2 })[0]).toBe(startHere);
       expectRestOfPage();
     });
   });

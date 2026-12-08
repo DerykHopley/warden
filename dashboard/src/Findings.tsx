@@ -110,8 +110,8 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   const coverage = useWardenCall<CoverageResult>(askCoverage, onSessionEnded);
   // The coverage read the wait ran out on (#1293): its answer isn't shown on this page load. A Team switch asks a new
   // read, which gets its own wait.
-  const [lateRead, setLateRead] = useState<unknown>(null);
-  const coverageLate = lateRead === askCoverage;
+  const [timedOutRead, setTimedOutRead] = useState<typeof askCoverage | null>(null);
+  const coverageLate = timedOutRead === askCoverage;
   // The Team's Products, once per page load, only to name a Product Asset and link it to Products: until they come, or
   // when they're refused, each Asset shows its ref, with no link, and the page says nothing about it.
   const listProducts = useCallback(
@@ -138,7 +138,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   const waitingForCoverage = findings !== null && coverage.result === "loading" && !coverageLate;
   useEffect(() => {
     if (!waitingForCoverage) return;
-    const wait = setTimeout(() => setLateRead(() => askCoverage), COVERAGE_WAIT_MS);
+    const wait = setTimeout(() => setTimedOutRead(() => askCoverage), COVERAGE_WAIT_MS);
     return () => clearTimeout(wait);
   }, [waitingForCoverage, askCoverage]);
   const lastScan =
