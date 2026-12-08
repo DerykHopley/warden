@@ -49,8 +49,11 @@ export async function fetchCoverage(getToken: GetToken): Promise<CoverageResult>
   return body === undefined ? { kind: "not-answering" } : { kind: "coverage", ...body };
 }
 
-/** A Rule topic's words in a sentence; its name over its Rules is the same, capitalised. */
-const TOPIC_WORDS: Record<RuleTopic, string> = {
+/**
+ * A Rule topic's words in a sentence; its name over its Rules is the same, capitalised. Scan progress's "Checking for"
+ * says them too.
+ */
+export const TOPIC_WORDS: Record<RuleTopic, string> = {
   secrets: "secrets",
   agent_permissions: "agent permissions",
   agent_tools: "agent tools",

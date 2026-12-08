@@ -7,6 +7,7 @@ import {
   MAX_SCAN_ASSETS,
   type PrivacyTier,
   type Role,
+  type ScanBody,
   type ScanState,
 } from "@warden/contracts";
 import { useCallback, useState } from "react";
@@ -26,7 +27,7 @@ vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
 const INSTALL_URL = "https://github.com/apps/warden-reader/installations/new";
 const app = () => json(200, { slug: "warden-reader", client_id: "Iv23li-client" });
 const ENDED = "2026-11-25T09:14:00.000Z";
-const scan = (state: ScanState) => ({
+const scan = (state: ScanState, fields: Partial<ScanBody> = {}): ScanBody => ({
   id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
   module: "guard",
   state,
@@ -36,12 +37,14 @@ const scan = (state: ScanState) => ({
   started_at: state === "queued" ? null : "2026-11-25T09:00:20.000Z",
   ended_at: state === "done" || state === "failed" ? ENDED : null,
   progress: { current: null, done: [] },
+  ...fields,
 });
-const repo = (name: string, lastScan: ScanState | null = null) => ({
+/** A listed repo whose last Scan is none, `scan(state)`, or the Scan given. */
+const repo = (name: string, lastScan: ScanState | ScanBody | null = null) => ({
   asset: { kind: "repo", ref: `https://github.com/acme/${name}` },
   installation_id: 42,
   listed_at: "2026-11-25T09:00:00.000Z",
-  last_scan: lastScan === null ? null : scan(lastScan),
+  last_scan: lastScan === null || typeof lastScan === "object" ? lastScan : scan(lastScan),
 });
 const reposOf =
   (...listed: ReturnType<typeof repo>[]) =>
@@ -874,7 +877,11 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
 
 describe("SetupPage: Scan now (story 2)", () => {
   const scanNow = () => repos().getByRole("button", { name: "Scan now" });
-  const UNDER_WAY = "A Scan is under way.";
+  /** The Scan progress panel's first line (spec #1275, story 8), which took the place of "A Scan is under way.". */
+  const STARTING = "Starting the Scan…";
+  const OLD_UNDER_WAY = "A Scan is under way.";
+  const panelLine = () => repos().queryByRole("status");
+  const bar = () => repos().queryByRole("progressbar", { name: "Scan progress" });
   /** Scan now is ready again: neither disabled nor `aria-disabled`, as it is while busy or a Scan is under way. */
   const expectReady = () => {
     expect(scanNow()).toBeEnabled();
@@ -922,7 +929,7 @@ describe("SetupPage: Scan now (story 2)", () => {
 
       await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
       await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
-      await repos().findByText("A Scan is under way.");
+      await repos().findByText(STARTING);
 
       expect(scrolled).toHaveBeenCalledTimes(1);
       expect(scrolled.mock.contexts[0]).toBe(
@@ -936,6 +943,113 @@ describe("SetupPage: Scan now (story 2)", () => {
 
       await repos().findByRole("button", { name: "Scan now" });
       expect(scrolled).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the Scan progress panel (spec #1275, story 8)", () => {
+    const acme = (name: string) => ({
+      kind: "repo" as const,
+      ref: `https://github.com/acme/${name}`,
+    });
+    const THREE = [acme("robot-arm"), acme("planner"), acme("docs-site")];
+    /** The panel's lines, each its mark, ref and words as one string. */
+    const panelLines = () =>
+      [...panelLine()!.parentElement!.querySelectorAll(".scan-progress-repos li")].map(
+        (line) => line.textContent,
+      );
+    /** A Scan of the three Repos, running, the second being read and the first done with one Finding. */
+    const secondOfThree = scan("running", {
+      assets: THREE,
+      progress: {
+        current: acme("planner"),
+        done: [{ asset: acme("robot-arm"), outcome: "read", found: 1 }],
+      },
+    });
+
+    it("shows a Lead the Scan running when Setup opens: its first line, the bar, a line per Repo and what it checks for", async () => {
+      renderSetup("lead", {
+        repos: reposOf(
+          repo("robot-arm", secondOfThree),
+          repo("planner", secondOfThree),
+          repo("docs-site", secondOfThree),
+        ),
+      });
+
+      expect(await repos().findByRole("status")).toHaveTextContent(
+        "Checking https://github.com/acme/planner · 2 of 3 Repos",
+      );
+      expect(bar()).toHaveAttribute("aria-valuemin", "0");
+      expect(bar()).toHaveAttribute("aria-valuemax", "3");
+      expect(bar()).toHaveAttribute("aria-valuenow", "1");
+      expect(bar()).toHaveAttribute("aria-valuetext", "1 of 3 Repos");
+      expect(panelLines()).toEqual([
+        "✓https://github.com/acme/robot-arm 1 Finding",
+        "…https://github.com/acme/planner checking",
+        "·https://github.com/acme/docs-site",
+      ]);
+      // Each mark is hidden from a screen reader: the words say it.
+      for (const mark of panelLine()!.parentElement!.querySelectorAll(".scan-progress-mark")) {
+        expect(mark).toHaveAttribute("aria-hidden", "true");
+      }
+      expect(
+        repos().getByText("Checking for: secrets, agent permissions and agent tools."),
+      ).toBeInTheDocument();
+      expect(repos().getAllByText("Running")).toHaveLength(3);
+    });
+
+    it.each(["done", "failed"] as const)(
+      "shows no panel when Setup opens after the Scan ended %s",
+      async (state) => {
+        renderSetup("admin", { repos: reposOf(repo("web", state), repo("api", state)) });
+
+        await repos().findByRole("button", { name: "Scan now" });
+        expect(panelLine()).toBeNull();
+        expect(bar()).toBeNull();
+        expect(repos().queryByText(/^Checking for: /)).toBeNull();
+        expect(repos().getAllByText(/^(Done|Failed), /)).toHaveLength(2);
+      },
+    );
+
+    it("of two Scans under way across the list, shows the newest by queued_at", async () => {
+      const running = (id: string, queuedAt: string, name: string) =>
+        scan("running", {
+          id,
+          queued_at: queuedAt,
+          assets: [acme(name)],
+          progress: { current: acme(name), done: [] },
+        });
+      renderSetup("admin", {
+        repos: reposOf(
+          repo(
+            "web",
+            running("0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a51", "2026-11-25T09:00:00.000Z", "web"),
+          ),
+          repo(
+            "api",
+            running("0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a52", "2026-11-25T09:05:00.000Z", "api"),
+          ),
+          repo(
+            "docs",
+            running("0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a53", "2026-11-25T08:00:00.000Z", "docs"),
+          ),
+        ),
+      });
+
+      expect(await repos().findByRole("status")).toHaveTextContent(
+        "Checking https://github.com/acme/api · 1 of 1 Repo",
+      );
+      expect(repos().getAllByRole("status")).toHaveLength(1);
+    });
+
+    it("gives a Member no panel while a Scan runs, and the rows say Running", async () => {
+      renderSetup("member", {
+        repos: reposOf(repo("robot-arm", secondOfThree), repo("planner", secondOfThree)),
+      });
+
+      expect(await repos().findAllByText("Running")).toHaveLength(2);
+      expect(panelLine()).toBeNull();
+      expect(bar()).toBeNull();
+      expect(repos().queryByText(/^Checking /)).toBeNull();
     });
   });
 
@@ -983,13 +1097,13 @@ describe("SetupPage: Scan now (story 2)", () => {
     answer = reposOf(...listed.map((listedRepo) => ({ ...listedRepo, last_scan: scan("queued") })));
     started.resolve(json(202, scan("queued")));
 
-    expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
+    expect(await repos().findByText(STARTING)).toBeInTheDocument();
     expect(callsTo("/api/repos")).toHaveLength(2);
     expectWaiting();
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
 
-  it("reads the started repos as queued from the 202 at once, so a click before the list answers again sends nothing", async () => {
+  it("reads the started repos as queued from the 202 at once, with the progress panel's 'Starting the Scan…' in place of 'A Scan is under way.', so a click before the list answers again sends nothing (#1321)", async () => {
     const reread = deferred<Response>();
     let reads = 0;
     renderSetup("admin", {
@@ -1000,7 +1114,20 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
-    expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
+    expect(await repos().findByRole("status")).toHaveTextContent(STARTING);
+    expect(repos().queryByText(OLD_UNDER_WAY)).toBeNull();
+    expect(bar()).toHaveAttribute("aria-valuenow", "0");
+    expect(bar()).toHaveAttribute("aria-valuemax", "1");
+    expect(bar()).toHaveAttribute("aria-valuetext", "0 of 1 Repo");
+    expect(
+      repos().getByText("Checking for: secrets, agent permissions and agent tools."),
+    ).toBeInTheDocument();
+    // The panel sits under Scan now, above the repo list.
+    const panel = panelLine()!.parentElement!;
+    expect(scanNow().compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const repoList = screen.getByRole("region", { name: "Repos" }).querySelector(".repo-list")!;
+    expect(panel.compareDocumentPosition(repoList)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The rows keep their own words.
     expect(repos().getByText("Queued")).toBeInTheDocument();
     expect(repos().getByText(`Done, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument();
     expectWaiting();
@@ -1032,15 +1159,15 @@ describe("SetupPage: Scan now (story 2)", () => {
     started.resolve(json(202, scan("queued")));
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
     expect(await repos().findByText("Queued")).toBeInTheDocument();
-    expect(repos().getByText(UNDER_WAY)).toBeInTheDocument();
+    expect(panelLine()).toHaveTextContent(STARTING);
     expectWaiting();
     expect(scanNow()).toHaveFocus();
   });
 
-  it("waits (aria-disabled) with 'A Scan is under way.' while a listed repo's last Scan is queued or running, and a click sends nothing", async () => {
+  it("waits (aria-disabled) with the progress panel while a listed repo's last Scan is queued or running, and a click sends nothing", async () => {
     renderSetup("lead", { repos: reposOf(repo("web", "done"), repo("api", "running")) });
 
-    expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
+    expect(await repos().findByRole("status")).toHaveTextContent(STARTING);
     expectWaiting();
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
     await userEvent.click(scanNow());
@@ -1226,6 +1353,66 @@ describe("SetupPage: Scan now (story 2)", () => {
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       expect(callsTo("/api/repos")).toHaveLength(3);
     });
+
+    it.each([
+      [
+        "done",
+        "Scan done.",
+        ["✓https://github.com/acme/web clean", "–https://github.com/acme/api not read"],
+      ],
+      [
+        "failed",
+        "The Scan failed after 1 of 2 Repos.",
+        ["✓https://github.com/acme/web clean", "·https://github.com/acme/api"],
+      ],
+    ] as const)(
+      "keeps the panel once the Scan under way ends %s, saying so with each Repo's outcome, and stops reading the list (#1321)",
+      async (state, headline, lines) => {
+        const web = { kind: "repo" as const, ref: "https://github.com/acme/web" };
+        const api = { kind: "repo" as const, ref: "https://github.com/acme/api" };
+        const webDone = { asset: web, outcome: "read" as const, found: 0 };
+        const scans: ScanBody[] = [
+          scan("running", { assets: [web, api], progress: { current: web, done: [] } }),
+          scan(state, {
+            assets: [web, api],
+            progress: {
+              current: null,
+              done:
+                state === "done"
+                  ? [webDone, { asset: api, outcome: "skipped", found: 0 }]
+                  : [webDone],
+            },
+          }),
+        ];
+        let reads = 0;
+        renderSetup("admin", {
+          repos: () => {
+            const last = scans[Math.min(reads++, scans.length - 1)]!;
+            return reposOf(repo("web", last), repo("api", last))();
+          },
+        });
+        await vi.waitFor(() =>
+          expect(panelLine()).toHaveTextContent(
+            "Checking https://github.com/acme/web · 1 of 2 Repos",
+          ),
+        );
+
+        await act(() => vi.advanceTimersByTimeAsync(5_100));
+        await vi.waitFor(() => expect(panelLine()).toHaveTextContent(headline));
+        expect(
+          [...panelLine()!.parentElement!.querySelectorAll(".scan-progress-repos li")].map(
+            (line) => line.textContent,
+          ),
+        ).toEqual(lines);
+        expect(bar()).toHaveAttribute("aria-valuenow", String(state === "done" ? 2 : 1));
+        expect(repos().getAllByText(state === "done" ? /^Done, / : /^Failed, /)).toHaveLength(2);
+        expectReady();
+
+        await act(() => vi.advanceTimersByTimeAsync(20_000));
+        expect(callsTo("/api/repos")).toHaveLength(2);
+        expect(panelLine()).toHaveTextContent(headline);
+      },
+    );
 
     it("asks the header's first-day start again once, when the Scan under way ends (#945)", async () => {
       const states: ScanState[] = ["running", "failed"];

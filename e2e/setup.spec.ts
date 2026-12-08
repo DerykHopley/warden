@@ -352,12 +352,14 @@ test("an Admin with the write app sees its install link, and opens the how-to to
 /**
  * Each listed repo's row as [ref, last Scan words]. Read with `evaluate` on the list, never `evaluateAll`: Playwright
  * runs an `evaluateAll` locator in the page's own world, where naming the region (`ariaLabelledByElements`) crashes
- * Firefox's page process; `evaluate` finds the list in Playwright's isolated world first (#285).
+ * Firefox's page process; `evaluate` finds the list in Playwright's isolated world first (#285). The repo list is the
+ * region's last: the Scan progress panel's lines sit above it (spec #1275, story 8).
  */
 const repoRows = (page: Page) =>
   page
     .getByRole("region", { name: "Repos" })
     .getByRole("list")
+    .last()
     .evaluate((list) =>
       [...list.children].map((item) => [...item.children].map((part) => part.textContent ?? "")),
     );
@@ -401,22 +403,125 @@ test("an Admin starts Scan now and sees each repo's last Scan go from failed, th
   release();
   await reread;
 
-  await expect(page.getByText("A Scan is under way.")).toBeVisible();
+  // The Scan progress panel (spec #1275, story 8) in place of "A Scan is under way.".
+  const progress = page.getByRole("region", { name: "Repos" }).getByRole("status");
+  await expect(progress).toHaveText("Starting the Scan…");
+  await expect(page.getByText("A Scan is under way.")).toHaveCount(0);
   await expect(scanNow).toBeDisabled();
   for (const [, words] of await repoRows(page)) expect(words).toMatch(/^(Queued|Running)$/);
   expect(starts).toEqual([
     { module: "guard", assets: CEDAR_REPOS.map((ref) => ({ kind: "repo", ref })) },
   ]);
 
-  // No reload: the page reads the list again every 5 s until the Scan ends.
+  // No reload: the page reads the list again every 5 s until the Scan ends, and the panel stays to say how.
   await expect(scanNow).toBeEnabled({ timeout: 45_000 });
-  await expect(page.getByText("A Scan is under way.")).toHaveCount(0);
+  await expect(progress).toHaveText("The Scan failed after 0 of 2 Repos.");
   const after = await repoRows(page);
   for (const [i, [, words]] of after.entries()) {
     expect(words).toMatch(/^Failed, /);
     expect(words).not.toBe(before[i]![1]);
   }
   expect(starts).toHaveLength(1);
+});
+
+// Spec #1275, story 8: the e2e server can't read a Repo, so `GET /api/repos` and the start are answered in the browser,
+// each read with the Scan as far as the test has moved it: queued, then the second of three Repos being read, then done.
+test("an Admin presses Scan now on three Repos and sees the Scan start, each Repo checked with a moving bar, and the result (spec #1275, story 8)", async ({
+  page,
+  signIn,
+}) => {
+  // The page reads the list again only every 5 s.
+  test.setTimeout(60_000);
+  await signIn(ADA);
+  const ref = (name: string) => `https://github.com/acme/${name}`;
+  const asset = (name: string) => ({ kind: "repo", ref: ref(name) });
+  const THREE = ["robot-arm", "planner", "docs-site"];
+  const read = (name: string, found: number) => ({ asset: asset(name), outcome: "read", found });
+  const progressAt = [
+    { state: "queued", progress: { current: null, done: [] } },
+    { state: "running", progress: { current: asset("planner"), done: [read("robot-arm", 1)] } },
+    {
+      state: "done",
+      progress: {
+        current: null,
+        done: [read("robot-arm", 1), read("planner", 0), read("docs-site", 2)],
+      },
+    },
+  ];
+  /** How far the Scan is: none started yet, then each of `progressAt` in turn. */
+  let at = -1;
+  const theScan = () => ({
+    id: "5d0c8a8e-6c39-4f7e-9f0b-8d1f4c3a2b10",
+    module: "guard",
+    ...progressAt[at]!,
+    assets: THREE.map(asset),
+    rules: ["guard/secret-in-repo"],
+    queued_at: "2026-12-08T09:00:00.000Z",
+    started_at: at === 0 ? null : "2026-12-08T09:00:20.000Z",
+    ended_at: at === 2 ? "2026-12-08T09:01:00.000Z" : null,
+  });
+  await page.route("**/api/repos", (route) =>
+    route.fulfill({
+      json: {
+        repos: THREE.map((name) => ({
+          ...repo(name),
+          last_scan: at < 0 ? null : theScan(),
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/scans", (route) => {
+    at = 0;
+    return route.fulfill({ status: 202, json: theScan() });
+  });
+
+  await page.goto("/setup");
+  const repos = page.getByRole("region", { name: "Repos" });
+  const status = repos.getByRole("status");
+  const bar = repos.getByRole("progressbar", { name: "Scan progress" });
+  const lines = repos.locator(".scan-progress-repos li");
+  const CHECKING_FOR = "Checking for: secrets, agent permissions and agent tools.";
+  await expect(repos.getByText("Never scanned")).toHaveCount(3);
+  await expect(status).toHaveCount(0);
+
+  await repos.getByRole("button", { name: "Scan now" }).click();
+  await expect(status).toHaveText("Starting the Scan…");
+  await expect(bar).toHaveAttribute("aria-valuetext", "0 of 3 Repos");
+  await expect(repos.getByText(CHECKING_FOR)).toBeVisible();
+  await expect(repos.getByText("A Scan is under way.")).toHaveCount(0);
+
+  at = 1;
+  await expect(status).toHaveText(`Checking ${ref("planner")} · 2 of 3 Repos`, {
+    timeout: 10_000,
+  });
+  await expect(bar).toHaveAttribute("aria-valuenow", "1");
+  await expect(bar).toHaveAttribute("aria-valuetext", "1 of 3 Repos");
+  await expect(lines).toHaveText([
+    `✓${ref("robot-arm")} 1 Finding`,
+    `…${ref("planner")} checking`,
+    `·${ref("docs-site")}`,
+  ]);
+  await expect(repos.getByText(CHECKING_FOR)).toBeVisible();
+
+  at = 2;
+  await expect(status).toHaveText("Scan done.", { timeout: 10_000 });
+  await expect(bar).toHaveAttribute("aria-valuenow", "3");
+  await expect(lines).toHaveText([
+    `✓${ref("robot-arm")} 1 Finding`,
+    `✓${ref("planner")} clean`,
+    `✓${ref("docs-site")} 2 Findings`,
+  ]);
+  await expect(repos.getByText(CHECKING_FOR)).toBeVisible();
+  await expect(repos.getByRole("button", { name: "Scan now" })).not.toHaveAttribute(
+    "aria-disabled",
+  );
+
+  // The bar's fill eases as it moves, and doesn't move with reduced motion.
+  const fill = repos.locator(".scan-progress-fill");
+  await expect(fill).toHaveCSS("transition-property", "width");
+  await expect(fill).toHaveCSS("transition-duration", "0.3s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(fill).toHaveCSS("transition-property", "none");
 });
 
 test("a Member sees each repo's last Scan, with no Scan now (story 2)", async ({
