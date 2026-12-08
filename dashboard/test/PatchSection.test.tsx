@@ -258,18 +258,19 @@ describe("the Patch section of a Patch Finding's card", () => {
     expect(row["Fixed in"]).toHaveTextContent(/^No fix listed yet\.$/);
   });
 
-  it.each<[string, PatchAssessment["priority"]["level"]]>([["High", "high"]])(
-    "names the level %s, and shows no reasons list when it has none",
-    async (words, level) => {
-      const { card } = show(
-        PATCH,
-        answering(assessment({ priority: priority({ level, reasons: [] }) })),
-      );
-      const row = await rows(card);
-      expect(row.Priority).toHaveTextContent(new RegExp(`^${words}`));
-      expect(within(row.Priority!).queryByRole("list")).toBeNull();
-    },
-  );
+  // Urgent and Low show in the tests around this one; these are LEVEL_WORDS' other entries.
+  it.each<[string, PatchAssessment["priority"]["level"]]>([
+    ["High", "high"],
+    ["Normal", "normal"],
+  ])("names the level %s, and shows no reasons list when it has none", async (words, level) => {
+    const { card } = show(
+      PATCH,
+      answering(assessment({ priority: priority({ level, reasons: [] }) })),
+    );
+    const row = await rows(card);
+    expect(row.Priority).toHaveTextContent(new RegExp(`^${words}`));
+    expect(within(row.Priority!).queryByRole("list")).toBeNull();
+  });
 
   it("flags an overdue Finding Overdue, in words; one not overdue has no flag", async () => {
     const overdue = show(PATCH, answering(assessment({ priority: priority({ overdue: true }) })));

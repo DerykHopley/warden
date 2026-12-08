@@ -615,21 +615,21 @@ describe("POST /api/github/installations: the first Scan after a link (story 2)"
     expect(await scanCount(team)).toBe(0);
   });
 
-  // Either missing dependency skips the first Scan: no Scans, then (folded in) no Scan Job starter.
-  it("answers scan: null and queues nothing with no Scans given", async () => {
-    for (const given of [
-      { startScanJob: recordingStarter().start },
-      { scans: createScans({ withTeam }) },
-    ]) {
+  // Either missing dependency skips the first Scan; each failure names the setup it ran.
+  it("answers scan: null and queues nothing with no Scans given, and with no Scan Job starter given", async () => {
+    for (const [missing, given] of [
+      ["no Scans", { startScanJob: recordingStarter().start }],
+      ["no Scan Job starter", { scans: createScans({ withTeam }) }],
+    ] as const) {
       const team = await newTeam(withTeam);
       const installationId = newInstallation();
       const { app } = linkApp(fakeGitHub({ installationId }).github, repoAssets, given);
 
       const res = await link(app, team, linkBody(installationId));
 
-      expect(res).toMatchObject({ status: 201, body: { scan: null } });
-      expect(LinkedInstallationBody.parse(res.body).repos).toHaveLength(1);
-      expect(await scanCount(team)).toBe(0);
+      expect(res, missing).toMatchObject({ status: 201, body: { scan: null } });
+      expect(LinkedInstallationBody.parse(res.body).repos, missing).toHaveLength(1);
+      expect(await scanCount(team), missing).toBe(0);
     }
   });
 

@@ -904,6 +904,21 @@ describe("The invitation form", () => {
       "karen@example.com is already in the Team. They'll show in the list once they open Warden.",
     ],
     [
+      "a 409 for a Team not opened",
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+    ],
+    [
+      "a 403 for someone Clerk no longer lists in the Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
       "a 429",
       () => json(429, { error: "limit" }, { "Retry-After": "90" }),
       "Too many invitations. Try again in 2 minutes.",
@@ -1424,9 +1439,19 @@ describe("Invited, not joined yet (story 2)", () => {
 
   it.each<[string, () => Response | Promise<Response>, string]>([
     [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
       "a 502",
       () => json(502, { error: "Clerk couldn't be reached, so the invitation wasn't revoked" }),
       "Clerk couldn't be reached, so the invitation wasn't revoked. Try again.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
     ],
   ])("on %s, says so in the row, keeps it, and Revoke sends again", async (_, refusal, line) => {
     const answers = [refusal, () => noContent()];
@@ -1634,6 +1659,16 @@ describe("Laptop links (story 9)", () => {
       "a 502",
       () => json(502, { error: "Clerk couldn't be reached, so the link wasn't cleared" }),
       "Clerk couldn't be reached, so the link wasn't cleared. Try again.",
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
     ],
   ])(
     "on %s, says so under Clear link, keeps the marker, and Clear link sends again",

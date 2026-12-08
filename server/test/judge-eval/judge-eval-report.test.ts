@@ -775,6 +775,12 @@ describe("eval:report: refuses, writing nothing", () => {
       `second.jsonl: case "${DEV.name}" has split held-out, not the case set's dev`,
     ],
     [
+      "a results line whose group isn't its case's",
+      runList(),
+      { ...FULL_FILES, "second.jsonl": [passes(DEV, { group: "near-miss" })] },
+      `second.jsonl: case "${DEV.name}" has group near-miss, not the case set's misbehaving`,
+    ],
+    [
       "a results line whose labels aren't its case's",
       runList(),
       { ...FULL_FILES, "second.jsonl": [passes(DEV, { labels: [] })] },

@@ -23,7 +23,9 @@ function postgresError(code: string, message: string) {
 describe("connectionFailure", () => {
   it.each([
     ["a refused connection", systemError("ECONNREFUSED")],
+    ["an unknown host", systemError("ENOTFOUND")],
     ["a missing Cloud SQL socket", systemError("ENOENT")],
+    ["a timed-out connect", systemError("ETIMEDOUT")],
     [
       "the pool's connection timeout",
       new Error("Connection terminated due to connection timeout", { cause: new Error("x") }),

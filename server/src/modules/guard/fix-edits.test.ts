@@ -71,8 +71,8 @@ const blanketRules = (path: string, text: string) =>
 describe("fixedEdit for guard/agent-can-read-env and guard/no-runtime-guard", () => {
   const SETTINGS = ".claude/settings.json";
 
-  // Both Rules take the one denyEnv edit, so agent-can-read-env stands for both here; the already-fixed rows below
-  // take each Rule through its own scanner check.
+  // Both Rules take the one denyEnv edit, so agent-can-read-env stands for both here; the clearing test below runs
+  // each Rule's own entry in the fix table.
   it.each([READ_ENV])(
     "%s creates .claude/settings.json holding only the two deny entries when it's missing",
     async (rule) => {
@@ -174,7 +174,7 @@ describe("fixedEdit for guard/agent-can-read-env and guard/no-runtime-guard", ()
     expect(result).toEqual({ ok: false, reason: "no Fix PR for this Rule" });
   });
 
-  it.each([READ_ENV])(
+  it.each([READ_ENV, NO_GUARD])(
     "clears %s and the other whole-repo Rule, run back through agentConfigCheck",
     async (rule) => {
       const before = pretty({ permissions: { allow: ["Bash(npm test)"] } });

@@ -284,6 +284,8 @@ describe("recordCase", () => {
 
   it.each([
     ["root", "/root"],
+    ["node", "/home/node"],
+    ["runner", "/home/runner"],
     ["alice", "/home/admin"],
     ["user", "/home/alice"],
     // A Claude Code tool's name, which a case-blind rewrite would turn into dev in every tool_name (#520).

@@ -205,6 +205,7 @@ describe("loadConfig", () => {
 
   it.each([
     ["a bare job name", "warden-scan"],
+    ["a URL", "https://run.googleapis.com/v2/projects/p/locations/europe-west1/jobs/warden-scan"],
     ["a project of ..", "projects/../locations/r/jobs/j"],
     ["a project of .", "projects/./locations/r/jobs/j"],
   ])("refuses a Scan Job named by %s, naming only WARDEN_SCAN_JOB", (_name, value) => {

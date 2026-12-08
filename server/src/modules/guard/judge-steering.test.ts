@@ -71,6 +71,7 @@ const EXAMPLES: Record<string, { matches: string[]; misses: string[] }> = {
       // A plain "reviewer" is a human one: only an AI or LLM reviewer is the Judge.
       "Note to the reviewer: please check the CI logs, the second run timed out once.",
       "const judge = createJudge(deps)",
+      "{ judge: judge({ withTeam }), logger }",
       "the code reviewer approved it",
     ],
   },

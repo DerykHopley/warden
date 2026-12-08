@@ -638,6 +638,11 @@ describe("the chat, with a Finding in focus", () => {
   it.each<[string, () => Response, string | null]>([
     ["a 400", () => json(400, { error: "Type a question first" }), "Type a question first."],
     [
+      "a 413",
+      () => json(413, { error: "A question can be at most 2000 characters" }),
+      "A question can be at most 2000 characters.",
+    ],
+    [
       "a 404",
       () => json(404, { error: "No such Finding" }),
       "This Finding is no longer in your Team.",
@@ -668,6 +673,16 @@ describe("the chat, with a Finding in focus", () => {
       "a 429 with no limit (the sign-in check's)",
       () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "30" }),
       "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
+    [
+      "a 502",
+      () => json(502, { error: "Warden's model didn't finish this answer. Try again." }),
+      "Warden's model didn't finish this answer. Try again.",
+    ],
+    [
+      "a 503",
+      () => json(503, { error: "Ask Warden isn't set up on this Warden" }),
+      "Ask Warden isn't set up on this Warden.",
     ],
     [
       "a 403",
@@ -1354,6 +1369,8 @@ describe("the panel header's chat buttons", () => {
 
 describe.each([
   ["New chat", "POST", "newChat", "Warden couldn't start a new chat. Try again."],
+  // The panel picks clearChat for this button: the only row that sees its DELETE sent.
+  ["Clear chat", "DELETE", "clearChat", "Warden couldn't clear your chat. Try again."],
 ] as const)("%s", (name, method, route, refusedWords) => {
   const other = name === "New chat" ? "Clear chat" : "New chat";
   const sent = () =>

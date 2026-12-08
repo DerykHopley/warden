@@ -124,6 +124,8 @@ describe("guard/blanket-bash-allow", () => {
     "Bash(/usr/bin/git status)",
     "Bash(npm -c:*)",
     "Bash(bash -c 'npm test')",
+    "Bash(npm -e:*)",
+    "Bash(node -e 'console.log(1)')",
   ])("doesn't report %s", (entry) => {
     expect(ofRule(".claude/settings.json", settings({ allow: [entry] }), BLANKET)).toEqual([]);
   });

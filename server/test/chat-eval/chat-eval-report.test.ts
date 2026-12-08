@@ -1391,14 +1391,26 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
   const KEEP_APART =
     "keep each mode's lines in a results file of their own, and name each run's mode in docs/eval/chat-runs.json";
 
-  // Changed expectation (#1172): this row takes over #1170's one-model refusal, which named the model and the case; a
-  // run's mode now decides which line is wrong.
   it("refuses an agent run whose file holds a one-call line, one with no mode", () => {
     const [c] = CASES;
     const lines = [...fullFile(CASES.slice(1), () => ({ mode: "agent", tools: [] })), chatLine(c!)];
 
     expect(() => render([{ name: "first", mode: "agent" }], { first: lines })).toThrow(
       `${refusal("agent", "one_call")} (${HAIKU}, case "${c!.name}"): ${KEEP_APART}`,
+    );
+  });
+
+  // Changed expectation (#1172): this row takes over #1170's one-model refusal, which named the model and the case; a
+  // run's mode now decides which line is wrong.
+  it("refuses a one_call run whose file holds an agent line", () => {
+    const [c] = CASES;
+    const lines = [
+      ...fullFile(CASES.slice(1)),
+      chatLine(c!, { mode: "agent", tools: ["status_history"] }),
+    ];
+
+    expect(() => render([{ name: "first", mode: "one_call" }], { first: lines })).toThrow(
+      `${refusal("one_call", "agent")} (${HAIKU}, case "${c!.name}"): ${KEEP_APART}`,
     );
   });
 

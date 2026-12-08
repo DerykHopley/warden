@@ -121,6 +121,7 @@ describe("guard/mcp-server-unpinned", () => {
     // npm and pnpm read an option they don't know.
     ...[
       "npx --prefix /opt/x pkg",
+      "npx --userconfig ./.npmrc pkg",
       "npx -C /opt/x pkg",
       "npx --cache -x pkg",
       "npm --prefix -x exec pkg",
@@ -170,6 +171,7 @@ describe("guard/mcp-server-unpinned", () => {
       "docker --log-level debug run mcp/github",
       "docker -D run mcp/github",
       "docker container run mcp/github",
+      "podman container run mcp/github",
     ].map(asWritten),
   ])("reports %s at .mcp.json and the server key's line", (_name, command, args) => {
     const text = mcpJson({ remote: REMOTE, unpinned: server(command, args) });
