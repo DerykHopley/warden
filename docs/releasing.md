@@ -7,16 +7,16 @@ notice naming each missing variable (a rollback needs the first four). A release
 `WARDEN_GITHUB_APP_CLIENT_ID`: without it, the release fails naming it after the image is pushed to Artifact Registry,
 before anything is migrated or deployed. A rollback needs it too, for the Scan Job: without it, the rollback fails
 naming it before it changes anything. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional: set, a release switches Fix
-PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+PRs on (step 5); unset or empty, the release runs with Fix PRs off. `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
 `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too: set, a release serves Guard Local's install script
-and binaries (step 4, and "[Releasing Guard Local](releasing-guard-local.md)"); unset or empty, those routes answer 503. They go together, both
+and binaries (step 5, and "[Releasing Guard Local](releasing-guard-local.md)"); unset or empty, those routes answer 503. They go together, both
 or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
 positive whole number: with one alone, the release fails naming the missing one, and with either in another form,
 naming that one. `WARDEN_TEAM_CREATORS` is optional too: Clerk user ids (`user_` then letters, digits and `_`),
-comma-separated, spaces around each allowed; set, those people may always create a new Team (step 4); unset or empty,
+comma-separated, spaces around each allowed; set, those people may always create a new Team (step 5); unset or empty,
 the list is empty, even when a list was set on the service by hand. In another form (an empty entry, a trailing
 comma, an email, an `org_` id), the release fails naming it, without printing the list. `WARDEN_TEAM_CREATION_LIMIT`
-and `WARDEN_DISCORD_SERVER_ID` are optional too ("[Creating a Team](people.md#creating-a-team)"): set, the revision gets each (step 4); unset or
+and `WARDEN_DISCORD_SERVER_ID` are optional too ("[Creating a Team](people.md#creating-a-team)"): set, the revision gets each (step 5); unset or
 empty, only the Team creators list may create a Team. A value in another form fails the release, naming the
 variable. Each of these fails after the image is pushed, before anything is migrated or deployed.
 `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as Clerk's
@@ -25,18 +25,19 @@ full lane and the image build (`scripts/release-check.sh`, #785); the deploy che
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
-1. **Full lane:** first, with the five repository variables set, the publishable key's form
-   (`scripts/release-check.sh`); a malformed key fails the run here. Then every test in every browser
-   (`full-lane.yml`, called through `workflow_call`). A red full lane releases nothing.
-2. **Build** the image, then sign in to Google Cloud through Workload Identity Federation (no key) as
+1. **Key check:** with the five repository variables set, the publishable key's form (`scripts/release-check.sh`,
+   #785). A malformed key fails the run here, before the full lane and the build.
+2. **Full lane:** every test in every browser (`full-lane.yml`, called through `workflow_call`). A red full lane
+   releases nothing.
+3. **Build** the image, then sign in to Google Cloud through Workload Identity Federation (no key) as
    `warden-deploy`, and push it to the `warden` repository as
    `europe-west1-docker.pkg.dev/<project-id>/warden/warden:<commit>`.
-3. **Migrate:** first check that the Scan Job `warden-scan` exists; if it doesn't, the release fails before anything
+4. **Migrate:** first check that the Scan Job `warden-scan` exists; if it doesn't, the release fails before anything
    changes (rerun `scripts/gcp-setup.sh`). Then deploy the `warden-migrate` job with the image, as `warden-migrate`,
    run `node server/src/migrate.ts`, then the CVE snapshot loader `node server/src/modules/patch/cve-snapshot.ts`, on
    `warden` as `warden_migrate` in one execution, and wait for it. A failed migration or load stops the release
    before any revision exists.
-4. **Deploy:** a `warden` revision named `warden-rel-<sha7>-<run>-<attempt>`, as `warden-run`, tagged `candidate`, with **no
+5. **Deploy:** a `warden` revision named `warden-rel-<sha7>-<run>-<attempt>`, as `warden-run`, tagged `candidate`, with **no
    traffic**. Every release sets the revision's env vars and secrets afresh; its `CLERK_AUTHORIZED_PARTIES` is each
    URL Cloud Run gives the service, and its `WARDEN_SCAN_JOB` names the Scan Job
    (`projects/<project-id>/locations/europe-west1/jobs/warden-scan`), which "Scan now" starts. Linking a GitHub
@@ -58,25 +59,25 @@ full lane and the image build (`scripts/release-check.sh`, #785); the deploy che
    neither, and those routes answer 503. No job gets them. With the optional repository variable
    `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, for who may always create a new Team
    ("[Creating a Team](people.md#creating-a-team)"); without it, none, and the list is empty. No job gets it.
-5. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
+6. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.
-6. **The Scan Job:** `warden-scan` gets the same image and its settings afresh (`node server/src/scan-job.ts`, as
+7. **The Scan Job:** `warden-scan` gets the same image and its settings afresh (`node server/src/scan-job.ts`, as
    `warden-scan`, one retry, a task timeout of an hour, the app password and the GitHub app's private key, both
    pinned, and the app's client id as `GITHUB_APP_CLIENT_ID`; never its client secret), before any traffic moves, so
    the revision that takes the traffic never starts a Job still on an older image. If this step fails, the release
    fails with no traffic moved: dispatch it again.
-7. **Traffic:** 100% of the service's traffic to that revision, by its name. The same call tags the release it took
+8. **Traffic:** 100% of the service's traffic to that revision, by its name. The same call tags the release it took
    the traffic from `previous` (a tag moves no traffic), which is where a rollback goes by default. So only a
    revision that served is ever tagged `previous`: one whose health gate failed never is. When the revision it took
    the traffic from isn't a release (Google's placeholder before the first release, or after a rollback by hand), the same call removes the
    `previous` tag instead, so a rollback never goes to a stale release.
-8. **The daily Job:** `warden-daily-expiry` gets the same image and its settings afresh (`node
+9. **The daily Job:** `warden-daily-expiry` gets the same image and its settings afresh (`node
    server/src/daily-expiry.ts`, as `warden-daily`, one retry, its two passwords pinned), so both Jobs and the service
    run the same code. The Cloud Scheduler job that starts it isn't changed. If this step fails, the run fails after
    the traffic has moved, naming the Job: dispatch the release again, or set the image by hand (below).
 
-**One at a time, and never backwards.** Only the deploy job (steps 2 to 8) holds the `release` lock; full lanes run
+**One at a time, and never backwards.** Only the deploy job (steps 3 to 9) holds the `release` lock; full lanes run
 side by side. (GitHub applies a called workflow's `concurrency` with the caller's context, so `full-lane.yml` and the
 `fast-lane.yml` it calls give each called run a group of its own, the release run's id: one group for every merge
 would queue them.) A running deploy is never cancelled. While one runs, GitHub keeps only the newest waiting behind it: an
@@ -86,8 +87,8 @@ workflow checks out whole):
 
 - this commit isn't on `main`: the run fails, before anything changes;
 - a release of a newer commit is serving: the run skips, exits green, and says so;
-- a release of this same commit is serving (a re-run after step 8 failed): only the two Jobs, `warden-scan` and
-  `warden-daily-expiry`, are set (steps 6 and 8);
+- a release of this same commit is serving (a re-run after step 9 failed): only the two Jobs, `warden-scan` and
+  `warden-daily-expiry`, are set (steps 7 and 9);
 - otherwise (an older release serves, or a revision that isn't a release, or one whose commit isn't in the
   history): it releases. So a good commit still releases when a newer one never does (its full lane failed, or it
   skipped CI).
@@ -119,7 +120,7 @@ nothing changes if a release lands before the rollback starts:
 gh workflow run rollback.yml --ref main -f revision=<revision to go back to> -f from=<revision serving now>
 ```
 
-With no `revision`, it goes back to the release tagged `previous` (step 7 above). In order, it:
+With no `revision`, it goes back to the release tagged `previous` (step 8 above). In order, it:
 
 1. tags the revision `rollback` and waits for `https://rollback---warden-<project-number>.europe-west1.run.app/api/health`
    to answer 200. If it never does, it stops there and traffic stays where it is;

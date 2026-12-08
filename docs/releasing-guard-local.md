@@ -60,7 +60,7 @@ install script for the newest one, with Warden's own address and the release's t
 release's archives or its `SHA256SUMS` (not `BINARY_SHA256SUMS`, which only step 4 of "Releasing Guard Local"
 reads). Both are public (no sign-in), limited to 60 requests a minute per address between them, and read the release
 repo through the read-only GitHub app installed on it, as the repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO`
-and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 4 of "[Releasing](releasing.md)"). Without them, or without the
+and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 5 of "[Releasing](releasing.md)"). Without them, or without the
 read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
