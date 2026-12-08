@@ -11,7 +11,16 @@
 // step (#1225). The refused reads are your-modules.test.ts's and Me.test.tsx's.
 import type { Locator, Page } from "@playwright/test";
 import type { FirstDayBody, FirstDayPlace, FirstDayPlaceChangeBody } from "@warden/contracts";
-import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import {
+  blurAndScrollBy,
+  expectNoSidewaysScroll,
+  expectRings,
+  expectTargets,
+  focusInPlace,
+  ringBox,
+  ringGrow,
+  windowBottomEdge,
+} from "./a11y.ts";
 import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
   ACME,
@@ -132,15 +141,12 @@ test("Ada, Acme's Admin with no Laptop profile, sees no Connect step (story 4)",
 });
 
 /**
- * With the step's link focused, where the ring is drawn: the item's box grown by its outline (offset and width), the
- * link's box (its padding included) and the "(optional)" after it, and how many lines the step's words take.
+ * What the ring round a step holds: the link's box (its padding included) and the "(optional)" after it, whether the
+ * link draws a ring of its own, and how many lines the step's words take.
  */
-const ringAround = (item: Locator) =>
+const stepInside = (item: Locator) =>
   item.evaluate((li) => {
     const box = (r: DOMRect) => ({ top: r.top, right: r.right, bottom: r.bottom, left: r.left });
-    const style = getComputedStyle(li);
-    const grow = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
-    const r = li.getBoundingClientRect();
     const link = li.querySelector("a")!;
     const texts: Text[] = [];
     const walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
@@ -155,12 +161,6 @@ const ringAround = (item: Locator) =>
     range.setStart(optional, optional.data.indexOf("("));
     range.setEnd(optional, optional.data.indexOf(")") + 1);
     return {
-      ring: {
-        top: r.top - grow,
-        right: r.right + grow,
-        bottom: r.bottom + grow,
-        left: r.left - grow,
-      },
       link: box(link.getBoundingClientRect()),
       linkOutline: getComputedStyle(link).outlineStyle,
       optional: box(range.getBoundingClientRect()),
@@ -185,7 +185,9 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
   // and the link draws none of its own.
   await page.setViewportSize({ width: 390, height: 900 });
   await expectRings(page, [item], stepLink);
-  const { ring, link, linkOutline, optional, lines } = await ringAround(item);
+  const grow = await ringGrow(item);
+  const ring = await ringBox(item, grow);
+  const { link, linkOutline, optional, lines } = await stepInside(item);
   expect(lines).toBeGreaterThan(1);
   expect(linkOutline).toBe("none");
   for (const [what, inside] of [
@@ -202,23 +204,16 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
   // Warden strip across the window's bottom, not only the link: "(optional)", on the line under it, and the ring's
   // bottom edge were left under the strip (#1248). The page is scrolled so the link's last line sits just above the
   // strip, its ring reaching under it, where the browser saw the link in view and didn't scroll.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  const stripTop = await page
-    .getByRole("button", { name: /^Ask Warden/ })
-    .evaluate((button) => button.parentElement!.getBoundingClientRect().top);
-  await stepLink(item).evaluate(
-    (a, top) => window.scrollBy(0, a.getBoundingClientRect().bottom - (top - 4)),
+  const stripTop = await windowBottomEdge(page);
+  await blurAndScrollBy(page, (await stepInside(item)).link.bottom - (stripTop - 4));
+  expect((await stepInside(item)).link.bottom, "the link, above the strip").toBeLessThan(stripTop);
+  expect((await ringBox(item, grow)).bottom, "the ring, reaching under the strip").toBeGreaterThan(
     stripTop,
   );
-  const before = await ringAround(item);
-  expect(before.link.bottom, "the link, above the strip").toBeLessThan(stripTop);
-  expect(before.ring.bottom, "the ring, reaching under the strip").toBeGreaterThan(stripTop);
-  await item.evaluate((li) =>
-    li.previousElementSibling!.querySelector("a")!.focus({ preventScroll: true }),
-  );
+  await focusInPlace(stepLink(item.locator("xpath=preceding-sibling::li[1]")));
   await page.keyboard.press("Tab");
   await expect(stepLink(item)).toBeFocused();
-  expect((await ringAround(item)).ring.bottom, "the ring's bottom").toBeLessThanOrEqual(stripTop);
+  expect((await ringBox(item, grow)).bottom, "the ring's bottom").toBeLessThanOrEqual(stripTop);
 });
 
 test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop profile and lands on Setup's Laptop profiles, where Acme laptops offers Use on my laptop (#1248)", async ({
