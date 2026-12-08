@@ -23,6 +23,7 @@ function renderPath() {
   const headingRef = createRef<HTMLHeadingElement>();
   const path = (start: FirstDayStartBody, holds: boolean) => (
     <FirstDayPath
+      role="admin"
       path={firstDayPath("admin", start)}
       headingRef={headingRef}
       busy={false}

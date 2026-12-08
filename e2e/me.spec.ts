@@ -6,8 +6,8 @@
 // shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
-// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3). Last, Ada, Acme's Admin, watches a Scan
-// on her path's step 3 (story 9).
+// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3). Then Ada, Acme's Admin, watches a Scan
+// on her path's step 3 (story 9). Last, Ada's path done, You're set up says what's next, Your modules under it (story 12).
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type {
@@ -86,8 +86,29 @@ function firstDayPath(page: Page) {
     firstDay,
     column,
     step: (title: string) => column.getByRole("button", { name: new RegExp(`^${title}`) }),
-    card: firstDay.getByRole("region"),
+    // The step card: once the path is done, You're set up is a second region under it (#1391).
+    card: firstDay.locator(".path-card"),
+    setUp: firstDay.getByRole("region", { name: "You're set up" }),
   };
+}
+
+/**
+ * Shows Ada's first day: her stored one is hidden (the global setup), so the page's read and /api/me answer it shown,
+ * leaving the stored flag as it is.
+ */
+async function showFirstDay(page: Page) {
+  await page.route("**/api/me/first-day", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayBody;
+    await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
+  });
+  await page.route("**/api/me", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as MeBody;
+    await route.fulfill({ response, json: { ...body, firstDayShown: true } satisfies MeBody });
+  });
 }
 
 /** The header's page links. */
@@ -456,19 +477,7 @@ test("an Admin on her path's step 3 watches a Scan of three Repos, then sees its
       } satisfies CoverageSummaryBody,
     });
   });
-  // Her stored first day is hidden: the page's read and /api/me show it, leaving the stored flag as it is.
-  await page.route("**/api/me/first-day", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as FirstDayBody;
-    await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
-  });
-  await page.route("**/api/me", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as MeBody;
-    await route.fulfill({ response, json: { ...body, firstDayShown: true } satisfies MeBody });
-  });
+  await showFirstDay(page);
   await signIn(ADA);
   await page.goto("/me");
 
@@ -510,4 +519,74 @@ test("an Admin on her path's step 3 watches a Scan of three Repos, then sees its
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
   }
+});
+
+// Spec #1275, story 12 (#1391): Ada, Acme's Admin, whose four steps are Done, sees You're set up under the step card,
+// with five things she could do next, and her started modules under it while her first day still shows. The path's
+// start is answered in the browser, every step Done; the rest of the page reads the e2e server.
+test("an Admin whose four steps are Done sees You're set up with five Next items, Your modules under it, at three widths (spec #1275 story 12)", async ({
+  page,
+  signIn,
+}) => {
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({
+      json: {
+        productAdded: false,
+        scanRun: true,
+        hasFinding: true,
+        githubConnected: true,
+        reposChosen: true,
+        invited: true,
+      } satisfies FirstDayStartBody,
+    }),
+  );
+  await showFirstDay(page);
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const { firstDay, card, setUp } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Invite your Team");
+  await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
+  await expect(setUp.getByText("Next, you could…")).toBeVisible();
+  const next = setUp.getByRole("list", { name: "Next, you could…" }).getByRole("link");
+  await expect(next).toHaveText([
+    "Let Warden open Fix PRs",
+    "Turn on the agent hook",
+    "Install Guard Local",
+    "Patch: add a Product",
+    "Vouch: turn on a Catalogue",
+  ]);
+  const hrefs = await next.evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  expect(hrefs).toEqual([
+    "/setup#setup-write",
+    "/setup#setup-hook",
+    "/setup#setup-laptop-profiles",
+    "/products",
+    "/setup#setup-catalogues",
+  ]);
+  // Fix PRs' What does this mean? stays closed until she opens it.
+  const means = setUp.locator("details.path-means");
+  await expect(means).toHaveCount(1);
+  await expect(means).not.toHaveAttribute("open", "");
+  await expect(means.getByText(/^A separate app with write access\./)).toBeHidden();
+  await means.locator("summary", { hasText: "What does this mean?" }).click();
+  await expect(means).toHaveAttribute("open", "");
+  await expect(means.getByText(/^A separate app with write access\./)).toBeVisible();
+
+  // Your modules shows under You're set up, the first day still showing.
+  const modules = page.getByRole("region", { name: "Your modules" });
+  await expect(modules.getByRole("heading", { level: 3, name: "Guard" })).toBeVisible();
+  await expect(firstDay).toBeVisible();
+  const below = await setUp.evaluate(
+    (set, after) => (set.compareDocumentPosition(after!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    await modules.elementHandle(),
+  );
+  expect(below).toBe(true);
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+    await expectTargets(await next.all());
+  }
+  await expectRings(page, await next.all());
 });

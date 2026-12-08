@@ -46,6 +46,7 @@ import {
   WRITE_APP,
   type WardenApp,
 } from "./github-setup.ts";
+import { HOOK_ANCHOR } from "./hook.ts";
 import { HookSection } from "./HookSection.tsx";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
@@ -103,8 +104,6 @@ const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
   "hook",
   "laptop-profiles",
 ];
-/** Setup's anchor for the Agent hook section. */
-const HOOK_ANCHOR = "setup-hook";
 const NOT_A_LEAD = "Only a Lead or an Admin starts a Scan.";
 /** The Connect page's button, which each app's how-to names too. */
 const SIGN_IN = "Sign in with GitHub";

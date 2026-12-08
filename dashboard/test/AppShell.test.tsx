@@ -585,7 +585,9 @@ describe("the header while an Admin's first day shows (#945)", () => {
       await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
     }
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
-    if (!shown) expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+    // Hidden, the header reads no start. Checked for a Member: an Admin's Your modules on Me reads it (#1391), which
+    // Me.test.tsx counts.
+    if (!shown && role !== "admin") expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
   });
 
   it.each([
