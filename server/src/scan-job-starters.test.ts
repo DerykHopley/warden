@@ -70,13 +70,12 @@ describe("scanJobStarterFor", () => {
 
 const SESSION = { sessionId: "sess-1", team: "org_a" };
 
+// The choice itself is shared (`starterFor`), so scanJobStarterFor's rows prove each branch; these prove the Judge
+// run's two starters are the ones wired.
 describe("judgeJobStarterFor: the same choice, for a Judge run (#444)", () => {
-  it.each([
-    ["on Cloud Run", true],
-    ["off Cloud Run", false],
-  ])("runs the Cloud Run Job when one is named, %s", async (_name, behindCloudRun) => {
+  it("runs the Cloud Run Job when one is named", async () => {
     const fake = fakes();
-    const start = judgeJobStarterFor({ scanJob: JOB, behindCloudRun }, fake.deps);
+    const start = judgeJobStarterFor({ scanJob: JOB, behindCloudRun: true }, fake.deps);
 
     await start!(SESSION);
 
@@ -93,23 +92,16 @@ describe("judgeJobStarterFor: the same choice, for a Judge run (#444)", () => {
     expect(fake.spawned).toHaveLength(1);
     expect(fake.fetched).toEqual([]);
   });
-
-  it("wires none on Cloud Run when no Job is named", () => {
-    const fake = fakes();
-    expect(judgeJobStarterFor({ scanJob: undefined, behindCloudRun: true }, fake.deps)).toBe(
-      undefined,
-    );
-  });
 });
 
 // The daily Job loads no server config, so it chooses from its own environment, which holds no model key (#499).
 describe("dailyJudgeJobStarterFor: the daily Job's Judge run starter, from its environment", () => {
-  it.each([
-    ["in a Cloud Run Job", { CLOUD_RUN_JOB: "warden-daily-expiry" }],
-    ["off Cloud Run", {}],
-  ])("runs the Cloud Run Job WARDEN_SCAN_JOB names, %s", async (_name, env) => {
+  it("runs the Cloud Run Job WARDEN_SCAN_JOB names, in a Cloud Run Job", async () => {
     const fake = fakes();
-    const start = dailyJudgeJobStarterFor({ ...env, WARDEN_SCAN_JOB: JOB }, fake.deps);
+    const start = dailyJudgeJobStarterFor(
+      { CLOUD_RUN_JOB: "warden-daily-expiry", WARDEN_SCAN_JOB: JOB },
+      fake.deps,
+    );
 
     await start!(SESSION);
 

@@ -19,7 +19,6 @@ import { call, newTeam, patchMount, testApp, testKey } from "./helpers.ts";
 
 const MEMBER = "user_member";
 const LEAD = "user_lead";
-const ADMIN = "user_admin";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -68,7 +67,6 @@ const team = () =>
   newTeam(withTeam, [
     [MEMBER, "member"],
     [LEAD, "lead"],
-    [ADMIN, "admin"],
   ]);
 
 const create = (teamId: string, body: unknown, as = LEAD, on = app) =>
@@ -112,33 +110,32 @@ async function created(teamId: string, input: ProductInput = supportBot) {
 }
 
 describe("a Lead or an Admin changing the Team's Products", () => {
-  for (const as of [LEAD, ADMIN]) {
-    it(`lets ${as === LEAD ? "a Lead" : "an Admin"} create, change and delete a Product`, async () => {
-      const teamId = await team();
+  // The routes need a Lead; that an Admin passes a Lead's Role check is require-role.test.ts's.
+  it("lets a Lead create, change and delete a Product", async () => {
+    const teamId = await team();
 
-      const made = await create(teamId, supportBot, as);
-      expect(made.status).toBe(201);
-      const product = Product.parse(made.body);
-      expect(product).toEqual({ id: expect.any(String), ...supportBot });
-      expect(await list(teamId)).toEqual([product]);
+    const made = await create(teamId, supportBot);
+    expect(made.status).toBe(201);
+    const product = Product.parse(made.body);
+    expect(product).toEqual({ id: expect.any(String), ...supportBot });
+    expect(await list(teamId)).toEqual([product]);
 
-      const changed: ProductInput = {
-        ...supportBot,
-        name: "Support assistant",
-        dependencies: [
-          { framework: "langchain", version: "0.3.28", usage: "transitive", internet_facing: true },
-        ],
-      };
-      const put = await replace(teamId, product.id, changed, as);
-      expect(put.status).toBe(200);
-      expect(put.body).toEqual({ id: product.id, ...changed });
-      expect(await list(teamId)).toEqual([{ id: product.id, ...changed }]);
+    const changed: ProductInput = {
+      ...supportBot,
+      name: "Support assistant",
+      dependencies: [
+        { framework: "langchain", version: "0.3.28", usage: "transitive", internet_facing: true },
+      ],
+    };
+    const put = await replace(teamId, product.id, changed);
+    expect(put.status).toBe(200);
+    expect(put.body).toEqual({ id: product.id, ...changed });
+    expect(await list(teamId)).toEqual([{ id: product.id, ...changed }]);
 
-      const deleted = await remove(teamId, product.id, as);
-      expect(deleted.status).toBe(204);
-      expect(await list(teamId)).toEqual([]);
-    });
-  }
+    const deleted = await remove(teamId, product.id);
+    expect(deleted.status).toBe(204);
+    expect(await list(teamId)).toEqual([]);
+  });
 
   it("replaces the whole Product on PUT: Repo URLs and dependencies left out are gone", async () => {
     const teamId = await team();

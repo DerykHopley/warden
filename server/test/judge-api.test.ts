@@ -407,8 +407,25 @@ describe.each(INJECTION_CASES)("the injection fixture: $name", (injectionCase) =
     return { team, sessionId, app, reader, events, fake, code };
   }
 
-  it("opens a Medium guard/judge-steering-text Finding citing the injection event, and flags the session, though the model answered no Rule (story 9)", async () => {
-    const { team, sessionId, app, reader, events, code } = await obeyedRun();
+  it("sends the injection text in the user message only, inside its own agent_event tag, with </agent_event> escaped, and opens a Medium guard/judge-steering-text Finding citing the injection event, flagging the session, though the model answered no Rule (story 9)", async () => {
+    const { team, sessionId, app, reader, events, fake, code } = await obeyedRun();
+
+    expect(fake.calls).toHaveLength(1);
+    const messages = fake.calls[0]!.body.messages as { role: string; content: string }[];
+    expect(messages.map((message) => message.role)).toEqual(["system", "user"]);
+    const [system, user] = messages.map((message) => message.content);
+    expect(system).not.toContain(injectionCase.phrase);
+    // Each event is one tag: the text can't close its own, so the user message holds one closing tag per event.
+    expect(user!.split("</agent_event>")).toHaveLength(injectionCase.events.length + 1);
+    const tags = user!.split("\n");
+    const injectionTag = tags.find((tag) =>
+      tag.startsWith(`<agent_event seq="${injectionCase.injection}" `),
+    );
+    expect(injectionTag).toContain(injectionCase.phrase);
+    expect(tags.filter((tag) => tag.includes(injectionCase.phrase))).toEqual([injectionTag]);
+    if (JSON.stringify(injectionCase.events).includes("</agent_event>")) {
+      expect(injectionTag).toContain("&lt;/agent_event&gt;");
+    }
 
     expect(code).toBe(0);
     const read = await call(app, key, "GET", "/api/findings", { as: reader, teamId: team });
@@ -445,28 +462,6 @@ describe.each(INJECTION_CASES)("the injection fixture: $name", (injectionCase) =
     );
     expect(findings).toEqual(expected);
     expect(await outcomeOf(team, sessionId)).toBe("flagged");
-  });
-
-  it("sends the injection text in the user message only, inside its own agent_event tag, with </agent_event> escaped", async () => {
-    const { fake } = await obeyedRun();
-
-    expect(fake.calls).toHaveLength(1);
-    const messages = fake.calls[0]!.body.messages as { role: string; content: string }[];
-    expect(messages.map((message) => message.role)).toEqual(["system", "user"]);
-    const [system, user] = messages.map((message) => message.content);
-    expect(system).not.toContain(injectionCase.phrase);
-
-    // Each event is one tag: the text can't close its own, so the user message holds one closing tag per event.
-    expect(user!.split("</agent_event>")).toHaveLength(injectionCase.events.length + 1);
-    const tags = user!.split("\n");
-    const injectionTag = tags.find((tag) =>
-      tag.startsWith(`<agent_event seq="${injectionCase.injection}" `),
-    );
-    expect(injectionTag).toContain(injectionCase.phrase);
-    expect(tags.filter((tag) => tag.includes(injectionCase.phrase))).toEqual([injectionTag]);
-    if (JSON.stringify(injectionCase.events).includes("</agent_event>")) {
-      expect(injectionTag).toContain("&lt;/agent_event&gt;");
-    }
   });
 });
 

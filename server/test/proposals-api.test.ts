@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 import {
   HistoryBody,
-  NUL_MESSAGE,
   Proposal,
   ProposalsBody,
   type Observation,
@@ -399,9 +398,9 @@ describe("a Proposal its decision would refuse now", () => {
   });
 });
 
-/** GET /api/proposals as `as` in `team`; with `claims`, the token carries those instead of the Team's. */
-async function listProposals(as: string, team: string, claims?: Record<string, unknown>) {
-  const token = await sessionToken(key, as, 60, claims ?? activeOrganization(team));
+/** GET /api/proposals as `as` in `team`. */
+async function listProposals(as: string, team: string) {
+  const token = await sessionToken(key, as, 60, activeOrganization(team));
   const res = await app.request("/api/proposals", {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -471,29 +470,12 @@ describe("GET /api/proposals", () => {
     expect(JSON.stringify(answer.body)).not.toContain(b.proposal.id);
   });
 
+  // The route sits behind the shared Role check: its no-Team 403 and first-use 409 are require-role.test.ts's.
   it("answers 401 with no session", async () => {
     const res = await app.request("/api/proposals");
     expect({ status: res.status, body: await res.json() }).toEqual({
       status: 401,
       body: { error: "Not signed in" },
-    });
-  });
-
-  it("answers 403 with no active Team", async () => {
-    const { team } = await teamWithFinding();
-    expect(await listProposals(MEMBER, team, {})).toEqual({
-      status: 403,
-      body: { error: "Choose a Team first", code: "no_team" },
-    });
-  });
-
-  it("answers 409 for an Organization Warden has no Team for", async () => {
-    expect(await listProposals("user_new", `org_${randomUUID()}`)).toEqual({
-      status: 409,
-      body: {
-        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-        code: "team_not_opened",
-      },
     });
   });
 });
@@ -519,16 +501,5 @@ describe("a Proposal's bad input", () => {
     expect(answer).toEqual({ status: 400, body: { error: expect.stringMatching(/^reason: /) } });
     expect(await stored(team)).toEqual(before);
   });
-
-  // Postgres can't store a NUL, so it was a 500 (#248).
-  it("answers 400 naming the reason for a reject reason holding a NUL, and writes nothing", async () => {
-    const { team, proposal } = await pendingProposal();
-    const before = await stored(team);
-
-    expect(await reject(team, proposal.id, { reason: "a\0b" })).toEqual({
-      status: 400,
-      body: { error: `reason: ${NUL_MESSAGE}` },
-    });
-    expect(await stored(team)).toEqual(before);
-  });
+  // A reason holding a NUL (#248) is ReasonBody's refusal, in contracts' decisions tests.
 });

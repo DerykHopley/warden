@@ -18,7 +18,6 @@ import {
   JUDGE_CLAIM_MINUTES,
   type AgentSessionTables,
 } from "../src/modules/guard/agent-sessions.ts";
-import { createChatDailyStep } from "../src/modules/chat/chat-daily-step.ts";
 import { createGuardDailyStep, JUDGE_SWEEP_LIMIT } from "../src/modules/guard/daily-step.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings } from "../src/modules/guard/hook-settings.ts";
@@ -218,25 +217,6 @@ describe("runDailyExpiry", () => {
     expect(logged.at(-1)).toMatchObject({ teamsVisited: 3, teamsFailed: 1, findingsReopened: 2 });
   }, 30_000);
 
-  it("with none failing, reopens each Team's and returns 0", async () => {
-    const db = await freshDatabase();
-    for (const team of ["org_ok_a", "org_ok_b"]) await newTeam(db, team, [PAST]);
-    const lines: string[] = [];
-
-    const code = await runDailyExpiry({
-      ...db,
-      logger: createLogger((line) => lines.push(line)),
-      now: NOW,
-    });
-
-    expect(code).toBe(0);
-    expect(JSON.parse(lines.at(-1)!)).toMatchObject({
-      teamsVisited: 2,
-      teamsFailed: 0,
-      findingsReopened: 2,
-    });
-  }, 30_000);
-
   it("gives up on a Team stuck behind its lock, logs it as failed, and goes on to the next", async () => {
     const db = await freshDatabase();
     for (const team of ["org_stuck_a", "org_stuck_b", "org_stuck_c"])
@@ -390,9 +370,10 @@ describe("runDailyExpiry's per-Team steps", () => {
     expect(logged.at(-1).steps).toEqual({ reporting: { things: 2, teamsFailed: 1 } });
   }, 30_000);
 
-  it("with the expiry and every step passing for every Team, returns 0", async () => {
+  it("with the expiry and every step passing for every Team, reopens each Team's and returns 0", async () => {
     const db = await freshDatabase();
-    for (const team of ["org_pass_a", "org_pass_b"]) await newTeam(db, team, [PAST]);
+    const teams = ["org_pass_a", "org_pass_b"];
+    for (const team of teams) await newTeam(db, team, [PAST]);
     const one = fakeStep("one");
     const two = fakeStep("two");
     const lines: string[] = [];
@@ -405,9 +386,12 @@ describe("runDailyExpiry's per-Team steps", () => {
     });
 
     expect(code).toBe(0);
+    for (const team of teams) expect(await statuses(db, team)).toEqual(["open"]);
     expect(lines.map((line) => JSON.parse(line).severity)).not.toContain("ERROR");
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({
+      teamsVisited: 2,
       teamsFailed: 0,
+      findingsReopened: 2,
       steps: { one: { things: 2 }, two: { things: 2 } },
     });
   }, 30_000);
@@ -483,36 +467,7 @@ describe("Ask Warden's daily step in the Job (#1185)", () => {
     });
   }, 30_000);
 
-  it("a chat step that throws for one Team is logged with the Team and step chat; the other Teams still run, and it returns 1", async () => {
-    const db = await freshDatabase();
-    const teams = ["org_chat_ok_a", "org_chat_broken", "org_chat_ok_b"];
-    for (const team of teams) {
-      await newTeam(db, team, [PAST]);
-      await oldConversation(db, team);
-    }
-    const broken: WithTeam = (team, work) =>
-      team === "org_chat_broken"
-        ? Promise.reject(new Error("connection lost"))
-        : db.withTeam(team, work);
-    const lines: string[] = [];
-
-    const code = await runDailyExpiry({
-      ...db,
-      steps: [createChatDailyStep({ withTeam: broken })],
-      logger: createLogger((line) => lines.push(line)),
-      now: NOW,
-    });
-
-    expect(code).toBe(1);
-    expect(await conversationsIn(db, "org_chat_ok_a")).toEqual([]);
-    expect(await conversationsIn(db, "org_chat_ok_b")).toEqual([]);
-    expect(await conversationsIn(db, "org_chat_broken")).toEqual([{ id: "old" }]);
-    const logged = lines.map((line) => JSON.parse(line));
-    expect(logged.filter((e) => e.severity === "ERROR")).toEqual([
-      expect.objectContaining({ team: "org_chat_broken", step: "chat" }),
-    ]);
-    expect(logged.at(-1).steps.chat).toEqual({ conversationsDeleted: 2, teamsFailed: 1 });
-  }, 30_000);
+  // A step that throws for one Team, the chat step's too, is the per-Team steps' throwing case above.
 });
 
 // Story 11 (#499): Guard's step deletes Agent events received more than 7 days ago, then starts a Judge run for each

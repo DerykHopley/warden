@@ -327,9 +327,9 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     expect(logged()).not.toContain(userName);
   });
 
+  // No userName at all is PseudonymClaimBody's refusal, in contracts' members tests.
   it.each([
     ["a userName of only spaces", { userName: "   " }],
-    ["no userName", {}],
     ["a body that isn't JSON", '{"userName": "marker-not-json'],
   ])("answers 400 for %s, storing nothing", async (_name, body) => {
     const { team: id } = await team();

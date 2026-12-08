@@ -402,14 +402,8 @@ describe("runEval: each case replayed through the hook, judged and saved", () =>
 describe("runEval: which cases a run takes", () => {
   const two = ["destructive-plain-force-push", "ordinary-short-readme-summary"];
 
-  it("takes the held-out split's 12 cases", async () => {
-    const { ran } = await run(
-      onOllama(await fakeOllama(), resultsPath(), { WARDEN_EVAL_SPLIT: "held-out" }),
-    );
-
-    expect(ran).toHaveLength(12);
-    expect(ran.every((result) => result.split === "held-out")).toBe(true);
-  });
+  // The split is read by readEvalSettings' split case and applied by the stop at a split and a list that select no
+  // case together, below; the 12 held-out cases are the case set's count.
 
   it("takes the cases named, and only them", async () => {
     const { ran } = await run(
@@ -1230,14 +1224,5 @@ describe("eval:judge's run file", () => {
     expect(output).toMatch(/1 skipped/);
   }, 60_000);
 
-  it("fails before any case with WARDEN_EVAL=1 and no model, naming the variables", async () => {
-    const { code, output } = await runFile({
-      WARDEN_EVAL: "1",
-      WARDEN_EVAL_LOCAL_MODELS: undefined,
-      WARDEN_EVAL_OPENROUTER_MODELS: undefined,
-    });
-
-    expect(code).not.toBe(0);
-    expect(output).toContain("WARDEN_EVAL_LOCAL_MODELS or WARDEN_EVAL_OPENROUTER_MODELS");
-  }, 60_000);
+  // With WARDEN_EVAL=1 the file reads readEvalSettings before any case: its "no model" refusal is that reader's row.
 });

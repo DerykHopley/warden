@@ -131,7 +131,7 @@ async function judgedSession() {
 const sessionPath = (id: string) => `/api/guard/findings/${id}/session`;
 
 describe("GET /api/guard/findings/:id/session", () => {
-  it("answers a Member a Judge Finding's session pseudonym and its started, ended and judged times", async () => {
+  it("answers a Member a Judge Finding's session pseudonym and its started, ended and judged times, holding no developer's name and no event content: exactly its four keys", async () => {
     const { team, app: served, finding } = await judgedSession();
 
     const res = await call(served, key, "GET", sessionPath(finding.id), {
@@ -149,16 +149,6 @@ describe("GET /api/guard/findings/:id/session", () => {
     );
     expect(started).toBeLessThanOrEqual(ended!);
     expect(ended).toBeLessThanOrEqual(judged!);
-  });
-
-  it("holds no developer's name and no event content: exactly its four keys", async () => {
-    const { team, app: served, finding } = await judgedSession();
-
-    const res = await call(served, key, "GET", sessionPath(finding.id), {
-      as: MEMBER,
-      teamId: team,
-    });
-
     expect(Object.keys(res.body as object).sort()).toEqual([
       "developer",
       "ended_at",

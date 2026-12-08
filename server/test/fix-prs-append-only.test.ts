@@ -70,21 +70,5 @@ describe("fix_prs is append-only", () => {
     },
   );
 
-  it("still takes a new row from warden_app", async () => {
-    await withTeamAs.warden_app(team, (tx) =>
-      tx
-        .insertInto("fix_prs")
-        .values({
-          team_id: team,
-          finding_id: findingId,
-          url: "https://github.com/example/app/pull/2",
-          number: 2,
-          branch: "warden/fix-2",
-          opened_by: ADMIN,
-        })
-        .execute(),
-    );
-
-    expect((await rows()).map((row) => row.number)).toEqual([1, 2]);
-  });
+  // That warden_app still adds rows is fix-prs.test.ts's record test.
 });

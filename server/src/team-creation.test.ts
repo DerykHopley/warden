@@ -33,7 +33,7 @@ function failingThenFresh() {
 }
 
 describe("sharedCheck: a retry waiting on a stopped check", () => {
-  it("gets a fresh check's answer when the stopped one throws, not the throw (#946)", async () => {
+  it("gets a fresh check's answer when the stopped one throws, not the throw, logging the throw as an error with the user id before it starts fresh (#946, #1004)", async () => {
     const { checker, signals, fail } = failingThenFresh();
     const sharedCheck = createSharedCheck(logger);
 
@@ -45,23 +45,9 @@ describe("sharedCheck: a retry waiting on a stopped check", () => {
     fail(new Error("the check broke"));
 
     expect(await retry.answer).toEqual(FRESH);
-    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
-    await expect(stopped.answer).rejects.toThrow("the check broke");
-  });
-
-  it("logs the stopped check's throw as an error with the user id before it starts fresh (#946, #1004)", async () => {
-    const { checker, signals, fail } = failingThenFresh();
-    const sharedCheck = createSharedCheck(logger);
-
-    const stopped = sharedCheck(checker, USER, SERVER_ID);
-    stopped.stop.abort();
-    const retry = sharedCheck(checker, USER, SERVER_ID);
-    fail(new Error("the check broke"));
-
-    expect(await retry.answer).toEqual(FRESH);
     await expect(stopped.answer).rejects.toThrow("the check broke");
     // The retry still waits, so the fresh check the line names does start.
-    expect(signals).toHaveLength(2);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
     expect(entries()).toEqual([
       {
         userId: USER,

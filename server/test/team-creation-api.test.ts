@@ -257,9 +257,9 @@ describe("POST /api/teams: who may create a Team", () => {
       logger: createLogger(() => {}),
     });
 
-  // #855's verifier, item 1: the 403 with no limit reason logged nothing.
+  // #855's verifier, item 1: the 403 with no limit reason logged nothing. The real check's rows go through more of
+  // the path than a stubbed answer would.
   it.each([
-    ["the stubbed check's answer", stubDiscord("discord_sign_in_again").discordCheck],
     ["the real check, scopes without guilds", realCheck(["identify"], "in_server")],
     ["the real check, Discord's token_refused", realCheck(["identify", "guilds"], "token_refused")],
   ])(

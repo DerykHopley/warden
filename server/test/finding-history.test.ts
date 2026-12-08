@@ -99,29 +99,11 @@ describe("finding_history is append-only", () => {
     },
   );
 
-  it("still takes a new row from warden_app", async () => {
-    await withTeamAs.warden_app(team, (tx) =>
-      tx
-        .insertInto("finding_history")
-        .values({
-          team_id: team,
-          finding_id: "f-1",
-          status_before: "open",
-          status_after: "fixed",
-          severity_before: "high",
-          severity_after: "high",
-          actor_kind: "scan",
-          actor_id: "scan-2",
-          reason: "not seen by Scan scan-2",
-        })
-        .execute(),
-    );
-
-    expect((await rows()).map((row) => row.actor_id)).toEqual(["scan-1", "scan-2"]);
-  });
+  // That warden_app still adds rows is every decision's and Scan's test.
 });
 
-// 0005_person_decisions: a person's named decision is history too (ADR 0005); an agent only proposes, so never.
+// 0005_person_decisions: a person's named decision is history too (ADR 0005); an agent only proposes, so never. A
+// person's row and the daily Job's are written by decisions-api.test.ts and daily-expiry.test.ts.
 describe("finding_history's actor_kind", () => {
   const historyRow = (actor_kind: string, actor_id: string) =>
     withTeamAs.warden_app(team, (tx) =>
@@ -141,12 +123,6 @@ describe("finding_history's actor_kind", () => {
         .execute(),
     );
 
-  it("takes a person", async () => {
-    await historyRow("person", "user_lead");
-
-    expect((await rows()).at(-1)).toMatchObject({ actor_kind: "person", actor_id: "user_lead" });
-  });
-
   it("refuses an agent, and adds no row", async () => {
     const before = await rows();
 
@@ -155,13 +131,6 @@ describe("finding_history's actor_kind", () => {
     );
 
     expect(await rows()).toEqual(before);
-  });
-
-  // 0006_proposals: the daily Job reopens an expired acceptance.
-  it("takes the daily Job", async () => {
-    await historyRow("job", "daily-expiry");
-
-    expect((await rows()).at(-1)).toMatchObject({ actor_kind: "job", actor_id: "daily-expiry" });
   });
 });
 
