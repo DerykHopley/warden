@@ -103,18 +103,16 @@ export const API_DISCORD_PEOPLE = {
 
 /**
  * The fakes' casts, each with the one spec that signs in as it (`spec`, its file name in e2e/), the name it's exported
- * by (`name`), and whose it is for a test's title (`whose`). A new cast is one more entry here: the fakes stage it, and
- * e2e/discord-fake.spec.ts tests it and keeps every other spec from naming it.
+ * by (`name`). A new cast is one more entry here: the fakes stage it, and e2e/discord-fake.spec.ts keeps every other
+ * spec from naming it.
  */
-export const CASTS: readonly { whose: string; spec: string; name: string; cast: Cast }[] = [
+export const CASTS: readonly { spec: string; name: string; cast: Cast }[] = [
   {
-    whose: "the browser spec's",
     spec: "name-your-team.spec.ts",
     name: "DISCORD_PEOPLE",
     cast: DISCORD_PEOPLE,
   },
   {
-    whose: "the Team creation API spec's",
     spec: "team-creation-api.spec.ts",
     name: "API_DISCORD_PEOPLE",
     cast: API_DISCORD_PEOPLE,
