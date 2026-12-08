@@ -48,10 +48,12 @@ EOF
 }
 
 # run_check <Cargo.toml> [<tag>]: output in $out, exit code in $code, what it wrote to GITHUB_OUTPUT in $outputs.
+# With $lc_all set, the check runs in that locale; otherwise in none.
+lc_all=""
 run_check() {
   : >"$scratch/output"
   set +e
-  out=$(env -i PATH=/usr/bin:/bin GITHUB_OUTPUT="$scratch/output" bash "$check" "$@" 2>&1)
+  out=$(env -i PATH=/usr/bin:/bin ${lc_all:+LC_ALL="$lc_all"} GITHUB_OUTPUT="$scratch/output" bash "$check" "$@" 2>&1)
   code=$?
   set -e
   outputs=$(cat "$scratch/output")
@@ -229,6 +231,69 @@ for tag in guard-local-v0.3.0 ""; do
     "2026-02-30, which isn't a real date" "$(grep '::error::' <<<"$out")"
   assert_equal "a CRLF heading dated 2026-02-30 (tag '$tag'): outputs nothing" "" "$outputs"
 done
+
+# --- Rarer encodings pass and fail as LF does (#1147): two CRs per line, CR-only lines, a byte order mark ---
+
+# changelog_ending <line ending> <heading>...: changelog's file, every line ending in that ending instead.
+changelog_ending() {
+  local ending=$1
+  shift
+  changelog "$@"
+  awk -v e="$ending" '{ printf "%s%s", $0, e }' "$scratch/CHANGELOG.md" >"$scratch/CHANGELOG.ending"
+  mv "$scratch/CHANGELOG.ending" "$scratch/CHANGELOG.md"
+}
+
+for ending in $'\r\r\n' $'\r'; do
+  name="a changelog ending lines in $(printf '%q' "$ending")"
+
+  changelog_ending "$ending" '## 0.3.0 (2026-12-05)' '## 0.2.0 (2026-11-01)'
+  run_check "$toml" guard-local-v0.3.0
+  assert_equal "$name, a dated heading and a tag: exit 0" 0 "$code"
+  assert_equal "$name, a dated heading and a tag: outputs the version" "version=0.3.0" "$outputs"
+
+  changelog_ending "$ending" '## 0.3.0 (unreleased)' '## 0.2.0 (2026-11-01)'
+  run_check "$toml"
+  assert_equal "$name, an unreleased heading and no tag: exit 0" 0 "$code"
+  run_check "$toml" guard-local-v0.3.0
+  assert_equal "$name, an unreleased heading and a tag: exit 1" 1 "$code"
+  assert_line "$name, an unreleased heading and a tag: says it still says (unreleased)" \
+    "CHANGELOG.md's heading for 0.3.0 still says (unreleased)" "$(grep '::error::' <<<"$out")"
+
+  changelog '## 0.3.0'
+  run_check "$toml" guard-local-v0.3.0
+  lf_code=$code lf_out=$out
+  changelog_ending "$ending" '## 0.3.0'
+  run_check "$toml" guard-local-v0.3.0
+  assert_equal "$name, a bare heading: the LF refusal" "$lf_code $lf_out" "$code $out"
+
+  changelog '## 0.2.0 (2026-11-01)'
+  run_check "$toml"
+  lf_code=$code lf_out=$out
+  changelog_ending "$ending" '## 0.2.0 (2026-11-01)'
+  run_check "$toml"
+  assert_equal "$name, no heading for the version: the LF refusal" "$lf_code $lf_out" "$code $out"
+done
+
+# A UTF-8 byte order mark before a heading on line 1, with LF or CRLF endings, in the C locale and a UTF-8 one (where
+# awk may count the mark as one character, not three bytes).
+bom=$'\xef\xbb\xbf'
+for ending in $'\n' $'\r\n'; do
+  for lc_all in "" C.UTF-8; do
+    name="a byte order mark before line 1's heading, lines ending in $(printf '%q' "$ending"), locale '${lc_all:-unset}'"
+
+    printf '%s## 0.3.0 (2026-12-05)%s%s- something changed%s' "$bom" "$ending" "$ending" "$ending" >"$scratch/CHANGELOG.md"
+    run_check "$toml" guard-local-v0.3.0
+    assert_equal "$name, dated, and a tag: exit 0" 0 "$code"
+    assert_equal "$name, dated, and a tag: outputs the version" "version=0.3.0" "$outputs"
+
+    printf '%s## 0.3.0 (unreleased)%s' "$bom" "$ending" >"$scratch/CHANGELOG.md"
+    run_check "$toml" guard-local-v0.3.0
+    assert_equal "$name, unreleased, and a tag: exit 1" 1 "$code"
+    assert_line "$name, unreleased, and a tag: says it still says (unreleased)" \
+      "CHANGELOG.md's heading for 0.3.0 still says (unreleased)" "$(grep '::error::' <<<"$out")"
+  done
+done
+lc_all=""
 
 # The crate's own Cargo.toml, as the workflow calls it: its version reads back.
 run_check "$root/guard-local/Cargo.toml"
