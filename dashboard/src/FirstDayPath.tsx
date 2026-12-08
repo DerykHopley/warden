@@ -101,13 +101,16 @@ export type StepParts = {
   means?: ReactNode;
   /** The action stands in for What you'll get: a step that isn't Done says nothing of what the person gets. */
   replacesGet?: boolean;
-  /** The step's button is gone (a Scan under way: there's nothing to press until it ends). */
+  /**
+   * The step's button is gone (a Scan under way on a step not Done: there's nothing to press until it ends, or until
+   * the start says it's Done).
+   */
   noButton?: boolean;
   /** Said after "Done." once the step is Done (What Warden checked's one line). */
   doneWords?: string;
   /**
-   * The card stays on this step while it's where the path opens, even once the path's start moves on: it moves only
-   * when the person moves it (column, Previous, Next, Back).
+   * The card stays on this step while it's where the path opens, even once the path's start moves on, for as long as
+   * it holds: meanwhile it moves only when the person moves it (column, Previous, Next, Back).
    */
   holds?: boolean;
 };
@@ -172,11 +175,15 @@ export function FirstDayPath({
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
   const last = path.steps[path.steps.length - 1]!;
-  // A step that holds the card while it's where the path opens (a Scan under way, or its result, #1390) is noted as the
-  // step looked at, while rendering, so a start read that moves `opensAt` on leaves the card where it is.
+  // A step that holds the card while it's where the path opens (a Scan under way, or its result, #1390) is noted apart
+  // from the person's own pick, while rendering, so a start read that moves `opensAt` on leaves the card where it is,
+  // and the card lets go once the step no longer holds (#1390 review).
   const opened = path.opensAt ?? last;
-  if (viewing === null && parts[opened.id]?.holds === true) setViewing(opened.id);
-  const shown = path.steps.find((step) => step.id === viewing) ?? opened;
+  const [held, setHeld] = useState<PathStepId | null>(null);
+  if (held !== null && parts[held]?.holds !== true) setHeld(null);
+  else if (held === null && viewing === null && parts[opened.id]?.holds === true)
+    setHeld(opened.id);
+  const shown = path.steps.find((step) => step.id === (viewing ?? held)) ?? opened;
   const { previous, next } = stepsBeside(path, shown.id);
   const words = wordsOf(shown);
   const {
@@ -195,9 +202,11 @@ export function FirstDayPath({
     focusTitle.current = false;
     titleRef.current?.focus();
   });
+  // The person's move ends a hold: Back goes where the path opens now.
   const show = (step: PathStepId | null, moveFocus: boolean) => {
     focusTitle.current = moveFocus;
     setViewing(step);
+    setHeld(null);
   };
   const back = path.current !== null && shown.id !== path.current.id ? path.current : null;
 

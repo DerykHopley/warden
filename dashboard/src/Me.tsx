@@ -497,11 +497,14 @@ export function MePage({
           parts={{
             // An Admin's step 3 (#1390): the Scan's progress, in place of What you'll get and its link while it's
             // under way, kept with its result once it ends; the card stays on it meanwhile. Its empty status region is
-            // there from the first render, so a Scan's first line is announced.
+            // there from the first render, so a Scan's first line is announced. While the step isn't Done, its link
+            // is gone during a Scan, and after one that ended done until the start read says so; once Done, a
+            // re-Scan keeps See your Findings (#1390 review).
             "first-scan": {
               action: () => <ScanProgressPanel scan={scanShown} />,
               replacesGet: scanShown !== null,
-              noButton: scanUnderWay(scanShown),
+              noButton:
+                !pathStart.scanRun && (scanUnderWay(scanShown) || scanShown?.state === "done"),
               doneWords: checked.line ?? undefined,
               holds: scanShown !== null,
             },

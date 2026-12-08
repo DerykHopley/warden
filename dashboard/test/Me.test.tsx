@@ -1199,6 +1199,18 @@ describe("an Admin's Scan step (#1390)", () => {
     expect(doneLine()).toBe("Done.");
   });
 
+  it("keeps a Done step 3's See your Findings link while another Scan runs", async () => {
+    renderMe("admin", { firstDayStart: SCANNED_ADMIN, repos: reposWith(RUNNING) });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+    expect(within(stepCard()).getByRole("link", { name: "See your Findings" })).toHaveAttribute(
+      "href",
+      "/findings",
+    );
+  });
+
   it.each<Role>(["member", "lead"])("sends a %s's Me no Repos or coverage read", async (role) => {
     renderMe(role, { repos: reposWith(RUNNING), guardCoverage: () => json(200, COVERAGE) });
     await firstDay();
@@ -1280,31 +1292,14 @@ describe("an Admin's Scan step (#1390)", () => {
       expect(props.refreshStart).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps the card on step 3 with the Scan's result once the start moves on, Done with what it checked", async () => {
-      let ended = false;
-      renderMe("admin", {
-        firstDayStart: () =>
-          json(200, { ...START, githubConnected: true, reposChosen: true, scanRun: ended }),
-        repos: () => {
-          const answer = reposWith(ended ? DONE : RUNNING)();
-          ended = true;
-          return answer;
-        },
-        guardCoverage: () => json(200, COVERAGE),
-      });
+    it("keeps Scan now on Setup hidden beside a Scan that ended done, until the start says step 3 is Done", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, DONE) });
       await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
-      expect(callsTo("/api/guard/coverage")).toHaveLength(0);
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
-      await vi.waitFor(() =>
-        expect(doneLine()).toBe(
-          "Done. Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools. 6 passed, 2 found something.",
-        ),
-      );
-      expect(status()).toHaveTextContent("Scan done.");
-      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4 · done$/);
-      expect(column()).toContainEqual(["See your Findings (done)", "step"]);
-      expect(within(stepCard()).getByRole("button", { name: "Back to step 4" })).toBeVisible();
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
+      expect(scanLink()).not.toBeInTheDocument();
     });
   });
 });

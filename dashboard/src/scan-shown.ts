@@ -65,7 +65,8 @@ export type ScanShown = {
  * The Team's Repos, read only while `reading`, in the Team /api/me confirms (`askInTeam`), and the Scan the panel
  * shows. While a listed Scan is queued or running, the list is read again READ_AGAIN_MS after each answer, keeping it
  * on screen; an answer with none under way, an unreadable list with none shown, or leaving the page stops it. When a
- * Scan under way ends while reading, `onEnded` is called once: it may move an Admin's first-day path on.
+ * listed answer shows the Scan under way ended while reading, `onEnded` is called once: it may move an Admin's
+ * first-day path on. A Team switch is not an end.
  */
 export function useScanShown(
   {
@@ -102,11 +103,14 @@ export function useScanShown(
     return () => clearTimeout(next);
   }, [underWay, list.result, refresh]);
 
+  // Ended only by a listed answer with none under way: a list read from scratch (a Team switch) loads first, which
+  // forgets the Scan seen under way, so the new Team's list never counts as that Scan ending (#1390 review).
   const wasUnderWay = useRef(false);
+  const answered = listed !== null;
   useEffect(() => {
-    if (wasUnderWay.current && !underWay && reading) onEnded?.();
+    if (wasUnderWay.current && answered && !underWay && reading) onEnded?.();
     wasUnderWay.current = underWay;
-  }, [underWay, reading, onEnded]);
+  }, [underWay, answered, reading, onEnded]);
 
   return { list, repos, listed, underWay, shown };
 }
