@@ -30,11 +30,23 @@ import {
 
 const WIDTHS = [390, 1024, 1600] as const;
 
+/** Answers the page's read of its first day as shown (`dismissed: false`), leaving the stored flag as it is. */
+const showFirstDay = (page: Page) =>
+  page.route("**/api/me/first-day", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayBody;
+    await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
+  });
+
 test("Grace, given a Laptop profile, sees the Connect step's two commands for Acme, and no typed-link form (story 4)", async ({
   page,
   signIn,
   baseURL,
 }) => {
+  // Grace's stored first day is hidden, so she lands on Findings in other tests (the global setup): this page's read
+  // shows it, and her stored flag stays as it is.
+  await showFirstDay(page);
   await signIn(GRACE, ACME);
   await page.goto("/me");
   const firstDay = page.getByRole("region", { name: "Your first day" });

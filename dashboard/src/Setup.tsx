@@ -35,6 +35,7 @@ import {
   fetchInstallations,
   fetchRepos,
   fetchWriteGrants,
+  GITHUB_ANCHOR,
   installationIdFrom,
   installUrl,
   READ_APP,
@@ -199,8 +200,8 @@ export function SetupPage(props: PageProps) {
   return (
     <>
       <h1>Setup</h1>
-      <section className="setup-section" aria-labelledby="setup-github">
-        <h2 id="setup-github" ref={githubHeading} tabIndex={-1}>
+      <section className="setup-section" aria-labelledby={GITHUB_ANCHOR}>
+        <h2 id={GITHUB_ANCHOR} ref={githubHeading} tabIndex={-1}>
           GitHub
         </h2>
         <GitHubSection {...sectionProps} refreshMe={roleChanged} heading={githubHeading} />

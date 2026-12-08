@@ -1,5 +1,5 @@
-// The page a person lands on at `/` (`landingPage`): a first visit opens Me, an Admin whose first day shows lands on Me
-// (#952), and otherwise their Role picks the page. How the shell follows it is AppShell.test.tsx's.
+// The page a person lands on at `/` (`landingPage`): a first visit opens Me, anyone whose first day shows lands on Me
+// (#952, spec #1275 story 5), and otherwise their Role picks the page. How the shell follows it is AppShell.test.tsx's.
 import type { Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import { adminFirstDayShows, landingPage } from "../src/landing.ts";
@@ -9,10 +9,10 @@ describe("landingPage", () => {
     // An Admin's first day on Me (#945): Me while it shows, Overview once hidden.
     ["a returning Admin whose first day shows", "admin", false, true, "/me"],
     ["a returning Admin who hid their first day", "admin", false, false, "/overview"],
-    // A Lead or Member lands by Role, whatever the first-day flag says.
-    ["a returning Lead whose first day shows", "lead", false, true, "/overview"],
+    // Every Role's first day on Me (spec #1275, story 5): Me while it shows, their Role's page once hidden.
+    ["a returning Lead whose first day shows", "lead", false, true, "/me"],
     ["a returning Lead who hid their first day", "lead", false, false, "/overview"],
-    ["a returning Member whose first day shows", "member", false, true, "/findings"],
+    ["a returning Member whose first day shows", "member", false, true, "/me"],
     ["a returning Member who hid their first day", "member", false, false, "/findings"],
     // A first visit opens Me, for every Role.
     ["an Admin's first visit", "admin", true, true, "/me"],

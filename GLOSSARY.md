@@ -33,7 +33,8 @@ _Avoid_: org, organization, tenant, customer
 
 **Role**:
 What a person may do in one Team: Member, Lead or Admin. Each Role includes the one below it. Everyone in a Team
-sees every page; a Role decides what they may change, and which page opens first.
+may open every page (a First day only holds some back from view until its steps reach them); a Role decides what
+they may change, and which page opens first.
 _Avoid_: permission level, access level
 
 **Member**:
@@ -59,9 +60,9 @@ sends at most 20 an hour.
 _Avoid_: invite (as a noun)
 
 **First day**:
-A person's welcome on Me when they join a Team: what Warden collects about them, and where to go next. An Admin's
-first day asks what they want to do, in plain words, and walks them through the matching module's steps, one at a
-time, carrying on where they left off. It stays until they hide it.
+A person's welcome on Me when they join a Team: one recommended path of numbered steps for their Role, shown one step
+at a time, each saying what they'll get from it. No step is locked, and Warden's other pages appear as the steps reach
+them. It stays until they hide it, which shows every page.
 _Avoid_: onboarding, tour, guide
 
 **Team creation limit**:
