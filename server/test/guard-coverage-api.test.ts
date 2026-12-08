@@ -106,9 +106,16 @@ function guardScan(
   };
 }
 
-/** `GET /api/guard/coverage` as `as`, through Guard's routes with the Findings module. */
-async function readCoverage(team: string, { as = MEMBER } = {}) {
-  const routes = guardRoutes({ repoAssets, findings });
+/** A queued Guard Scan of the Team (its `scan_requests` row) naming `assets` and `rules`. */
+async function queueGuardScan(team: string, assets: Asset[], rules: RuleId[]) {
+  const outcome = await scans.queue(team, { module: "guard", assets, rules, requestedBy: ADMIN });
+  if (outcome.kind !== "queued") throw new Error("the test's Scan was rate limited");
+  return outcome.scan;
+}
+
+/** `GET /api/guard/coverage` as `as`, through Guard's routes with the Findings module (none with `withFindings` off). */
+async function readCoverage(team: string, { as = MEMBER, withFindings = true } = {}) {
+  const routes = guardRoutes(withFindings ? { repoAssets, findings } : { repoAssets });
   const { app } = testApp({ publicPem, withTeam, moduleRoutes: [routes] });
   const token = await sessionToken(key, as, 60, activeOrganization(team));
   const res = await app.request("/api/guard/coverage", {
@@ -166,6 +173,16 @@ describe("GET /api/guard/coverage: before the Team's first Guard Scan", () => {
     });
 
     expect(await coverage(team)).toEqual({ team, last_scan: null });
+  });
+
+  it("answers 503, not last_scan: null, where Guard's routes have no Findings module", async () => {
+    const team = await teamWithMember();
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+
+    expect(await readCoverage(team, { withFindings: false })).toEqual({
+      status: 503,
+      body: { error: "Findings aren't set up here" },
+    });
   });
 
   it("answers a Guard Scan that is only queued as last_scan: null: it has reconciled nothing", async () => {
@@ -278,6 +295,102 @@ describe("GET /api/guard/coverage: what the last Guard Scan checked", () => {
     });
   });
 
+  it("never answers passed for a Rule whose Open or Accepted Finding sits in a file the Scan couldn't read: it is not_checked there", async () => {
+    const team = await teamWithMember();
+    const unreadFile = {
+      kind: "file" as const,
+      path: `config/unread-${randomUUID()}.json`,
+      line: 1,
+    };
+    const rules = [SECRET, ENV];
+    await findings.reconcile(
+      guardScan(team, [repo("web"), repo("api")], rules, [
+        { ...observation(repo("web"), SECRET), location: unreadFile },
+        { ...observation(repo("web"), ENV), location: unreadFile },
+        observation(repo("api"), SECRET),
+      ]),
+    );
+    const accepted = (await findings.list(team)).find((f) => f.rule_id === ENV)!;
+    await findings.accept(team, accepted.id, {
+      actor: admin,
+      reason: "Only test values in it",
+      until: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+    });
+    const later = guardScan(team, [repo("web"), repo("api")], rules);
+
+    await findings.scan(
+      {
+        id: later.id,
+        started_at: later.started_at,
+        team,
+        module: "guard",
+        assets: later.assets,
+        rules,
+      },
+      async (recorder) => {
+        recorder.unread(repo("web"), unreadFile.path);
+      },
+    );
+
+    const body = await coverage(team);
+    expect(body.last_scan!.id).toBe(later.id);
+    expect(states(body)).toEqual({
+      [SECRET]: { found: [], passed: ["api"], not_checked: ["web"] },
+      [ENV]: { found: [], passed: ["api"], not_checked: ["web"] },
+    });
+    // The Scan left both Findings in the unread file as they were, and marked the one it could read Fixed.
+    const statuses = (await findings.list(team)).map((f) => [f.asset.ref, f.rule_id, f.status]);
+    expect(statuses).toEqual(
+      expect.arrayContaining([
+        [repo("web").ref, SECRET, "open"],
+        [repo("web").ref, ENV, "accepted"],
+        [repo("api").ref, SECRET, "fixed"],
+      ]),
+    );
+  });
+
+  it("lists each Default Pack Rule the queued Scan named on a Repo it skipped, though it covered no Repo at all", async () => {
+    const team = await teamWithMember();
+    const device: Asset = { kind: "device", ref: `device-${randomUUID()}` };
+    const assets = [device, repo("huge")];
+    const rules = [SECRET, MCP, DISK];
+    const queued = await queueGuardScan(team, assets, rules);
+
+    await findings.scan(
+      { id: queued.id, started_at: new Date().toISOString(), team, module: "guard", assets, rules },
+      async (recorder) => {
+        recorder.skip(repo("huge"));
+      },
+    );
+
+    const body = await coverage(team);
+    expect(body.last_scan).toMatchObject({ id: queued.id, repos: [repo("huge")] });
+    expect(states(body)).toEqual({
+      [SECRET]: { found: [], passed: [], not_checked: ["huge"] },
+      [MCP]: { found: [], passed: [], not_checked: ["huge"] },
+    });
+  });
+
+  it("lists a Rule the queued Scan named that a read in part left out on every Repo, as not_checked on each", async () => {
+    const team = await teamWithMember();
+    const assets = [repo("web"), repo("big")];
+    const rules = [SECRET, MCP];
+    const queued = await queueGuardScan(team, assets, rules);
+
+    await findings.scan(
+      { id: queued.id, started_at: new Date().toISOString(), team, module: "guard", assets, rules },
+      async (recorder) => {
+        recorder.partial(repo("web"), [SECRET]);
+        recorder.partial(repo("big"), [SECRET]);
+      },
+    );
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: [], passed: ["big", "web"], not_checked: [] },
+      [MCP]: { found: [], passed: [], not_checked: ["big", "web"] },
+    });
+  });
+
   it("returns no Rule outside the Default Pack and no Asset that isn't a Repo, as for the demo seed's Device", async () => {
     const team = await teamWithMember();
     const device: Asset = { kind: "device", ref: `device-${randomUUID()}` };
@@ -367,6 +480,7 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
       queued: null,
       covered: [{ rule_id: ENV, asset: repo("shared") }],
       found: [],
+      kept: [],
     });
     expect(await findings.lastScanCoverage(teamC, "guard")).toBeNull();
   });
@@ -392,12 +506,13 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
     expect(await findings.lastScanCoverage(team, "guard")).toEqual({
       id: queued.id,
       started_at: "2026-12-02T09:00:00Z",
-      queued: [repo("web"), repo("huge")],
+      queued: { assets: [repo("web"), repo("huge")], rules: [SECRET] },
       covered: [
         { rule_id: ENV, asset: repo("web") },
         { rule_id: SECRET, asset: repo("web") },
       ],
       found: [{ rule_id: SECRET, asset: repo("web") }],
+      kept: [],
     });
   });
 });

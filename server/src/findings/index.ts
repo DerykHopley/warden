@@ -100,12 +100,20 @@ export interface RuleAssetPair {
 export interface LastScanCoverage {
   id: string;
   started_at: string;
-  /** The Assets the queued Scan named (its `scan_requests` row of the same id), skipped ones too; null with no row. */
-  queued: Asset[] | null;
+  /**
+   * The Assets and Rules the queued Scan named (its `scan_requests` row of the same id), skipped ones too; null with no
+   * row.
+   */
+  queued: { assets: Asset[]; rules: RuleId[] } | null;
   /** The pairs it covered: an Asset it skipped, or a Rule it couldn't check on an Asset read in part, has none. */
   covered: RuleAssetPair[];
   /** The pairs it saw a Finding on: Findings whose `last_seen_scan` is this Scan, whatever their Status now. */
   found: RuleAssetPair[];
+  /**
+   * The pairs it covered yet left an Open or Accepted Finding on as it was, unseen and not marked Fixed (one in a file
+   * it couldn't read): what the Scan saw there isn't known.
+   */
+  kept: RuleAssetPair[];
 }
 
 /** What `propose` takes: who asks (a person or an agent), and the decision they suggest. */
@@ -213,7 +221,8 @@ export interface Findings {
   lastSpotRunAt(team: string, filter: { module: Module; since: Date }): Promise<string | null>;
   /**
    * What the Team's newest applied Scan of `module` (by `started_at`; never a Spot run, nor a Scan only queued, running
-   * or failed) covered and saw, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
+   * or failed) covered, saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first.
+   * One transaction.
    */
   lastScanCoverage(team: string, module: Module): Promise<LastScanCoverage | null>;
   /** One Finding's history, oldest first. Throws FindingNotFound for an id the Team doesn't have. */
@@ -624,7 +633,7 @@ export function createFindings({
         if (scan === undefined) return null;
         const request = await tx
           .selectFrom("scan_requests")
-          .select("assets")
+          .select(["assets", "rules"])
           .where("id", "=", scan.id)
           .where("module", "=", module)
           .executeTakeFirst();
@@ -646,6 +655,26 @@ export function createFindings({
           .orderBy("asset_kind")
           .orderBy("asset_ref")
           .execute();
+        // A covered pair's Open or Accepted Finding the Scan didn't see would be Fixed now, unless the Scan left it.
+        const kept = await tx
+          .selectFrom("findings")
+          .innerJoin("scan_coverage", (join) =>
+            join
+              .onRef("scan_coverage.team_id", "=", "findings.team_id")
+              .onRef("scan_coverage.asset_kind", "=", "findings.asset_kind")
+              .onRef("scan_coverage.asset_ref", "=", "findings.asset_ref")
+              .onRef("scan_coverage.rule_id", "=", "findings.rule_id")
+              .on("scan_coverage.scan_id", "=", scan.id),
+          )
+          .select(["findings.rule_id", "findings.asset_kind", "findings.asset_ref"])
+          .distinct()
+          .where("findings.module", "=", module)
+          .where("findings.status", "in", ["open", "accepted"])
+          .where("findings.last_seen_scan", "<>", scan.id)
+          .orderBy("findings.rule_id")
+          .orderBy("findings.asset_kind")
+          .orderBy("findings.asset_ref")
+          .execute();
         const pair = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) => ({
           rule_id: row.rule_id,
           asset: { kind: row.asset_kind, ref: row.asset_ref },
@@ -653,9 +682,10 @@ export function createFindings({
         return {
           id: scan.id,
           started_at: isoDateTime(scan.started_at),
-          queued: request === undefined ? null : request.assets,
+          queued: request === undefined ? null : { assets: request.assets, rules: request.rules },
           covered: covered.map(pair),
           found: found.map(pair),
+          kept: kept.map(pair),
         };
       });
     },

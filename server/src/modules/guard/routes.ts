@@ -44,8 +44,10 @@ function repoAssetBody(repo: RepoAsset): RepoAssetBody {
 
 /**
  * What the last Guard Scan checked (spec #1275, story 10): its Repos, by ref, being those it covered and those the
- * queued Scan named, skipped ones too; and each Default Pack Rule it covered on one of them or saw a Finding of there,
- * in the Pack's order, with each Repo found, passed or not checked. Other Assets and Rules aren't answered.
+ * queued Scan named, skipped ones too; and each Default Pack Rule the queued Scan named, or it covered on one of them,
+ * or saw a Finding of there, in the Pack's order, with each Repo found, passed or not checked. A pair it covered but
+ * left an Open or Accepted Finding on unseen (in a file it couldn't read) is not checked, never passed. Other Assets
+ * and Rules aren't answered.
  */
 function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["last_scan"]> {
   const onRepo = (pairs: LastScanCoverage["covered"]) =>
@@ -53,14 +55,22 @@ function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["
   const covered = onRepo(read.covered);
   const found = onRepo(read.found);
   const refs = new Set([
-    ...(read.queued ?? []).filter((asset) => asset.kind === "repo").map((asset) => asset.ref),
+    ...(read.queued?.assets ?? [])
+      .filter((asset) => asset.kind === "repo")
+      .map((asset) => asset.ref),
     ...covered.map((pair) => pair.asset.ref),
   ]);
   const repos = [...refs].sort().map((ref): Asset => ({ kind: "repo", ref }));
   const pairKey = (ruleId: string, asset: Asset) => `${ruleId} ${assetKey(asset)}`;
-  const coveredKeys = new Set(covered.map((pair) => pairKey(pair.rule_id, pair.asset)));
-  const foundKeys = new Set(found.map((pair) => pairKey(pair.rule_id, pair.asset)));
-  const ruleIds = new Set([...covered, ...found].map((pair) => pair.rule_id));
+  const keys = (pairs: LastScanCoverage["covered"]) =>
+    new Set(pairs.map((pair) => pairKey(pair.rule_id, pair.asset)));
+  const coveredKeys = keys(covered);
+  const foundKeys = keys(found);
+  const keptKeys = keys(onRepo(read.kept));
+  const ruleIds = new Set([
+    ...(read.queued?.rules ?? []),
+    ...[...covered, ...found].map((pair) => pair.rule_id),
+  ]);
   return {
     id: read.id,
     started_at: read.started_at,
@@ -69,7 +79,7 @@ function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["
       const state = (repo: Asset) => {
         const key = pairKey(rule.ruleId, repo);
         if (foundKeys.has(key)) return "found";
-        return coveredKeys.has(key) ? "passed" : "not_checked";
+        return coveredKeys.has(key) && !keptKeys.has(key) ? "passed" : "not_checked";
       };
       return {
         rule_id: rule.ruleId,
@@ -86,7 +96,7 @@ function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["
 /**
  * Guard's routes; linking needs `github`, which comes with the logger its failures are written to. `now` is the clock
  * the kept slug ages by. With `scans` and `startScanJob`, a link starts the first Scan of its repos. `findings` answers
- * what the last Guard Scan checked.
+ * what the last Guard Scan checked; without it, that read answers 503.
  */
 export function guardRoutes(
   deps: {
@@ -185,11 +195,12 @@ export function guardRoutes(
       } satisfies ReposBody);
     });
 
-    // Any person in the Team reads what its last Guard Scan checked (spec #1275, story 10): null before its first, or
-    // with no `findings` here.
+    // Any person in the Team reads what its last Guard Scan checked (spec #1275, story 10): null before its first. With
+    // no `findings` here it answers 503, as "never scanned" would be untrue.
     app.get("/api/guard/coverage", requireRole("member"), async (c) => {
+      if (deps.findings === undefined) return c.json({ error: "Findings aren't set up here" }, 503);
       const team = c.get("team");
-      const read = deps.findings ? await deps.findings.lastScanCoverage(team, "guard") : null;
+      const read = await deps.findings.lastScanCoverage(team, "guard");
       return c.json({
         team,
         last_scan: read === null ? null : lastScanBody(read),

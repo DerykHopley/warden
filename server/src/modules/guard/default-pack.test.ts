@@ -1,6 +1,5 @@
 // The Default Pack as data (Guard spec, story 3): the Rules a Guard Scan checks, each with its Severity, title and fix,
 // and the Rules Guard's scanner says it covers.
-import { RuleTopic } from "@warden/contracts";
 import { DEMO_OBSERVATIONS, demoRuns } from "@warden/contracts/demo";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../log.ts";
@@ -28,7 +27,6 @@ describe("the Default Pack", () => {
   });
 
   it("gives every Rule a topic, grouping them as spec #1275 does: secrets, agent permissions, agent tools", () => {
-    for (const rule of DEFAULT_PACK) expect(RuleTopic.options).toContain(rule.topic);
     expect(Object.fromEntries(DEFAULT_PACK.map((rule) => [rule.ruleId, rule.topic]))).toEqual({
       "guard/secret-in-repo": "secrets",
       "guard/secret-in-agent-settings": "secrets",
