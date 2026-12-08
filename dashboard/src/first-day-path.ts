@@ -107,7 +107,9 @@ const memberSteps = (start: FirstDayStartBody, laptopLinked: boolean): StepFacts
 
 /**
  * The Role's path over today's start read. The done-checks read today's data, so data that drops after a step was done
- * (an uninstalled app) moves `current` back to that step. `laptopLinked` is Me's to supply (slice 7).
+ * (an uninstalled app) moves `current` back to that step. `invited` is the exception: once a second person has joined,
+ * it stays done even after they leave (#1343), so the invite step never moves back. `laptopLinked` is Me's to supply
+ * (slice 7).
  */
 export function firstDayPath(
   role: Role,

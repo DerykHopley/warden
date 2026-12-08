@@ -24,6 +24,7 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { ownDatabase, poolAs } from "./databases.ts";
 import {
   activeOrganization,
+  joinedRow,
   makeLaptopProfile,
   leftRow,
   logEntries,
@@ -358,14 +359,6 @@ function invitingClerk(metadata: Record<string, Record<string, unknown>>, inCler
   return { open, asked, roleChanges, down, lines };
 }
 
-const joined = (user_id: string, role_after: string, actor_id: string) => ({
-  user_id,
-  role_before: null,
-  role_after,
-  change: "joined",
-  actor_id,
-});
-
 describe("an invited person's first visit, with the Role their invitation carries (story 3)", () => {
   it("joins someone invited as a Lead as a Lead, with a joined row by the inviter", async () => {
     const team = newTeam();
@@ -386,7 +379,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
       },
     });
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-      joined("user_new", "lead", "user_founder"),
+      joinedRow("user_new", "lead", "user_founder"),
     ]);
   });
 
@@ -414,7 +407,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
     expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "admin" });
     expect(roleChanges).toEqual([]);
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-      joined("user_new", "admin", "user_founder"),
+      joinedRow("user_new", "admin", "user_founder"),
     ]);
   });
 
@@ -466,7 +459,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
       expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
       expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-        joined("user_new", "member", "user_new"),
+        joinedRow("user_new", "member", "user_new"),
       ]);
       const warnings = logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
       expect(warnings).toMatchObject([{ wardenRole, userId: "user_new", team }]);
@@ -484,7 +477,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-      joined("user_new", "member", "user_new"),
+      joinedRow("user_new", "member", "user_new"),
     ]);
     const warnings = logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
     expect(warnings).toMatchObject([{ wardenRole: "lead", invitedBy: "user_founder", team }]);
@@ -547,8 +540,8 @@ describe("an invited person's first visit, with the Role their invitation carrie
       [team, "user_new"],
     ]);
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-      joined("user_new", "admin", "user_founder"),
-      joined("user_new", "member", "user_new"),
+      joinedRow("user_new", "admin", "user_founder"),
+      joinedRow("user_new", "member", "user_new"),
     ]);
   });
 
@@ -589,7 +582,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
-      joined("user_new", "member", "user_new"),
+      joinedRow("user_new", "member", "user_new"),
     ]);
     expect(logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING")).toEqual(
       [],
@@ -1259,7 +1252,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
         { user_id: "user_admin", role: "admin" },
         { user_id: "user_new", role: "member" },
       ],
-      history: [joined("user_new", "member", "user_new")],
+      history: [joinedRow("user_new", "member", "user_new")],
     });
   });
 });

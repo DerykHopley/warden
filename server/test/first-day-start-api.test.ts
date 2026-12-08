@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import {
   FirstDayStartBody,
+  MembersBody,
   type Observation,
   type Role,
   type Scan,
@@ -23,8 +24,12 @@ import { poolAs } from "./databases.ts";
 import {
   ADMIN,
   call,
+  createdRow,
+  joinedRow,
+  leftRow,
   linkRepos,
   newTeam,
+  noClerk,
   repoRef,
   seedProduct,
   testApp,
@@ -152,10 +157,20 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
 
   it("answers invited once a second person is in the Team, never for a second person in another Team", async () => {
     const team = await newTeam(withTeam);
-    await newTeam(withTeam, [
+    const other = await newTeam(withTeam, [
       [ADMIN, "admin"],
       ["user_other_teams", "member"],
     ]);
+    // The other Team has a leaver too: only in its Role history, as the leave step leaves them (#1343).
+    await withTeam(other, (tx) =>
+      tx
+        .insertInto("role_history")
+        .values([
+          { team_id: other, ...joinedRow("user_other_leaver", "member", "user_other_leaver") },
+          { team_id: other, ...leftRow("user_other_leaver", "member") },
+        ])
+        .execute(),
+    );
     expect((await startOf(team)).invited).toBe(false);
 
     await withTeam(team, (tx) =>
@@ -166,6 +181,61 @@ describe("GET /api/me/first-day/start: what every Role's first day needs", () =>
     );
 
     expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, invited: true });
+  });
+
+  it("keeps invited once the second person has left the Clerk Organization, before and after the leave step (#1343)", async () => {
+    const team = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      ["user_leaver", "member"],
+    ]);
+    // Clerk's list holds only the Admin: the second person has left the Organization.
+    const { app: appAfterLeave } = testApp({
+      publicPem,
+      withTeam,
+      clerkOrganizations: { ...noClerk, memberIds: async () => [ADMIN] },
+    });
+    const as = { as: ADMIN, teamId: team };
+
+    // Nothing has run the leave step yet.
+    expect((await startOf(team)).invited).toBe(true);
+
+    // People's read runs it: the leaver's membership goes, and a `left` row is written.
+    const people = await call(appAfterLeave, key, "GET", "/api/team/members", as);
+    expect(people.status).toBe(200);
+    expect(MembersBody.parse(people.body).members.map((m) => m.userId)).toEqual([ADMIN]);
+
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, invited: true });
+  });
+
+  it("answers invited for a person known only from the Role history: they joined, then left (#1343)", async () => {
+    const team = await newTeam(withTeam);
+    await withTeam(team, (tx) =>
+      tx
+        .insertInto("role_history")
+        .values([
+          { team_id: team, ...joinedRow("user_gone", "member", "user_gone") },
+          { team_id: team, ...leftRow("user_gone", "member") },
+        ])
+        .execute(),
+    );
+
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, invited: true });
+  });
+
+  it("never answers invited for the Admin's own history: they made the Team, left and came back, one person (#1343)", async () => {
+    const team = await newTeam(withTeam);
+    await withTeam(team, (tx) =>
+      tx
+        .insertInto("role_history")
+        .values([
+          { team_id: team, ...createdRow(ADMIN) },
+          { team_id: team, ...leftRow(ADMIN, "admin") },
+          { team_id: team, ...joinedRow(ADMIN, "member", ADMIN) },
+        ])
+        .execute(),
+    );
+
+    expect(await startOf(team)).toEqual(NOTHING_STARTED);
   });
 
   it("answers a Scan run once any module's Scan has run, never for a Spot run alone", async () => {

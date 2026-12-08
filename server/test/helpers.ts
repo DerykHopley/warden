@@ -765,6 +765,24 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
 
+/** The `created_team` Role history row `writeCreatedTeam` writes for the Team's Admin, first in its history. */
+export const createdRow = (user_id: string) => ({
+  user_id,
+  role_before: null,
+  role_after: "admin" as const,
+  change: "created_team" as const,
+  actor_id: user_id,
+});
+
+/** The `joined` Role history row a person's first visit writes, with the Role they joined as and by whose hand. */
+export const joinedRow = (user_id: string, role_after: Role, actor_id: string) => ({
+  user_id,
+  role_before: null,
+  role_after,
+  change: "joined" as const,
+  actor_id,
+});
+
 /** The `left` Role history row a People read writes for someone who left the Clerk Organization, as a test reads it. */
 export const leftRow = (user_id: string, role_before: Role) => ({
   user_id,
