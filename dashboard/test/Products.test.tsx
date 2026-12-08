@@ -1069,6 +1069,30 @@ describe("ProductsPage's Product form", () => {
     expect(props.refreshStart).not.toHaveBeenCalled();
   });
 
+  // #1380: each answer that reads the list again, as the Team's Products may have changed, reads the start again too.
+  it.each([
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a 201 whose body isn't a Product", () => json(201, { ...CHAT, usage: "everywhere" })],
+  ])(
+    "after a save that may have been stored (%s), asks the header's start again",
+    async (_case, answer) => {
+      const props = await openAdd({ saveProduct: answer });
+      await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
+      await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+      await form().findByRole("alert");
+      await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+    },
+  );
+
+  it("after Edit's save finds the Product gone (404), asks the header's start again", async () => {
+    const props = await openEdit({ saveProduct: refusesWith(404, "No such Product") });
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await form().findByRole("alert");
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+  });
+
   it("after Edit's save, puts focus on the Product's new name", async () => {
     // The list read again after the save answers the Product as stored, as the server does.
     let stored = CHAT;
@@ -1395,6 +1419,28 @@ describe("ProductsPage's delete confirm", () => {
     // Search's entry is its form now: Add, Chat assistant's Edit and Delete wait.
     expect(buttons()).toHaveLength(3);
     for (const button of buttons()) expect(button).toBeDisabled();
+  });
+
+  // #1380: a delete may take the Team's only Product, so the header's start is read again, as after a save.
+  it.each([
+    ["a delete", noContent],
+    ["a 404 (already gone)", refusesWith(404, "No such Product")],
+  ])("after %s, asks the header's first-day start again", async (_case, answer) => {
+    const props = await openConfirm({ deleteProduct: answer });
+    await confirmDelete();
+
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("group", { name: CONFIRM })).not.toBeInTheDocument(),
+    );
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+  });
+
+  it("after a refused delete (409), asks the header's start nothing", async () => {
+    const props = await openConfirm({ deleteProduct: refusesWith(409) });
+    await confirmDelete();
+
+    await confirm().findByRole("alert");
+    expect(props.refreshStart).not.toHaveBeenCalled();
   });
 
   it("a 403 says only a Lead or an Admin can change Products, and asks /api/me again", async () => {

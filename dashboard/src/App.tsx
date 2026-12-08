@@ -39,6 +39,7 @@ import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
+import { watchProducts } from "./products.ts";
 import {
   forgetReturnPath,
   keptReturnPath,
@@ -378,6 +379,17 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
   const readsStart = signedIn !== null && firstDayShows(signedIn);
   const start = useFirstDayStart(getToken, team, readsStart, onSessionEnded);
+  // A save or delete the Products page forgot (a Team switch, a Role change) whose answer may have changed the Products
+  // of the Team shown reads the start again, whichever page shows now (#1380); `rereadsAfterDrop` and
+  // `rereadsAfterDroppedDelete` say which answers tell it.
+  const { refresh: refreshStart } = start;
+  useEffect(
+    () =>
+      watchProducts((changedIn) => {
+        if (changedIn === team) refreshStart();
+      }),
+    [team, refreshStart],
+  );
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
   const everyPage = meFirstAnswered && (!adminFirstDay || start.refused);
   const headerPages = PAGES.filter(({ path }) => everyPage || adminHeaderShows(path, start.read));
