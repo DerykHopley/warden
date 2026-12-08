@@ -1,8 +1,9 @@
-// The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
-// them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
-// next. An Admin's first day is a numbered path instead (#1358, FirstDayPath.tsx), over the Team's first-day start as
-// the shell read it for its header (`firstDayStart`); the place they look at is never saved. They hide the section, and
-// bring it back. Once an Admin's is hidden, their started modules (Your modules) show under Show your first day again.
+// The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team, a numbered path for every
+// Role (spec #1275: an Admin's, #1358; a Member's and a Lead's, #1378; FirstDayPath.tsx), over the Team's first-day
+// start as the shell read it (`firstDayStart`); the place they look at is never saved. A Member's and a Lead's step 2
+// holds the link step, which ties their laptop user name to their pseudonym (or the Connect step, with a Laptop
+// profile), and what Warden collects about them, at the Team's Privacy tier. They hide the path, and bring it back.
+// Once an Admin's is hidden, their started modules (Your modules) show under Show your first day again.
 // Then Your sessions: their own Agent sessions, each Finding on them opening the detail card. It never names another
 // person. Each read and write is sent only once /api/me confirms the Team the page was opened in, with the token that
 // answer was asked with (#603).
@@ -242,7 +243,10 @@ function useOwnLaptop(
   return NO_LAPTOP_READ;
 }
 
-/** The Connect step's heading, for an address at `#connect-laptop`; nothing for any other anchor (#1214). */
+/**
+ * What an address at `#connect-laptop` lands on: a Member's or a Lead's step 2 card while their path shows (#1378), or
+ * an Admin's Connect step's heading (#1214); nothing for any other anchor.
+ */
 const findConnectHeading = (anchor: string) =>
   anchor === CONNECT_LAPTOP_ANCHOR ? document.getElementById(CONNECT_LAPTOP_ANCHOR) : null;
 
@@ -271,7 +275,7 @@ export function MePage({
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const saving = useRef(new Set<string | null>());
   const [line, setLine] = useState<string | null>(null);
-  // A new Team drops the line at once: one Team's refusal never shows under another's Hide this.
+  // A new Team drops the line at once: one Team's refusal never shows under another's hide button.
   const [lineTeam, setLineTeam] = useState(me.team);
   if (lineTeam !== me.team) {
     setLineTeam(me.team);
@@ -353,7 +357,8 @@ export function MePage({
 
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
   const admin = me.role === "admin" && shown !== null;
-  const adminFirstDay = admin && !shown.firstDay.dismissed;
+  // Every Role's first day is the numbered path (#1358, #1378).
+  const firstDayShown = shown !== null && !shown.firstDay.dismissed;
   // The path opens once the shell has read its start, at the first step not done: the header's answer, so the two
   // agree and the start is read once (#1358).
   const pathStart = firstDayStart;
@@ -385,64 +390,70 @@ export function MePage({
     shown.firstDay.dismissed &&
     (shown.link === null || !shown.link.verified) &&
     (shown.link !== null || !shown.hasLaptopProfile);
-  // Opened at `#connect-laptop`, the Connect step's heading comes into view once everything above it has shown: the
-  // page's read, an Admin's start (the path, or Your modules once it's hidden), and Your sessions. Not the laptop read:
-  // it changes only the words of a step that's already there.
+  // Opened at `#connect-laptop`, its target comes into view once everything above it has shown: the page's read, the
+  // start (the path's while the first day shows, or an Admin's Your modules once it's hidden), and Your sessions. Not
+  // the laptop read: it changes only the words of a step that's already there. The target is a Member's or a Lead's
+  // step 2 card while their path shows (#1378), and an Admin's Connect step under Your sessions (#1214).
   const [sessionsAnswered, setSessionsAnswered] = useState(false);
   const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
   useLandOnAnchor(
     shown !== null &&
-      (me.role !== "admin" || (adminFirstDay ? pathStart !== null : start !== null)) &&
+      (firstDayShown ? pathStart !== null : me.role !== "admin" || start !== null) &&
       sessionsAnswered,
     findConnectHeading,
   );
 
-  // The path stands in for a chat on Me, so the shell's Ask Warden panel waits while an Admin's first day shows (#945,
-  // #1358), from the page's read on. A layout effect, so the panel goes in the same commit as the page shows it, never
-  // a task later (#1010).
+  // The path stands in for a chat on Me, so the shell's Ask Warden panel waits while anyone's first day shows (#945,
+  // #1358, #1378), from the page's read on. A layout effect, so the panel goes in the same commit as the page shows it,
+  // never a task later (#1010).
   useLayoutEffect(() => {
-    panel.setOwnChat?.(adminFirstDay);
+    panel.setOwnChat?.(firstDayShown);
     return () => panel.setOwnChat?.(false);
-  }, [panel, adminFirstDay]);
+  }, [panel, firstDayShown]);
 
   return (
     <>
       <h1>Me</h1>
-      {(page.result === "loading" || (adminFirstDay && pathStart === null)) && (
+      {(page.result === "loading" || (firstDayShown && pathStart === null)) && (
         <p className="muted">Loading your page…</p>
       )}
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
-      {adminFirstDay && pathStart !== null && (
+      {shown !== null && firstDayShown && pathStart !== null && (
         // A Team of its own: the path opens at that Team's step, whatever step the last Team's showed.
         <FirstDayPath
           key={me.team ?? ""}
-          path={firstDayPath("admin", pathStart)}
+          path={firstDayPath(me.role ?? "member", pathStart, shown.link !== null)}
           headingRef={headingRef}
           busy={busy}
           line={line}
           onHide={() => void save(true)}
-        />
-      )}
-      {shown !== null && !shown.firstDay.dismissed && me.role !== "admin" && (
-        <FirstDay
-          firstDay={shown.firstDay}
-          link={shown.link}
-          hasLaptopProfile={shown.hasLaptopProfile}
-          team={me.team}
-          headingRef={headingRef}
-          connectRef={connectRef}
-          busy={busy}
-          line={line}
-          onHide={() => void save(true)}
-          linkStep={{
-            getToken,
-            team: me.team,
-            onSessionEnded,
-            refreshMe,
-            stillIn,
-            onLinked,
-            onHasLaptopProfile: readAgainForProfile,
+          parts={{
+            // A Member's and a Lead's step 2 (#1378): the link form, or with a Laptop profile the Connect step, in
+            // the button's place, and what Warden collects about them in its What does this mean?.
+            "link-laptop": {
+              action: (titleId) => (
+                <>
+                  {(shown.link !== null || !shown.hasLaptopProfile) && (
+                    <LinkStep
+                      getToken={getToken}
+                      team={me.team}
+                      onSessionEnded={onSessionEnded}
+                      refreshMe={refreshMe}
+                      stillIn={stillIn}
+                      onLinked={onLinked}
+                      onHasLaptopProfile={readAgainForProfile}
+                      link={shown.link}
+                      titleId={titleId}
+                    />
+                  )}
+                  {shown.hasLaptopProfile && me.team !== null && (
+                    <ConnectStep team={me.team} headingRef={connectRef} inPath />
+                  )}
+                </>
+              ),
+              means: <WhatWardenCollects privacyTier={shown.firstDay.privacyTier} />,
+            },
           }}
         />
       )}
@@ -521,91 +532,41 @@ type LinkStepProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"
   onHasLaptopProfile: () => Promise<string | null>;
 };
 
-/** A Lead's or a Member's first day: what Warden collects, the link step and where to go next. */
-function FirstDay({
-  headingRef,
-  connectRef,
-  ...props
-}: {
-  firstDay: FirstDayBody;
-  link: PseudonymLinkBody | null;
-  /** With a Laptop profile, the Connect step takes the typed-link form's place; a link they have still shows. */
-  hasLaptopProfile: boolean;
-  team: string | null;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  /** The Connect step's heading: focused once a read again after a 409 `has_laptop_profile` shows the step. */
-  connectRef: RefObject<HTMLHeadingElement | null>;
-  busy: boolean;
-  line: string | null;
-  onHide: () => void;
-  linkStep: LinkStepProps;
-}) {
-  const id = useId();
+/**
+ * What Warden collects about a Lead or a Member (People spec #561, story 5), at the Team's Privacy tier in Setup's
+ * words: inside their path's step 2, under What does this mean? (spec #1275, story 4; #1378).
+ */
+function WhatWardenCollects({ privacyTier }: { privacyTier: FirstDayBody["privacyTier"] }) {
   return (
-    <section className="card first-day" aria-labelledby={`${id}-heading`}>
-      {/* Focusable from code only: Show your first day again brings focus back here. */}
-      <h2 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
-        Your first day
-      </h2>
-      <h3 id={`${id}-collects`}>What Warden collects about you</h3>
-      <ul className="first-day-lines" aria-labelledby={`${id}-collects`}>
-        <li>
-          When the agent hook is on, it sends what your coding agent does, at your Team's Privacy
-          tier: {TIER_WORDS[props.firstDay.privacyTier]}
-        </li>
-        <li>Warden redacts what arrives, whatever the tier.</li>
-        <li>
-          Your laptop user name is never stored. Warden keeps a pseudonym made from it, and other
-          people in your Team see only the pseudonym.
-        </li>
-        <li>
-          A flag on a session means your agent's setup didn't cover something, not that you did
-          wrong.
-        </li>
-      </ul>
-      {(props.link !== null || !props.hasLaptopProfile) && (
-        <LinkStep {...props.linkStep} link={props.link} />
-      )}
-      {props.hasLaptopProfile && props.team !== null && (
-        <ConnectStep team={props.team} headingRef={connectRef} />
-      )}
-      <h3 id={`${id}-next`}>Where to go next</h3>
-      <ul className="next-steps" aria-labelledby={`${id}-next`}>
-        <li>
-          <a href="/findings">Findings: what's open in your Team's code</a>
-        </li>
-        <li>
-          <a href="/overview">Overview: where your Team is on the journey</a>
-        </li>
-      </ul>
-      <div className="first-day-end">
-        {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
-        <button
-          type="button"
-          className="secondary"
-          aria-busy={props.busy || undefined}
-          aria-disabled={props.busy || undefined}
-          onClick={props.onHide}
-        >
-          Hide this
-        </button>
-        {props.line !== null && (
-          <p className="notice me-line" role="alert">
-            {props.line}
-          </p>
-        )}
-      </div>
-    </section>
+    <ul className="first-day-lines" aria-label="What Warden collects about you">
+      <li>
+        When the agent hook is on, it sends what your coding agent does, at your Team's Privacy
+        tier: {TIER_WORDS[privacyTier]}
+      </li>
+      <li>Warden redacts what arrives, whatever the tier.</li>
+      <li>
+        Your laptop user name is never stored. Warden keeps a pseudonym made from it, and other
+        people in your Team see only the pseudonym.
+      </li>
+      <li>
+        A flag on a session means your agent's setup didn't cover something, not that you did wrong.
+      </li>
+    </ul>
   );
 }
 
 /**
  * "Link your laptop" (story 5): the person's laptop user name, sent once, makes the pseudonym the hook stores for
  * them. The name is held only in the field until the call answers, and never shown back; once linked, the page says
- * when, and the pseudonym's first 8 hex digits.
+ * when, and the pseudonym's first 8 hex digits. In a Member's or a Lead's path (#1378) the step card's title names it
+ * (`titleId`); in an Admin's card under Your sessions, its own heading does.
  */
-function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
+function LinkStep({
+  titleId,
+  ...props
+}: LinkStepProps & { link: PseudonymLinkBody | null; titleId?: string }) {
   const id = useId();
+  const labelledBy = titleId ?? `${id}-heading`;
   const [userName, setUserName] = useState("");
   const [busy, setBusy] = useState(false);
   // A node, not only words: the shell line's command text is code.
@@ -667,7 +628,7 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 
   return (
     <>
-      <h3 id={`${id}-heading`}>Link your laptop</h3>
+      {titleId === undefined && <h3 id={`${id}-heading`}>Link your laptop</h3>}
       {props.link !== null ? (
         <>
           <p className="linked-line">
@@ -685,7 +646,7 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         <>
           <form
             className="link-form"
-            aria-labelledby={`${id}-heading`}
+            aria-labelledby={labelledBy}
             onSubmit={(event) => void link(event)}
           >
             <div className="field link-field">
@@ -742,28 +703,34 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 
 /**
  * "Connect your laptop" (Guard Local spec #562, story 4; #910): for a person with a Laptop profile, in the typed-link
- * form's place, the two commands to run on their laptop (`GuardLocalCommands`, which Setup shows too; #1222). Its
- * heading is Me's `#connect-laptop` anchor (#1214): Me shows one Connect step at most, a Lead's or a Member's or an
- * Admin's.
+ * form's place, the two commands to run on their laptop (`GuardLocalCommands`, which Setup shows too; #1222). An
+ * Admin's, under Your sessions, is an h3 that carries Me's `#connect-laptop` anchor (#1214); a Lead's or a Member's sits
+ * in their path's step 2 (`inPath`, #1378), an h4 under the step card's title, which carries the anchor instead. Me
+ * shows one Connect step at most.
  */
 function ConnectStep({
   team,
   headingRef,
+  inPath = false,
 }: {
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  inPath?: boolean;
 }) {
+  const ownId = useId();
+  const headingId = inPath ? ownId : CONNECT_LAPTOP_ANCHOR;
+  const Heading = inPath ? "h4" : "h3";
   return (
     <>
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
-      <h3 id={CONNECT_LAPTOP_ANCHOR} ref={headingRef} tabIndex={-1}>
+      <Heading id={headingId} ref={headingRef} tabIndex={-1}>
         Connect your laptop
-      </h3>
+      </Heading>
       <p>
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.
       </p>
-      <GuardLocalCommands team={team} labelledBy={CONNECT_LAPTOP_ANCHOR} />
+      <GuardLocalCommands team={team} labelledBy={headingId} />
     </>
   );
 }

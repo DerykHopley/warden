@@ -24,7 +24,13 @@ import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
-import { adminFirstDayShows, DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
+import {
+  adminFirstDayShows,
+  DEVICE_APPROVAL_PAGE,
+  firstDayShows,
+  landingPage,
+  ME_PAGE,
+} from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
@@ -170,15 +176,15 @@ export type PageProps = {
   /** The Ask Warden panel: what the page is talking about, and opening it. Without a context it names the page. */
   panel: PagePanel;
   /**
-   * Read the Team's first-day start again while an Admin's first day shows (#945), after a change that may move their
-   * path on (spec #1275) or bring the Team a Finding (#951): a Scan finished, a Product saved (its Patch Scan may find
-   * one). The header then shows the pages the path has reached.
+   * Read the Team's first-day start again while the person's first day shows (#945, #1378), after a change that may
+   * move their path on (spec #1275) or bring the Team a Finding (#951): a Scan finished, a Product saved (its Patch Scan
+   * may find one). An Admin's header then shows the pages the path has reached.
    */
   refreshStart?: () => void;
   /**
-   * The Team's first-day start as the shell read it for the header while an Admin's first day shows (#945), so Me's
-   * first-day path opens on the same answer, with no read of its own (#1358): null until it answers and while the
-   * shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
+   * The Team's first-day start as the shell read it while the person's first day shows (#945, #1378), so Me's
+   * first-day path opens on the same answer as the header, with no read of its own (#1358): null until it answers and
+   * while the shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
    */
   firstDayStart?: HeaderStart | null;
 };
@@ -361,9 +367,15 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // Scan); pages read it again after a change that may move the path on (`refreshStart`). Until /api/me first answers,
   // and until the start is read, only Me, so links are only ever added as the shell opens; a refused read shows every
   // page, as does a Team switch while /api/me answers again. Me's first-day path opens on the same answer
-  // (`firstDayStart`), so the start is read once (#1358).
+  // (`firstDayStart`), so the start is read once (#1358). A Member's and a Lead's path opens on it too (#1378), so it's
+  // read while anyone's first day shows; their header shows every page until slice 7b.
   const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
-  const start = useFirstDayStart(getToken, team, adminFirstDay, onSessionEnded);
+  const start = useFirstDayStart(
+    getToken,
+    team,
+    signedIn !== null && firstDayShows(signedIn),
+    onSessionEnded,
+  );
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
   const everyPage = meFirstAnswered && (!adminFirstDay || start.refused);
   const headerPages = PAGES.filter(({ path }) => everyPage || adminHeaderShows(path, start.read));

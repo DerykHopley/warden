@@ -2,7 +2,7 @@
 // (#952, spec #1275 story 5), and otherwise their Role picks the page. How the shell follows it is AppShell.test.tsx's.
 import type { Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
-import { adminFirstDayShows, landingPage } from "../src/landing.ts";
+import { adminFirstDayShows, firstDayShows, landingPage } from "../src/landing.ts";
 
 describe("landingPage", () => {
   it.each<[string, Role, boolean, boolean, string]>([
@@ -36,5 +36,21 @@ describe("adminFirstDayShows", () => {
     [null, true, false],
   ])("role %s, firstDayShown %s: %s", (role, firstDayShown, shows) => {
     expect(adminFirstDayShows({ role, firstDayShown })).toBe(shows);
+  });
+});
+
+// Every Role's first day is a path on Me (#1378), so the shell reads the first-day start for anyone whose first day shows.
+describe("firstDayShows", () => {
+  it.each<[Role | null, boolean, boolean]>([
+    ["admin", true, true],
+    ["admin", false, false],
+    ["lead", true, true],
+    ["lead", false, false],
+    ["member", true, true],
+    ["member", false, false],
+    // No Team, so no Role: /api/me says false then, but the rule doesn't lean on it.
+    [null, true, false],
+  ])("role %s, firstDayShown %s: %s", (role, firstDayShown, shows) => {
+    expect(firstDayShows({ role, firstDayShown })).toBe(shows);
   });
 });

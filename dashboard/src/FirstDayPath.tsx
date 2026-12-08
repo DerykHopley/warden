@@ -1,17 +1,23 @@
-// An Admin's first day on Me as a numbered path (spec #1275, slice 6a, #1358), in place of the chat: the column of
-// steps, and the card of the step it shows, with why it matters, what the Admin gets and its one link. Which steps are
-// done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts); the words round each step are
-// here. Looking at another step is never stored: a reload opens at `opensAt` again.
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+// Every Role's first day on Me as a numbered path (spec #1275: an Admin's, slice 6a, #1358; a Member's and a Lead's,
+// slice 7a, #1378), in place of the chat: the column of steps, and the card of the step it shows, with why it matters,
+// what the person gets and its one link, or the step's own action in its place (a Member's step 2, Me's link form or
+// Connect step). Which steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
+// the words round each step are here. Looking at another step is never stored: a reload opens at `opensAt` again, or
+// at the step an address on Me names (`/me#connect-laptop`).
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   stepsBeside,
   type FirstDayPath as Path,
   type PathStep,
   type PathStepId,
 } from "./first-day-path.ts";
+import { ME_PAGE } from "./landing.ts";
 
-/** The words round one step: why it matters, what the Admin gets, its button, and what it means (steps 2 to 4). */
-type StepWords = { why: string; get: string; button: string; means?: string };
+/**
+ * The words round one step: why it matters, what the person gets, its button (none for a step whose action is in its
+ * card), what it means (all but an Admin's step 1), and a line said while it isn't done.
+ */
+type StepWords = { why: string; get: string; button?: string; means?: string; notYet?: string };
 
 const SCAN_WHY =
   "Press Scan now under Repos. Warden checks each Repo for secrets, agent permissions and agent tools.";
@@ -46,11 +52,45 @@ const ADMIN_WORDS: Partial<Record<PathStepId, StepWords>> = {
   },
 };
 
-/** A step's words: once a Scan ran, step 3 is "See your Findings", and its button says so. */
+/**
+ * A Member's and a Lead's two steps' words (#1378): their Team's Findings, then their own laptop. Step 2 has no button:
+ * its card holds the link form or the Connect step, and its What does this mean? holds what Warden collects about them
+ * (Me's, at the Team's Privacy tier).
+ */
+const MEMBER_WORDS: Partial<Record<PathStepId, StepWords>> = {
+  "see-findings": {
+    why: "See what Warden found in your Team's Repos, so you know what's open in the code you work on.",
+    get: "What Warden found, worst first, with why each Finding matters and how to fix it.",
+    button: "See your Team's Findings",
+    means: SCAN_MEANS,
+    notYet:
+      "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.",
+  },
+  "link-laptop": {
+    why: "Optional: link the laptop you code on, so your own Agent sessions show on this page, under a pseudonym.",
+    get: "Your Agent sessions on this page, each with anything Warden flagged in it.",
+  },
+};
+
+/** A step's words: once a Scan ran, an Admin's step 3 is "See your Findings", and its button says so. */
 function wordsOf(step: PathStep): StepWords {
-  const words = ADMIN_WORDS[step.id] ?? { why: "", get: "", button: step.title };
+  const words = ADMIN_WORDS[step.id] ??
+    MEMBER_WORDS[step.id] ?? { why: "", get: "", button: step.title };
   return step.id === "first-scan" && step.done ? { ...words, button: step.title } : words;
 }
+
+/** The anchor on Me a step's link names (`/me#connect-laptop`), which its card carries; none for another page's. */
+function anchorOf(step: PathStep): string | undefined {
+  const prefix = `${ME_PAGE}#`;
+  return step.href.startsWith(prefix) ? step.href.slice(prefix.length) : undefined;
+}
+
+/** What Me puts inside a step's card: its action in the button's place, and what its What does this mean? holds. */
+export type StepParts = {
+  /** Given the card title's id, so a form in it is named by the title. */
+  action?: (titleId: string) => ReactNode;
+  means?: ReactNode;
+};
 
 /** Step 1's trust box (story 2): what the GitHub app lets Warden do, what it keeps, and what the Admin chooses. */
 const TRUST: [string, string][] = [
@@ -75,6 +115,7 @@ export function FirstDayPath({
   busy,
   line,
   onHide,
+  parts = {},
 }: {
   path: Path;
   /** "Your first day": focusable from code only, so Show your first day again brings focus back here. */
@@ -84,14 +125,23 @@ export function FirstDayPath({
   /** A hide the server didn't take, said under the button. */
   line: string | null;
   onHide: () => void;
+  /** What Me puts inside each step's card, by step (a Member's and a Lead's step 2, #1378). */
+  parts?: Partial<Record<PathStepId, StepParts>>;
 }) {
   const id = useId();
-  // The step the Admin chose to look at, or null for where the path opens. Never saved.
-  const [viewing, setViewing] = useState<PathStepId | null>(null);
+  // The step the person chose to look at, or null for where the path opens. Never saved. Opened at an address on Me
+  // that a step's link names (`/me#connect-laptop`), it starts at that step (#1378).
+  const [viewing, setViewing] = useState<PathStepId | null>(
+    () =>
+      path.steps.find(
+        (step) => anchorOf(step) !== undefined && `#${anchorOf(step)}` === location.hash,
+      )?.id ?? null,
+  );
   const last = path.steps[path.steps.length - 1]!;
   const shown = path.steps.find((step) => step.id === viewing) ?? path.opensAt ?? last;
   const { previous, next } = stepsBeside(path, shown.id);
   const words = wordsOf(shown);
+  const { action, means = words.means } = parts[shown.id] ?? {};
 
   // Next, Previous and Back may go as they're pressed, so focus moves to the card's title, which says where it is now.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -129,23 +179,28 @@ export function FirstDayPath({
                   data-mark={step.done ? "✓" : String(step.number)}
                   aria-hidden="true"
                 />
-                <span>{step.title}</span>
+                <span>
+                  {step.title}
+                  {step.optional && <span className="step-optional"> (optional)</span>}
+                </span>
                 {step.done && <span className="visually-hidden"> (done)</span>}
               </button>
             </li>
           ))}
         </ol>
         <div className="path-main">
-          <section className="card path-card" aria-labelledby={`${id}-step`}>
+          {/* A step whose link names an anchor on Me carries it, so the address lands on its card (#1378). */}
+          <section className="card path-card" id={anchorOf(shown)} aria-labelledby={`${id}-step`}>
             <p className="path-kicker">
               Step {shown.number} of {path.steps.length}
-              {shown.done && " · done"}
+              {shown.done ? " · done" : shown.optional && " · optional"}
             </p>
             {/* Focusable from code only: Next, Previous and Back bring focus here. */}
             <h3 id={`${id}-step`} ref={titleRef} tabIndex={-1}>
               {shown.title}
             </h3>
-            <p>{words.why}</p>
+            <p className="path-why">{words.why}</p>
+            {!shown.done && words.notYet !== undefined && <p className="muted">{words.notYet}</p>}
             {shown.id === "connect-github" && (
               <>
                 <dl className="path-trust">
@@ -162,11 +217,11 @@ export function FirstDayPath({
                 </p>
               </>
             )}
-            {words.means !== undefined && (
+            {means !== undefined && (
               // A step of its own each: one opened stays with its step, never carried to the next.
-              <details key={shown.id} className="path-means">
+              <details key={`means-${shown.id}`} className="path-means">
                 <summary>What does this mean?</summary>
-                <p>{words.means}</p>
+                {typeof means === "string" ? <p>{means}</p> : means}
               </details>
             )}
             <p className="path-get">
@@ -178,16 +233,26 @@ export function FirstDayPath({
                 </>
               )}
             </p>
-            <div className="path-actions">
-              <a className="path-button primary" href={shown.href}>
-                {words.button}
-              </a>
-              {back !== null && (
-                <button type="button" className="secondary" onClick={() => show(null, true)}>
-                  Back to step {back.number}
-                </button>
-              )}
-            </div>
+            {action !== undefined && (
+              // Keyed by its step, so a form half-filled in one step's card never shows in another's.
+              <div className="path-action" key={`action-${shown.id}`}>
+                {action(`${id}-step`)}
+              </div>
+            )}
+            {(words.button !== undefined || back !== null) && (
+              <div className="path-actions">
+                {words.button !== undefined && (
+                  <a className="path-button primary" href={shown.href}>
+                    {words.button}
+                  </a>
+                )}
+                {back !== null && (
+                  <button type="button" className="secondary" onClick={() => show(null, true)}>
+                    Back to step {back.number}
+                  </button>
+                )}
+              </div>
+            )}
             {(previous !== null || next !== null) && (
               <div className="path-prevnext">
                 {previous !== null && (

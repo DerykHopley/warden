@@ -12,7 +12,7 @@
 // Me.test.tsx's. Each Admin's first day is hidden (the global setup), so Me shows Your modules, and a module shows only
 // once one of its steps is Done from the Team's data (#1358).
 import type { Locator, Page } from "@playwright/test";
-import type { FirstDayBody, ReadInstallationsBody } from "@warden/contracts";
+import type { FirstDayBody, MeBody, ReadInstallationsBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
@@ -30,14 +30,25 @@ import {
 
 const WIDTHS = [390, 1024, 1600] as const;
 
-/** Answers the page's read of its first day as shown (`dismissed: false`), leaving the stored flag as it is. */
+/**
+ * Answers the page's read of its first day as shown (`dismissed: false`), and /api/me's `firstDayShown` with it, so the
+ * shell reads the start the path opens on (#1378), leaving the stored flag as it is.
+ */
 const showFirstDay = (page: Page) =>
-  page.route("**/api/me/first-day", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
-    const body = (await response.json()) as FirstDayBody;
-    await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
-  });
+  Promise.all([
+    page.route("**/api/me/first-day", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = (await response.json()) as FirstDayBody;
+      await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
+    }),
+    page.route("**/api/me", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = (await response.json()) as MeBody;
+      await route.fulfill({ response, json: { ...body, firstDayShown: true } satisfies MeBody });
+    }),
+  ]);
 
 test("Grace, given a Laptop profile, sees the Connect step's two commands for Acme, and no typed-link form (story 4)", async ({
   page,
@@ -51,9 +62,10 @@ test("Grace, given a Laptop profile, sees the Connect step's two commands for Ac
   await page.goto("/me");
   const firstDay = page.getByRole("region", { name: "Your first day" });
 
-  await expect(
-    firstDay.getByRole("heading", { level: 3, name: "Connect your laptop" }),
-  ).toBeVisible();
+  // Acme has a Scan, so her path opens at step 2, linked or not, whose card holds the Connect step (#1378).
+  const card = firstDay.getByRole("region", { name: "Link your laptop" });
+  await expect(card.getByText(/^Step 2 of 2/)).toBeVisible();
+  await expect(card.getByRole("heading", { level: 4, name: "Connect your laptop" })).toBeVisible();
   const origin = new URL(baseURL!).origin;
   await expect(
     firstDay.getByText(`curl -fsSL ${origin}/api/guard-local/install.sh | sh`, { exact: true }),

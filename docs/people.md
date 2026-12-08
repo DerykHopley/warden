@@ -71,6 +71,15 @@ which brings the path back, **Your modules** then shows a card for each module s
 Done once the Team has done it, and "Set up" once they all are. Guard's card has an optional step for the Admin's own
 laptop, which never holds back "Set up".
 
+A Member's and a Lead's first day is a path in the same layout, of two steps (#1378). Step 1, See your Team's Findings,
+opens Findings, and shows done once the Team has a Scan; before that, the card says the Findings show once an Admin or
+a Lead has run the first Scan, and the button still opens Findings. Step 2, Link your laptop, is optional and holds the
+action itself: the form to link their laptop user name, or, with a Laptop profile, the two Guard Local commands. It
+shows done once they have a link, typed or verified. Its "What does this mean?" says what Warden collects about them,
+at the Team's Privacy tier. The path opens at step 1 until the Team has a Scan, then at step 2 until they link;
+`/me#connect-laptop` opens it at step 2. Me's Ask Warden panel waits while it shows, as for an Admin, and "I know my
+way around: show every page" hides it. Their header shows all six pages.
+
 **Who passes, in order:**
 
 1. Someone on the Team creators list (`WARDEN_TEAM_CREATORS`, Clerk user ids) always may.

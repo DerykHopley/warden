@@ -191,8 +191,10 @@ describe("the landing page by Role", () => {
       window.history.replaceState(null, "", "/sso-callback");
       clerk.auth.orgId = "org_a";
       serve({
-        me: () => me("org_a", "member", firstVisit),
+        // A first visit's first day shows (the server's answer), so the shell reads its start.
+        me: () => me("org_a", "member", firstVisit, firstVisit),
         findings: () => json(200, { team: "org_a", findings: [] }),
+        firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
         ...meReads,
       });
       const entries = history.length;
@@ -375,8 +377,8 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     "at /, takes a %s on their first visit to Me without a new history entry, its header link current",
     async (role) => {
       clerk.auth.orgId = "org_a";
-      // A first visit's first day shows, as the server answers it: no first-day row yet. The shell reads an Admin's
-      // start only while /api/me says so, and Me's path opens on that read (#1358).
+      // A first visit's first day shows, as the server answers it: no first-day row yet. The shell reads the start only
+      // while /api/me says so, and Me's path opens on that read (#1358, #1378).
       serve({ me: () => me("org_a", role, true, true), ...meReads, ...startReads });
       const entries = history.length;
       render(<App />);
@@ -421,8 +423,9 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
 
     clerk.auth.orgId = "org_b";
     serve({
-      me: () => me("org_b", "member", true),
+      me: () => me("org_b", "member", true, true),
       members: () => json(200, { members: [] }),
+      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
       ...meReads,
     });
     rerender(<App />);
@@ -454,7 +457,11 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
   it("a page reload on the first visit's Me page, once Me has loaded, stays on Me", async () => {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "member", true), ...meReads });
+    serve({
+      me: () => me("org_a", "member", true, true),
+      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
+      ...meReads,
+    });
     render(<App />);
 
     expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
@@ -484,7 +491,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
    * Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing, unless `more` says
    * otherwise.
    */
-  const openWithFirstDay = (role: "admin" | "lead", path: string, more: Routes = {}) => {
+  const openWithFirstDay = (role: "admin" | "lead" | "member", path: string, more: Routes = {}) => {
     window.history.replaceState(null, "", path);
     clerk.auth.orgId = "org_a";
     serve({
@@ -503,7 +510,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
   };
 
   // The pages the Admin's path has reached (spec #1275, story 5), from `firstDayPath` over the start read; a Member's and
-  // a Lead's header isn't trimmed yet (slice 7).
+  // a Lead's header isn't trimmed yet (slice 7b), though the shell reads their start for Me's path (#1378).
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
     ["a new Team's Admin", "admin", true, {}, NEW_TEAM],
@@ -554,25 +561,30 @@ describe("the header while an Admin's first day shows (#945)", () => {
         ? screen.findByRole("heading", { level: 2, name: "Your first day" })
         : screen.findByRole("button", { name: "Show your first day again" })),
     ).toBeVisible();
-    if (role === "admin" && shown) {
+    if (shown) {
       expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
       await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
     }
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
-    if (role !== "admin" || !shown) expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+    if (!shown) expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
   });
 
   it.each([
     ["an Admin on Me", "admin", "/me", false],
     ["an Admin off Me", "admin", "/people", true],
-    ["a Lead on Me", "lead", "/me", true],
+    // A Member's and a Lead's first day is the path too (#1378).
+    ["a Lead on Me", "lead", "/me", false],
+    ["a Member on Me", "member", "/me", false],
+    ["a Member off Me", "member", "/people", true],
   ] as const)(
     "while the first day shows, offers %s the Ask Warden panel only away from the first-day path",
     async (_, role, path, offered) => {
       openWithFirstDay(role, path);
       render(<App />);
 
-      expect(await header().findByText(role === "admin" ? "Admin" : "Lead")).toBeVisible();
+      expect(
+        await header().findByText({ admin: "Admin", lead: "Lead", member: "Member" }[role]),
+      ).toBeVisible();
       expect(await screen.findByRole("heading", { level: 1 })).toBeVisible();
       if (offered) {
         expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
@@ -790,6 +802,35 @@ describe("the header while an Admin's first day shows (#945)", () => {
         name: /^See your Findings/,
       }),
     ).toBeVisible();
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+  });
+
+  /** The path's step the card shows: the column's button marked as the card's step. */
+  const currentStep = () =>
+    within(screen.getByRole("list", { name: "Your steps" }))
+      .getAllByRole("button")
+      .find((button) => button.getAttribute("aria-current") === "step")?.textContent;
+
+  // A Member's first day is the path too (#1378): the shell reads its start, and Me's path opens on that answer.
+  it("reads a Member's first day's start once on Me: Me's path opens on it at step 2, and the header shows every page", async () => {
+    // A second read would answer nothing started: the path would then open at step 1.
+    const answers = [started(SCANNED), started()];
+    openWithFirstDay("member", "/me", { firstDayStart: () => (answers.shift() ?? started())() });
+    render(<App />);
+
+    expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
+    expect(currentStep()).toBe("Link your laptop (optional)");
+    expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+  });
+
+  it("opens a Member's path at step 1 when the first day's start read is refused (500), the header showing every page", async () => {
+    openWithFirstDay("member", "/me", { firstDayStart: () => json(500, { error: "boom" }) });
+    render(<App />);
+
+    expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
+    expect(currentStep()).toBe("See your Team's Findings");
+    expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
