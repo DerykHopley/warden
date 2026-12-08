@@ -10,6 +10,7 @@ import {
   type FirstDayStop,
 } from "@warden/contracts";
 import { firstDaySteps, type Step, type TeamStart } from "./first-day.ts";
+import { listed } from "./list-words.ts";
 
 /** A page Just show me around names, with what it's for. */
 export type PageNote = { name: string; href: string; words: string };
@@ -339,7 +340,3 @@ const withModule = (modules: Module[], module: Module) =>
   modules.includes(module) ? modules : [...modules, module];
 
 const samePlace = (a: FirstDayPlace, b: FirstDayPlace) => JSON.stringify(a) === JSON.stringify(b);
-
-/** "Guard", "Guard and Vouch", "Guard, Patch and Vouch". */
-const listed = (names: string[]) =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

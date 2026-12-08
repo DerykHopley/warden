@@ -356,18 +356,25 @@ describe("What Warden checked (spec #1275, story 10)", () => {
     expect(rows()).toHaveLength(7);
   };
 
-  it("shows its h2 and one line about the last Scan, under the summary and above Start here, to a Member", async () => {
-    open("/findings", demoFindings, { guardCoverage: coverage(DEMO_SCAN) });
-    const region = await screen.findByRole("region", { name: "What Warden checked" });
+  it("asks for the coverage beside the Findings list, and shows the block with the list, never above it later", async () => {
+    const list = deferred<Response>();
+    const late = deferred<Response>();
+    open("/findings", demoFindings, {
+      findings: () => list.promise,
+      guardCoverage: () => late.promise,
+    });
+    // Both reads start at once: the coverage doesn't wait for the list.
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(1));
+    expect(callsTo("/api/findings")).toHaveLength(1);
 
-    expect(
-      within(region).getByRole("heading", { level: 2, name: "What Warden checked" }),
-    ).toBeInTheDocument();
-    expect(
-      within(region).getByText(
-        "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 0 passed, 3 found something.",
-      ),
-    ).toBeInTheDocument();
+    // The list answers first: the page keeps loading rather than show Start here, which the block would push down.
+    list.resolve(answer());
+    await settle();
+    expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Start here" })).not.toBeInTheDocument();
+
+    late.resolve(coverage(DEMO_SCAN)());
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
     const summary = screen.getByRole("heading", { level: 1 });
     const startHere = screen.getByRole("heading", { level: 2, name: "Start here" });
     expect(summary.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

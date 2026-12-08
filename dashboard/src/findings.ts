@@ -11,6 +11,7 @@ import {
   type RuleCoverage,
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
+import { listed } from "./list-words.ts";
 
 export type FindingsResult =
   /** Every Finding of `team`, the Team the server answered about. */
@@ -59,12 +60,6 @@ const capitalised = (words: string) => words.charAt(0).toUpperCase() + words.sli
 
 /** "1 Repo", "2 Repos". */
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/** "a", "a and b", "a, b and c". */
-function listed(words: readonly string[]): string {
-  if (words.length <= 1) return words.join("");
-  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
-}
 
 /** Found on any Repo. */
 const isFound = (rule: RuleCoverage) => rule.found.length > 0;

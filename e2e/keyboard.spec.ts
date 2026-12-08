@@ -28,8 +28,6 @@ async function open(page: Page, width: number) {
   await page.goto("/findings");
   await expect(page.locator(".findings-table tbody tr")).toHaveCount(7);
   await expect(page.locator(".level-line")).toBeVisible();
-  // What Warden checked (spec #1275) reads on its own: its button joins the Tab order once it answers.
-  await expect(page.getByRole("region", { name: "What Warden checked" })).toBeVisible();
 }
 
 /** What has focus, as a short name: a card's title, a tab's group and word, a row's title, or the tag. */

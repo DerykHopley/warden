@@ -88,6 +88,19 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     [getToken, me.team],
   );
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
+  // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
+  // lands above Start here and the table once they're on screen, moving them under a click or a Tab.
+  const askCoverage = useCallback(
+    (signal: AbortSignal) =>
+      askAboutTeam(
+        () => fetchCoverage(getToken),
+        (result) => (result.kind === "coverage" ? result.team : undefined),
+        me.team,
+        signal,
+      ),
+    [getToken, me.team],
+  );
+  const coverage = useWardenCall<CoverageResult>(askCoverage, onSessionEnded);
   // The Team's Products, once per page load, only to name a Product Asset and link it to Products: until they come, or
   // when they're refused, each Asset shows its ref, with no link, and the page says nothing about it.
   const listProducts = useCallback(
@@ -187,10 +200,12 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           {FINDING_GONE}
         </p>
       )}
-      {list.result === "loading" && <p className="muted">Loading Findings…</p>}
+      {(list.result === "loading" || (findings !== null && coverage.result === "loading")) && (
+        <p className="muted">Loading Findings…</p>
+      )}
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
-      {findings !== null && (
+      {findings !== null && coverage.result !== "loading" && (
         <>
           {me.level !== null && <LevelLine level={me.level} />}
           <h1 className="summary-line">{summaryLine(findings)}</h1>
@@ -199,12 +214,9 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           ) : (
             <FindingsScanLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
           )}
-          <WhatWardenChecked
-            getToken={getToken}
-            team={me.team}
-            products={products}
-            onSessionEnded={onSessionEnded}
-          />
+          {coverage.result.kind === "coverage" && coverage.result.last_scan !== null && (
+            <CheckedBlock scan={coverage.result.last_scan} products={products} />
+          )}
           <TopFive
             findings={topFive(findings)}
             products={products}
@@ -326,33 +338,9 @@ function ScanLine() {
 
 /**
  * What Warden checked (spec #1275, story 10): the Team's last Guard Scan in one line, and its Rules by topic behind a
- * button, for every Role. A pointer, not a notice, as the repos lines are: nothing before the first Guard Scan, while
- * it's asked for, when it can't be read, or for an answer about a Team the person switched away from.
+ * button, for every Role. A pointer, not a notice, as the repos lines are: the page shows nothing before the first Guard
+ * Scan, when it can't be read, or for an answer about a Team the person switched away from.
  */
-function WhatWardenChecked(props: {
-  getToken: PageProps["getToken"];
-  team: string | null;
-  products: readonly Product[] | null;
-  onSessionEnded: PageProps["onSessionEnded"];
-}) {
-  const { getToken, team } = props;
-  const ask = useCallback(
-    (signal: AbortSignal) =>
-      askAboutTeam(
-        () => fetchCoverage(getToken),
-        (result) => (result.kind === "coverage" ? result.team : undefined),
-        team,
-        signal,
-      ),
-    [getToken, team],
-  );
-  const coverage = useWardenCall<CoverageResult>(ask, props.onSessionEnded);
-  if (coverage.result === "loading" || coverage.result.kind !== "coverage") return null;
-  const scan = coverage.result.last_scan;
-  if (scan === null) return null;
-  return <CheckedBlock scan={scan} products={props.products} />;
-}
-
 function CheckedBlock({ scan, products }: { scan: LastScan; products: readonly Product[] | null }) {
   const [open, setOpen] = useState(false);
   return (
