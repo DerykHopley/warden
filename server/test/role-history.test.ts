@@ -38,12 +38,15 @@ beforeAll(async () => {
 afterAll(() => end?.(), 30_000);
 
 describe("0004_team_members", () => {
-  it("refuses a team_members row with a blank user id", async () => {
+  it.each([
+    ["a Role outside the three", { user_id: "user_x", role: "owner" }],
+    ["a blank user id", { user_id: "  ", role: "member" }],
+  ])("refuses a team_members row with %s", async (_name, values) => {
     await expect(
       withTeamAs.warden_app(team, (tx) =>
         tx
           .insertInto("team_members")
-          .values({ team_id: team, user_id: "  ", role: "member" })
+          .values({ team_id: team, ...values } as never)
           .execute(),
       ),
     ).rejects.toThrow(/check constraint/);

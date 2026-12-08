@@ -103,6 +103,17 @@ describe("the Products tables refuse", () => {
       ),
     ).rejects.toThrow(/product_dependencies_pkey/);
   });
+
+  it("a usage outside Usage's values", async () => {
+    await expect(
+      withTeam(A, (tx) =>
+        tx
+          .insertInto("product_dependencies")
+          .values({ ...dependency(A, aProduct, "gradio"), usage: "vendored" as "library" })
+          .execute(),
+      ),
+    ).rejects.toThrow(/product_dependencies_usage_check/);
+  });
 });
 
 it("deleting a Product deletes its dependencies", async () => {

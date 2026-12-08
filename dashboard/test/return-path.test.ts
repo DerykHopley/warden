@@ -66,6 +66,7 @@ describe("safeReturnPath", () => {
     ["a script URL", "javascript:alert(1)"],
     ["an empty string", ""],
     ["nothing kept", null],
+    ["a number", 1],
     ["the Discord callback", "/sso-callback"],
     ["the Discord callback with a query", "/sso-callback?x=1"],
   ])("gives / for %s", (_what, value) => {
