@@ -92,13 +92,64 @@ describe("while Clerk loads", () => {
     clerk.status = "ready";
     rerender(<App />);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
 
+/** The landing page's headline, which only a signed-out visit to `/` shows (#1284). */
+const landingHeadline = () =>
+  screen.queryByRole("heading", { level: 1, name: "Secure agents. Secure business." });
+
+describe("signed out at / (#1284)", () => {
+  it("shows the landing page, not the signed-out overview, and asks the server nothing", () => {
+    render(<App />);
+    expect(landingHeadline()).toBeInTheDocument();
+    for (const name of CARD_NAMES) {
+      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+    }
+    expect(discordButton()).not.toBeInTheDocument();
+    expect(clerk.signInProps).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("its Sign in opens the signed-out overview, whose sign-ins come back to /", () => {
+    render(<App />);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/?sign-in=choose",
+    );
+    cleanup();
+
+    window.history.replaceState(null, "", "/?sign-in=choose");
+    render(<App />);
+    expect(landingHeadline()).not.toBeInTheDocument();
+    expect(cardNames()).toEqual(CARD_NAMES);
+    expect(discordButton()).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+      "href",
+      "/?sign-in=email",
+    );
+  });
+
+  it("its Sign up opens Clerk's sign-in-or-up at /", () => {
+    render(<App />);
+    expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute(
+      "href",
+      "/?sign-in=email",
+    );
+  });
+
+  it("with any of Clerk's __clerk_ keys in the query, is no landing page", () => {
+    window.history.replaceState(null, "", "/?__clerk_db_jwt=x");
+    render(<App />);
+    expect(landingHeadline()).not.toBeInTheDocument();
+    expect(discordButton()).toBeInTheDocument();
+  });
+});
+
 describe("signed out (spec #845, stories 1 and 2)", () => {
-  it.each(["/", "/findings"])(
+  it.each(["/?sign-in=choose", "/findings", "/me"])(
     "at %s, shows the signed-out overview: the four cards in order and the Discord button, not Clerk's sign-in",
     (path) => {
       window.history.replaceState(null, "", path);
@@ -112,6 +163,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   );
 
   it("the email form at /?sign-in=email: the h1 and Clerk's sign-in-or-up, with no cards", () => {
+    window.history.replaceState(null, "", "/?sign-in=choose");
     render(<App />);
     expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
       "href",
@@ -131,7 +183,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   // The return path (#892): the email link and the email form come back to the address the signed-out page opened.
   it.each([
     ["/setup/github?installation_id=1", "/setup/github?installation_id=1&sign-in=email"],
-    ["/", "/?sign-in=email"],
+    ["/?sign-in=choose", "/?sign-in=email"],
   ])("at %s, Sign in with email links to %s", (address, href) => {
     window.history.replaceState(null, "", address);
     render(<App />);
@@ -241,6 +293,8 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     (task) => {
       signIn();
       clerk.sessionTask = task;
+      // Not `/`, whose landing page has a banner of its own.
+      window.history.replaceState(null, "", "/me");
       render(<App />);
       expect(discordButton()).toBeInTheDocument();
       expect(screen.queryByRole("banner")).not.toBeInTheDocument();
@@ -309,7 +363,7 @@ describe("App", () => {
 
     signOut();
     rerender(<App />);
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
   });
 

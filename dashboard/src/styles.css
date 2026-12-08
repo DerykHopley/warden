@@ -947,6 +947,316 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 8px 0 0;
 }
 
+/* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
+   mark, the modules' links and Sign in and Sign up; the hero (the "New" pill, the headline with its second line in
+   --muted, the lede, Scan your repos as the one --accent action and See how it works) beside an example Findings card;
+   then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
+   their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side, the
+   card turned a little, as in the prototype. Every link is a 44px target with the focus ring. */
+.landing {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 16px 32px;
+}
+
+.landing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/* Under 640px the modules' links take their own line under the mark and the account links. */
+.landing-modules {
+  display: flex;
+  order: 3;
+  flex-basis: 100%;
+  border-top: 1px solid var(--line);
+}
+
+.landing-modules a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.landing-modules a:first-child {
+  border-left: 0;
+}
+
+.landing-modules a:hover {
+  color: var(--fg);
+}
+
+.landing-account {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (min-width: 640px) {
+  .landing-modules {
+    order: 0;
+    flex: 1 1 auto;
+    flex-basis: auto;
+    border-top: 0;
+  }
+
+  .landing-modules a {
+    min-height: 60px;
+  }
+
+  .landing-modules a:first-child {
+    border-left: 1px solid var(--line);
+  }
+}
+
+/* A link dressed as the Button: --chip, or --accent for the one main action. */
+.landing-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--chip);
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 0.875rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.landing-button:hover {
+  border-color: var(--muted);
+}
+
+.landing-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.landing-button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
+}
+
+.landing a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.landing-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+  padding: 32px 0 40px;
+}
+
+.landing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.landing-pill b {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.landing-headline {
+  margin: 24px 0 20px;
+  font-weight: 500;
+  font-size: clamp(2.5rem, 7vw, 5.25rem);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.landing-headline-second {
+  display: block;
+  color: var(--muted);
+}
+
+.landing-lede {
+  max-width: 520px;
+  margin: 0 0 32px;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+
+.landing-example {
+  min-width: 0;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.landing-example h2 {
+  margin: 0 0 4px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.375rem;
+}
+
+.landing-example-sub {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.landing-example ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-example li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.8125rem;
+}
+
+.landing-example-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.landing-example code {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.landing-example-fixed {
+  margin: 12px 0 0;
+  color: var(--ok);
+  font-size: 0.75rem;
+}
+
+@media (min-width: 1100px) {
+  .landing-hero {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    padding: 56px 0 64px;
+  }
+
+  .landing-example {
+    transform: perspective(1200px) rotateY(-10deg) rotateX(4deg);
+  }
+}
+
+.landing-totals dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-totals dl > div {
+  padding: 36px 16px;
+  border-left: 1px solid var(--line);
+  text-align: center;
+}
+
+.landing-totals dl > div:nth-child(odd) {
+  border-left: 0;
+}
+
+.landing-totals dl > div:nth-child(n + 3) {
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 640px) {
+  .landing-totals dl {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .landing-totals dl > div:nth-child(odd) {
+    border-left: 1px solid var(--line);
+  }
+
+  .landing-totals dl > div:first-child {
+    border-left: 0;
+  }
+
+  .landing-totals dl > div:nth-child(n + 3) {
+    border-top: 0;
+  }
+}
+
+.landing-totals dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.landing-totals dd {
+  margin: 8px 0 0;
+  font-family: var(--font-head);
+  font-size: 2.5rem;
+}
+
+.landing-totals-line {
+  margin: 0;
+  padding: 16px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
 /* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
    each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
    A refused revoke's line sits under Revoke in the row message's quiet box. */

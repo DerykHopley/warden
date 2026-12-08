@@ -41,6 +41,7 @@ import {
   SSO_CALLBACK_PATH,
   SSOCallbackPage,
 } from "./SignedOutOverview.tsx";
+import { SignedOutLanding, showsSignedOutLanding } from "./SignedOutLanding.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
@@ -118,10 +119,11 @@ function ClerkLoadFailed() {
 
 /**
  * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
- * own address or an invitation's link; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in
- * strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up
- * must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened at, worked
- * out then for the same reason.
+ * own address or an invitation's link; the landing page at `/` itself (#1284), unless a session just ended, whose
+ * notice is sign-in's; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in strips
+ * `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up must
+ * keep its form. The return path, where either sign-in comes back to (#892), is the address it opened at, worked out
+ * then for the same reason.
  */
 function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
   const [shown] = useState(() =>
@@ -129,13 +131,16 @@ function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
       ? "callback"
       : opensEmailForm(location.search)
         ? "email"
-        : "overview",
+        : !sessionEnded && showsSignedOutLanding(currentPath(), location.search)
+          ? "landing"
+          : "overview",
   );
   const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
   if (shown === "callback") return <SSOCallbackPage />;
   if (shown === "email") {
     return <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} />;
   }
+  if (shown === "landing") return <SignedOutLanding />;
   return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;
 }
 
