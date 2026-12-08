@@ -1037,10 +1037,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* Under 640px the modules' links take their own line under the mark and the account links. */
+/* Under 640px the modules' links take their own line under the mark and the account links. The bar holds Sign in and
+   Sign up twice, before the modules' links and after them, and shows the copy in its place on screen, so Tab follows
+   the screen (#1291); `order` would move them on screen alone. */
 .landing-modules {
   display: flex;
-  order: 3;
   flex-basis: 100%;
   border-top: 1px solid var(--line);
 }
@@ -1073,9 +1074,20 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-left: auto;
 }
 
+.landing-account.from-640 {
+  display: none;
+}
+
 @media (min-width: 640px) {
+  .landing-account.under-640 {
+    display: none;
+  }
+
+  .landing-account.from-640 {
+    display: flex;
+  }
+
   .landing-modules {
-    order: 0;
     flex: 1 1 auto;
     flex-basis: auto;
     border-top: 0;

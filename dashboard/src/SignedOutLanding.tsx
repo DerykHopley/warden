@@ -102,6 +102,24 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
   return !keys.some((key) => key === "sign-in" || key.startsWith("__clerk_"));
 }
 
+/**
+ * Sign in and Sign up, in the bar. The bar holds them twice, one copy shown at a time (styles.css), so Tab meets them in
+ * their place on screen (#1291): before the module links under 640px, where those take a line of their own under them,
+ * and after them from 640px, where they sit at the bar's end. CSS `order` would move them on screen but not in Tab.
+ */
+function AccountLinks({ shown }: { shown: "under-640" | "from-640" }) {
+  return (
+    <div className={`landing-account ${shown}`}>
+      <a className="landing-button" href={SIGN_IN_CHOICE}>
+        Sign in
+      </a>
+      <a className="landing-button" href={EMAIL_SIGN_IN}>
+        Sign up
+      </a>
+    </div>
+  );
+}
+
 export function SignedOutLanding() {
   // The page shows after Clerk loads, so the browser's own jump to `/#patch` (a shared link, a reload) found nothing.
   useLandOnAnchor(true, findModuleSection);
@@ -123,6 +141,7 @@ export function SignedOutLanding() {
           </svg>
           Warden
         </span>
+        <AccountLinks shown="under-640" />
         <nav className="landing-modules" aria-label="Warden">
           {MODULES.map(({ id, name }) => (
             <a key={id} href={`#${id}`}>
@@ -130,14 +149,7 @@ export function SignedOutLanding() {
             </a>
           ))}
         </nav>
-        <div className="landing-account">
-          <a className="landing-button" href={SIGN_IN_CHOICE}>
-            Sign in
-          </a>
-          <a className="landing-button" href={EMAIL_SIGN_IN}>
-            Sign up
-          </a>
-        </div>
+        <AccountLinks shown="from-640" />
       </header>
       <main>
         <section className="landing-hero">
