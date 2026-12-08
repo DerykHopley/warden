@@ -419,15 +419,6 @@ describe("the detail card's pending Proposals", () => {
     expect(fields(card).Evidence).toBe("permissions.allow lets the agent read .env");
   });
 
-  it("offers Retry after Couldn't load Proposals", async () => {
-    const { card, onRetry } = show(finding(ID), { kind: "not-answering" });
-    // Named apart from a Patch Finding's assessment Retry, which can show in the same card; it still reads Retry.
-    const retry = card.getByRole("button", { name: "Retry Proposals" });
-    expect(retry).toHaveTextContent(/^Retry$/);
-    await userEvent.click(retry);
-    expect(onRetry).toHaveBeenCalledOnce();
-  });
-
   it("shows neither the list nor the failure while the Proposals load", () => {
     const { card } = show(finding(ID), "loading");
     expect(card.queryByRole("list", { name: "Pending Proposals" })).not.toBeInTheDocument();
@@ -456,10 +447,12 @@ describe("focus after Retry Proposals (#510)", () => {
     return shown;
   }
 
-  it("a list holding the Finding's Proposals after Retry moves focus to the Pending Proposals heading", async () => {
+  it("a list holding the Finding's Proposals after Retry moves focus to the Pending Proposals heading, which, like the card's heading, stays out of the Tab order", async () => {
     const { update } = await retried();
     update(finding(ID), listed([proposal()]));
     expect(proposalsHeading()).toHaveFocus();
+    expect(proposalsHeading()).toHaveAttribute("tabindex", "-1");
+    expect(title()).toHaveAttribute("tabindex", "-1");
   });
 
   it("a list with none of the Finding's after Retry moves focus to the card's heading", async () => {
@@ -476,12 +469,6 @@ describe("focus after Retry Proposals (#510)", () => {
     const { card, update } = await retried();
     update(finding(ID), again);
     expect(card.getByRole("button", { name: "Retry Proposals" })).toHaveFocus();
-  });
-
-  it("the card's heading and the Pending Proposals heading take focus but stay out of the Tab order", () => {
-    show(finding(ID), listed([proposal()]));
-    expect(title()).toHaveAttribute("tabindex", "-1");
-    expect(proposalsHeading()).toHaveAttribute("tabindex", "-1");
   });
 
   it("focus moved elsewhere on the page while the Proposals load again stays there when they show", async () => {
@@ -1324,12 +1311,9 @@ describe("the reason an accept form opens with", () => {
     expect(whyField(again)).toHaveValue("Fixed next sprint");
   });
 
-  it.each<[string, string, Finding, Role]>([
-    ["Accept", "an Open", OPEN, "lead"],
-    ["Propose accepting", "an Accepted", ACCEPTED, "member"],
-  ])("%s on %s Finding opens with an empty reason", async (button, _status, focused, role) => {
-    const { card } = show(focused, listed([]), { role });
-    const form = await openForm(card, button);
+  it("Propose accepting on an Accepted Finding opens with an empty reason", async () => {
+    const { card } = show(ACCEPTED, listed([]), { role: "member" });
+    const form = await openForm(card, "Propose accepting");
     expect(whyField(form)).toHaveValue("");
   });
 

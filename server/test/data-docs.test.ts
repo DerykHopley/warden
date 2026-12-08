@@ -61,6 +61,13 @@ describe("docs/data.md", () => {
     expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
   });
 
+  it("has a Roles row naming the Device request's leave step, and the kept Admin's Devices deleted (#1160, #1165)", () => {
+    const roles = row("Cloud SQL: Roles and Role history");
+    expect(roles).toMatch(/Removing a Role row[^|]*Device request \(#1160\)/);
+    expect(roles).toMatch(/kept Admin's Devices are deleted[^|]*Fixed[^|]*#1165/);
+    expect(row("Cloud SQL: Devices")).toContain("#1165");
+  });
+
   it("has a Laptop profiles row, its Application key sealed and sent only to Company devices, deleted with the Team (#807, #1093)", () => {
     const profiles = row("Cloud SQL: Laptop profiles");
     for (const said of [

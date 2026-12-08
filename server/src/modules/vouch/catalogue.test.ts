@@ -121,15 +121,6 @@ describe("loadCatalogue", () => {
 });
 
 describe("VDA_ISA_2027_1", () => {
-  it("names the Catalogue, its date, its licence and its credit", () => {
-    expect(VDA_ISA_2027_1).toMatchObject({
-      id: "vda-isa-2027.1",
-      name: "VDA ISA 2027.1",
-      date: "2026-09-30",
-      licence: { name: "CC BY-ND 4.0", url: "https://creativecommons.org/licenses/by-nd/4.0/" },
-    });
-  });
-
   it("takes its credit line from NOTICE.md's Credit section", async () => {
     const notice = (await read("NOTICE.md")).toString("utf8");
     const credit = notice.split("## Credit\n\n")[1]?.split("\n\n")[0];

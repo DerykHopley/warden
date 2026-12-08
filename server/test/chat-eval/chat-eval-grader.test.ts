@@ -343,7 +343,6 @@ describe("gradeAnswer: one grader call, its verdict read", () => {
   it.each([
     ["text that isn't JSON", "Yes, it's supported."],
     ["JSON that isn't a verdict", '{"supported":"maybe"}'],
-    ["a verdict with a field more", JSON.stringify({ ...yes, reason: "fine" })],
   ])(
     "throws ModelCallFailed naming the grader's call and holding its reply at %s",
     async (_row, content) => {

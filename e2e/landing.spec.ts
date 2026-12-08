@@ -45,6 +45,15 @@ const landing = (page: Page, id: string) =>
     };
   }, id);
 
+/**
+ * A mark on the page's document, and whether it's still there: still there after a navigation means the page never
+ * loaded again (an anchor jump); gone means it did.
+ */
+const markDocument = (page: Page) =>
+  page.evaluate(() => ((window as unknown as { __sameLoad?: true }).__sameLoad = true));
+const sameDocument = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __sameLoad?: true }).__sameLoad === true);
+
 /** The params of each `sso` call the page made, in order. */
 const ssoCalls = (page: Page) =>
   page.evaluate(
@@ -110,8 +119,7 @@ test(
       for (const { name, id } of clicks) {
         await page.goto("/");
         await expect(headline(page)).toBeVisible();
-        // A mark on this document: still there after the click means the page never loaded again.
-        await page.evaluate(() => ((window as unknown as { __sameLoad?: true }).__sameLoad = true));
+        await markDocument(page);
         await page.getByRole("link", { name, exact: true }).click();
 
         await expect(page).toHaveURL(new RegExp(`/#${id}$`));
@@ -123,9 +131,7 @@ test(
         expect(where.headingClearsBar, what).toBe(true);
         expect(where.headingInWindow, what).toBe(true);
 
-        expect(
-          await page.evaluate(() => (window as unknown as { __sameLoad?: true }).__sameLoad),
-        ).toBe(true);
+        expect(await sameDocument(page), `${name} at ${width}px loaded the page`).toBe(true);
         await expect(headline(page)).toHaveCount(1);
       }
     }
@@ -157,19 +163,56 @@ test(
 );
 
 test(
+  "under 640px the module links stay 44px targets when the bar sits at a fractional y, where Firefox rounds a 44px box under 44",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    // #1309, as #1305 on the buttons: Firefox measures a 44px box at a third of a pixel down as 43.999996px. The bar sits
+    // at a whole pixel today, so the test moves the page down by each fraction first.
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+    const modules = page.getByRole("navigation", { name: "Warden", exact: true }).getByRole("link");
+    for (const offset of ["0.01px", "0.3333px", "0.5px", "0.6667px"]) {
+      await page.evaluate((offset) => {
+        document.body.style.paddingTop = offset;
+      }, offset);
+      await expectTargets(await modules.all());
+    }
+  },
+);
+
+test(
   "opened at a section's address (a shared link, a reload after a jump), the landing page lands on that section",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 390, height: 900 });
-    for (const { id, heading } of MODULES) {
-      await page.goto(`/#${id}`);
+    const landsOn = async (id: string, how: string) => {
+      const { heading } = MODULES.find((module) => module.id === id)!;
       await expect(page.getByRole("heading", { level: 2, name: heading })).toBeInViewport();
       const where = await landing(page, id);
-      expect(where.sectionTop === 0 || where.atBottom, `${id}: ${JSON.stringify(where)}`).toBe(
+      expect(where.sectionTop === 0 || where.atBottom, `${how}: ${JSON.stringify(where)}`).toBe(
         true,
       );
+      // A real load each time: a `goto` to an address that differs from the last only by its anchor is a jump instead.
+      expect(await sameDocument(page), `${how} loaded the page`).toBe(false);
+    };
+
+    // A shared link: each section's address opened in a fresh load, from a blank page.
+    for (const { id } of MODULES) {
+      await page.goto("about:blank");
+      await markDocument(page);
+      await page.goto(`/#${id}`);
+      await landsOn(id, `a shared link to #${id}`);
     }
+
+    // A reload after a jump: Patch in the nav, then the page reloaded at /#patch.
+    await page.goto("/");
+    await page.getByRole("link", { name: "Patch", exact: true }).click();
+    await expect(page).toHaveURL(/\/#patch$/);
+    await markDocument(page);
+    await page.reload();
+    await landsOn("patch", "a reload at #patch");
   },
 );
 

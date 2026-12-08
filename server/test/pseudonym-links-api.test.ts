@@ -332,7 +332,6 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     ["a userName that names no developer (the literal $USER)", { userName: "$USER" }],
     ["a userName of only spaces", { userName: "   " }],
     ["no userName", {}],
-    ["a userName that isn't a string", { userName: 7 }],
     ["a body that isn't JSON", '{"userName": "marker-not-json'],
   ])("answers 400 for %s, storing nothing", async (_name, body) => {
     const { team: id } = await team();

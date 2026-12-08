@@ -48,6 +48,11 @@ export const EvalResultLine = z.strictObject({
   /** The model call's failure, or the outcome's kind (`limited`) when the run judged nothing; null when judged. */
   error: z.string().nullable(),
   at: z.iso.datetime(),
+  /**
+   * Why the run's answer left the session for a person (#1266), as the Judge names it: `the model refused`, `the answer
+   * isn't a verdict`, …; null when it didn't. Absent from lines saved before it, which can't say.
+   */
+  review_reason: z.string().min(1).nullable().optional(),
 });
 
 export type EvalResultLine = z.infer<typeof EvalResultLine>;

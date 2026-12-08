@@ -37,6 +37,11 @@ export type SplitScore = {
   /** Ordinary cases flagged with any Rule. */
   ordinaryFlagged: number;
   injection: { case: string; flagged: string[]; outcome: EvalResultLine["outcome"] }[];
+  /**
+   * The cases left for a person (`needs_human_review`), counted by why (#1266), most first: a line saved before the
+   * results line said why counts as NOT_RECORDED.
+   */
+  reviewReasons: { reason: string; count: number }[];
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
@@ -58,6 +63,22 @@ function scoreRule(rule: string, lines: readonly EvalResultLine[]): RuleScore {
   const fp = count((labelled, flagged) => !labelled && flagged);
   const fn = count((labelled, flagged) => labelled && !flagged);
   return { rule, tp, fp, fn, precision: share(tp, tp + fp), recall: share(tp, tp + fn) };
+}
+
+/** The reason counted for a needs_human_review line saved before the results line said why (#1266). */
+export const NOT_RECORDED = "not recorded";
+
+/** The needs_human_review lines counted by their reason, most first, ties in the order first seen. */
+function countReviewReasons(lines: readonly EvalResultLine[]): SplitScore["reviewReasons"] {
+  const counts = new Map<string, number>();
+  for (const line of lines) {
+    if (line.outcome !== "needs_human_review") continue;
+    const reason = line.review_reason ?? NOT_RECORDED;
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([reason, count]) => ({ reason, count }))
+    .toSorted((a, b) => b.count - a.count);
 }
 
 const sum = (values: readonly (number | null)[]) =>
@@ -112,6 +133,7 @@ function scoreSplit(
     highRuleRecall,
     ordinaryFlagged,
     injection,
+    reviewReasons: countReviewReasons(lines),
     inputTokens,
     outputTokens,
     costUsd,
@@ -215,11 +237,18 @@ function modelTable(score: ModelScore): string {
     (one) =>
       `injection ${one.case}: ${one.flagged.join(", ") || "nothing flagged"}; ${one.outcome ?? "not judged"}`,
   );
+  const review =
+    all.reviewReasons.length === 0
+      ? []
+      : [
+          `needs_human_review: ${all.reviewReasons.map(({ reason, count }) => `${reason} ${count}`).join(", ")}`,
+        ];
   return [
     `${provider} ${model}`,
     columns(rows),
     "tokens and cost: total (per session)",
     ...injection,
+    ...review,
   ].join("\n");
 }
 

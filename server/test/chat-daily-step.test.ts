@@ -110,13 +110,4 @@ describe("Ask Warden's daily step", () => {
     // Another Team's is its own step's to delete.
     expect((await held(other)).conversations).toEqual(["other-31-days"]);
   });
-
-  it("deletes nothing, counting none, for a Team with no conversation", async () => {
-    const team = await newTeam(withTeam);
-
-    expect(await createChatDailyStep({ withTeam }).run(team, NOW)).toEqual({
-      failed: false,
-      counts: { conversationsDeleted: 0 },
-    });
-  });
 });

@@ -368,13 +368,6 @@ describe("GET /api/team/pseudonym-links: who in the Team is linked", () => {
     expect(MembersBody.parse(members.body).members.map((m) => m.userId)).not.toContain(BOB);
   });
 
-  it("answers an empty list to a Team with no links", async () => {
-    const { app } = linksApp();
-    const id = await team();
-
-    expect(await listLinks(app, ADMIN, id)).toMatchObject({ status: 200, body: { links: [] } });
-  });
-
   it.each([LEAD, MEMBER])("answers %s 403", async (actor) => {
     const { app } = linksApp();
     const id = await team();

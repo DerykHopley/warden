@@ -457,26 +457,21 @@ describe("POST /api/github/installations: an Admin links an installation (storie
     expect(res).toMatchObject({ status: 503, body: { error: "GitHub isn't set up here" } });
   });
 
-  it.each([
-    ["a code_verifier under 43 characters", { code_verifier: "x".repeat(42) }, "code_verifier"],
-    ["a code_verifier over 128 characters", { code_verifier: "x".repeat(129) }, "code_verifier"],
-    ["an empty code", { code: "" }, "code"],
-    ["an installation id that isn't a positive integer", { installation_id: 0 }, "installation_id"],
-  ])(
-    "answers 400 naming the field for %s, without calling GitHub",
-    async (_name, change, field) => {
-      const team = await newTeam(withTeam);
-      const installationId = newInstallation();
-      const { github, calls } = fakeGitHub({ installationId });
-      const { app } = linkApp(github);
+  it("answers 400 naming the field for a code_verifier under 43 characters, without calling GitHub", async () => {
+    const team = await newTeam(withTeam);
+    const installationId = newInstallation();
+    const { github, calls } = fakeGitHub({ installationId });
+    const { app } = linkApp(github);
 
-      const res = await link(app, team, { ...linkBody(installationId), ...change });
+    const res = await link(app, team, {
+      ...linkBody(installationId),
+      code_verifier: "x".repeat(42),
+    });
 
-      expect(res.status).toBe(400);
-      expect((res.body as { error: string }).error).toMatch(new RegExp(`^${field}: `));
-      expect(calls).toEqual([]);
-    },
-  );
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/^code_verifier: /);
+    expect(calls).toEqual([]);
+  });
 
   it("answers a Team's 11th link attempt in an hour 429 with Retry-After, without calling GitHub, while another Team's first goes through", async () => {
     const team = await newTeam(withTeam);

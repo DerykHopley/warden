@@ -212,5 +212,37 @@ jobs:
       - name: Container guards, run outside the container
         # The in-container script refuses here without calling systemctl; the container-only tests panic here.
         run: tests/outside-container.sh
+      # The upgrade test's last release comes from a cache, so the release page's download count isn't mostly CI
+      # (#1352). Its key is the tag and archive SHA-256 container-test.sh pins, so moving the pin to a new release
+      # starts a new entry. The script checks a cached archive against the pin as strictly as a download.
+      - name: The last release the upgrade test installs (container-test.sh's pin)
+        id: last-release
+        run: |
+          tag=$(sed -n 's/^last_release_tag=//p' scripts/container-test.sh)
+          sha256=$(sed -n 's/^last_release_sha256=\([0-9a-f]\{64\}\)$/\1/p' scripts/container-test.sh)
+          if [[ -z $tag || -z $sha256 ]]; then
+            echo "container-test.sh pins no last_release_tag or last_release_sha256 this step can read" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >>"$GITHUB_OUTPUT"
+      - name: The last release's archive, from the cache
+        id: last-release-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/guard-local-last-release
+          key: guard-local-last-release-${{ steps.last-release.outputs.tag }}-${{ steps.last-release.outputs.sha256 }}
       - name: Container tests (podman, systemd user manager)
+        id: container-tests
+        env:
+          # On a miss, the script downloads the archive and copies it here only once it matches the pinned SHA-256.
+          GUARD_LOCAL_LAST_RELEASE_CACHE: ${{ runner.temp }}/guard-local-last-release
         run: scripts/container-test.sh
+      - name: Save the last release's archive to the cache
+        # On a miss, even when the container tests failed after the archive passed its check: the next run needn't
+        # download it again. With nothing in the folder (the download or its check failed), it only warns.
+        if: ${{ !cancelled() && steps.container-tests.outcome != 'skipped' && steps.last-release-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/guard-local-last-release
+          key: ${{ steps.last-release-cache.outputs.cache-primary-key }}

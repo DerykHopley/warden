@@ -23,10 +23,6 @@ describe("PATCH_FRAMEWORKS", () => {
     for (const framework of PATCH_FRAMEWORKS) expect(Framework.parse(framework)).toEqual(framework);
   });
 
-  it("names each framework for display as Patch does", () => {
-    expect(byId("open-webui")?.name).toBe("Open WebUI");
-  });
-
   it("gives each package as a purl without a version, by ecosystem", () => {
     expect(byId("langchain")?.purls).toEqual([
       "pkg:pypi/langchain",

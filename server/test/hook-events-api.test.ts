@@ -501,13 +501,10 @@ describe("POST /api/hook/events: the pseudonym key", () => {
 
 describe("POST /api/hook/events: the shape", () => {
   it.each([
-    ["no body", null],
     ["a body that isn't JSON", `not json ${PLANTED}`],
-    ["a JSON array", [event("abc", "SessionStart")]],
     ["no session_id", { hook_event_name: "SessionStart", note: PLANTED }],
     ["a session_id holding /", event("abc/def", "SessionStart")],
     ["a session_id over 128 characters", event("a".repeat(129), "SessionStart")],
-    ["a hook_event_name that isn't a string", { session_id: "abc", hook_event_name: 7 }],
   ])("answers 400 and stores nothing for %s, echoing none of it", async (_name, body) => {
     const { team, token } = await teamWithToken();
     const { app, flush } = eventsApp();

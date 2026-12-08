@@ -64,7 +64,11 @@ const MODULES = [
   },
 ] as const;
 
-/** The module section an address's anchor names (`/#patch`), or null for any other anchor. */
+/**
+ * The module section an address's anchor names (`/#patch`), or null for any other anchor. The headings' own ids
+ * (`guard-heading`) are there for the sections' names, not as addresses: nothing links to them, so they don't land
+ * (Firefox's own late jump may still reach one; #1309).
+ */
 function findModuleSection(anchor: string): HTMLElement | null {
   return MODULES.some(({ id }) => id === anchor) ? document.getElementById(anchor) : null;
 }
