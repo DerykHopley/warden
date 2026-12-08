@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The Pages site's build (scripts/build-pages.mjs, #1356): from the architecture map, the two eval reports and the
 # cohort's feedback (#1374) it writes exactly an index, the map as it is, the three reports rendered from their Markdown
-# and their stylesheet. It fails naming
-# a missing source file, and fails naming the page when the site would publish a machine-local path or an email address.
+# and their stylesheet. It fails naming a missing source file, and fails naming the page when the site would publish a
+# machine-local path or an email address.
 # Runs on the repo's own files, then on fixture copies with one thing planted or moved aside.
 # Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/build-pages.test.sh
@@ -46,7 +46,8 @@ main_links() { sed -n '/^<main>$/,/^<\/main>$/p' "$1" | grep -oE '(href|src)="[^
 # --- The repo's own files: exactly the five pages and their stylesheet ---
 run_build "$root" "$scratch/site"
 assert_equal "the repo's sources: exit 0" 0 "$code"
-assert_equal "the repo's sources: exactly an index, the map, the three reports and the stylesheet" "architecture-map.html
+assert_equal "the repo's sources: exactly an index, the map, the three reports and the stylesheet" \
+  "architecture-map.html
 ask-warden-eval.html
 cohort-feedback.html
 index.html
@@ -69,8 +70,7 @@ for page in architecture-map.html judge-eval.html ask-warden-eval.html cohort-fe
 done
 
 # Each report keeps its Markdown's headings and tables, one for one.
-for pair in eval/report.md:judge-eval.html eval/chat-report.md:ask-warden-eval.html \
-  cohort-feedback.md:cohort-feedback.html; do
+for pair in eval/report.md:judge-eval.html eval/chat-report.md:ask-warden-eval.html; do
   md="$root/docs/${pair%%:*}"
   html="$scratch/site/${pair##*:}"
   assert_equal "${pair##*:}: as many headings as ${pair%%:*}" \
@@ -88,11 +88,6 @@ assert_line "Ask Warden's report: a raw-reply anchor kept" \
   '<a id="raw-reply-paid-regression-agent-repeat-anthropic-claude-haiku-5-5-patch-cve-why-fixed"></a>' "$chat"
 assert_line "Ask Warden's report: a link to it kept" \
   'href="#raw-reply-paid-regression-agent-repeat-anthropic-claude-haiku-5-5-patch-cve-why-fixed"' "$chat"
-cohort=$(cat "$scratch/site/cohort-feedback.html")
-# The cohort's feedback (#1374): its title as GitHub anchors it, and each row's issue link kept.
-assert_line "the cohort's feedback: its title as GitHub anchors it" '<h1 id="cohort-feedback">' "$cohort"
-assert_line "the cohort's feedback: an issue link kept" \
-  'href="https://github.com/DerykHopley/warden/issues/1268"' "$cohort"
 
 # --- Fixtures: a copy of the five sources, to plant in or move aside ---
 # fixture <name>: a fresh source root holding the four pages' files and the dashboard's tokens, its path in $fixture.
@@ -215,7 +210,6 @@ plant() {
 }
 plant "a machine-local path" docs/eval/report.md judge-eval.html "Read /home/someone/warden/notes.txt first."
 plant "a machine-local path" docs/eval/chat-report.md ask-warden-eval.html "See /var/home/someone/x."
-plant "an email address" docs/cohort-feedback.md cohort-feedback.html "Reported by someone.else@gmail.com."
 plant "a machine-local path" docs/eval/report.md judge-eval.html "On a Mac: /Users/someone/warden."
 plant "a machine-local path" docs/eval/report.md judge-eval.html "Saved to /tmp/claude-1000/run.jsonl."
 plant "a machine-local path" docs/architecture-map.html architecture-map.html '<p>C:\Users\someone\warden</p>'

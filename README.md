@@ -72,8 +72,7 @@ The architecture map, the two eval reports and the cohort's feedback are also pu
   one zoomable map, with the main flows. Its file is [docs/architecture-map.html](docs/architecture-map.html) (GitHub
   shows HTML as source).
 - [Warden's site](https://derykhopley.github.io/warden/): the map, the eval reports and the cohort's feedback as
-  web pages, built by
-  `scripts/build-pages.mjs` on each change to them on `main`.
+  web pages, built by `scripts/build-pages.mjs` on each change to them on `main`.
 
 **Also**
 

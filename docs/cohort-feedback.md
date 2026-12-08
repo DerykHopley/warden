@@ -2,21 +2,20 @@
 
 What the first real users of Warden (a cohort on the live app) reported, and what Warden changed for each report.
 There's one row for each GitHub issue labelled
-[`cohort-feedback`](https://github.com/DerykHopley/warden/issues?q=label%3Acohort-feedback), open or closed: 17 as of
-2026-12-08.
+[`cohort-feedback`](https://github.com/DerykHopley/warden/issues?q=label%3Acohort-feedback), open or closed.
 
 The repo is public, so this page names no one: no person, GitHub account, repo, Team or company. Each report is
 described by what happened, in Warden's own words ([GLOSSARY.md](../GLOSSARY.md)), never by who said it.
 
 ## States
 
-| State | Meaning | Rows |
-| --- | --- | --- |
-| Fixed and confirmed | The change is live, and the person who reported it tried it on live and it worked. | 2 |
-| Fixed | The change is merged into `main` and released. | 6 |
-| Being built | The change is part of work under way: a spec's integration branch, or an open PR. | 4 |
-| Planned | The change is written up as a ticket, ready to build, and not started. | 0 |
-| Idea | Kept in the idea pool (the `Next` milestone): not planned yet. | 5 |
+| State | Meaning |
+| --- | --- |
+| Fixed and confirmed | The change is live, and the person who reported it tried it on live and it worked. |
+| Fixed | The change is merged into `main` and released. |
+| Being built | The change is part of work under way: a spec's integration branch, or an open PR. |
+| Planned | The change is written up as a ticket, ready to build, and not started. |
+| Idea | Kept in the idea pool (the `Next` milestone): not planned yet. |
 
 ## The feedback
 

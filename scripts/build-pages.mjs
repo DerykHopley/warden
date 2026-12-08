@@ -1,10 +1,10 @@
 // The GitHub Pages site (#1356): an index, the architecture map as it is, and the Judge's and Ask Warden's eval reports
 // and the cohort's feedback (#1374) rendered from their Markdown, so the pages stay current with no second copy in the
-// repo. The site is public, so a
-// report's raw HTML is shown as text (bar its own <a id> anchors), a link or image to anything but http, https, mailto,
-// an anchor or a relative path is shown as its text, and the build checks every file it wrote and fails, naming the
-// page, on a machine-local path or an email address; it never prints the value. A missing source fails it too, naming
-// the file, and nothing is written. Its stylesheet takes Warden's tokens from the dashboard's, light and dark.
+// repo. The site is public, so a report's raw HTML is shown as text (bar its own <a id> anchors), a link or image to
+// anything but http, https, mailto, an anchor or a relative path is shown as its text, and the build checks every file
+// it wrote and fails, naming the page, on a machine-local path or an email address; it never prints the value. A
+// missing source fails it too, naming the file, and nothing is written. Its stylesheet takes Warden's tokens from the
+// dashboard's, light and dark.
 //
 // Usage: node scripts/build-pages.mjs [--root <repo root>] <out dir>
 // The out dir must not exist yet, or be empty. The Pages workflow (.github/workflows/pages.yml) uploads it.
