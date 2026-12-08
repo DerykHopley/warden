@@ -26,9 +26,23 @@ describe("the Default Pack", () => {
     ]);
   });
 
+  it("gives every Rule a topic, grouping them as spec #1275 does: secrets, agent permissions, agent tools", () => {
+    expect(Object.fromEntries(DEFAULT_PACK.map((rule) => [rule.ruleId, rule.topic]))).toEqual({
+      "guard/secret-in-repo": "secrets",
+      "guard/secret-in-agent-settings": "secrets",
+      "guard/agent-can-read-env": "agent_permissions",
+      "guard/blanket-bash-allow": "agent_permissions",
+      "guard/permission-skip": "agent_permissions",
+      "guard/no-runtime-guard": "agent_permissions",
+      "guard/mcp-server-unpinned": "agent_tools",
+      "guard/unapproved-ai-tool": "agent_tools",
+    });
+  });
+
   it("gives the other-AI-tool Rule its Severity, title and fix", () => {
     expect(packRule("guard/unapproved-ai-tool")).toEqual({
       ruleId: "guard/unapproved-ai-tool",
+      topic: "agent_tools",
       severity: "medium",
       title: "Another AI tool's config is in the repo",
       fix: "Remove the tool's config, or accept the Finding if your Team approves the tool.",
@@ -38,6 +52,7 @@ describe("the Default Pack", () => {
   it("gives the MCP server Rule its Severity, title and fix", () => {
     expect(packRule("guard/mcp-server-unpinned")).toEqual({
       ruleId: "guard/mcp-server-unpinned",
+      topic: "agent_tools",
       severity: "medium",
       title: "An MCP server runs without a pinned version",
       fix: "Pin each MCP server to an exact version: a package's x.y.z, or an image's digest or version tag.",
@@ -47,12 +62,14 @@ describe("the Default Pack", () => {
   it("gives the whole-repo agent-config Rules their Severity, title and fix", () => {
     expect(packRule("guard/agent-can-read-env")).toEqual({
       ruleId: "guard/agent-can-read-env",
+      topic: "agent_permissions",
       severity: "high",
       title: "The agent can read .env files",
       fix: "Add Read(./.env) and Read(./.env.*) to permissions.deny in .claude/settings.json.",
     });
     expect(packRule("guard/no-runtime-guard")).toEqual({
       ruleId: "guard/no-runtime-guard",
+      topic: "agent_permissions",
       severity: "medium",
       title: "Nothing checks the agent's tool calls",
       fix: "Add permissions.deny rules for secret files and a PreToolUse guard hook to .claude/settings.json.",
@@ -62,12 +79,14 @@ describe("the Default Pack", () => {
   it("gives the agent-config Rules their Severity, title and fix", () => {
     expect(packRule("guard/blanket-bash-allow")).toEqual({
       ruleId: "guard/blanket-bash-allow",
+      topic: "agent_permissions",
       severity: "high",
       title: "A broad Bash allow gets round the agent's deny rules",
       fix: "Replace each broad Bash allow with the exact commands the agent needs.",
     });
     expect(packRule("guard/permission-skip")).toEqual({
       ruleId: "guard/permission-skip",
+      topic: "agent_permissions",
       severity: "high",
       title: "The agent is set to skip its permission checks",
       fix: "Remove the flag or setting, so the agent asks before each risky tool call.",

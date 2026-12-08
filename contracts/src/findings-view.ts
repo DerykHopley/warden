@@ -2,7 +2,17 @@
 // (`/findings?status=fixed&severity=high&module=patch&finding=<id>`).
 import { z } from "zod";
 import { Proposal } from "./decisions.ts";
-import { DateTime, Finding, Id, Module, Severity, Status } from "./finding.ts";
+import {
+  Asset,
+  DateTime,
+  Finding,
+  Id,
+  Module,
+  RuleId,
+  Severity,
+  Status,
+  Title,
+} from "./finding.ts";
 import { AuditAnswer } from "./vouch.ts";
 
 /**
@@ -11,6 +21,43 @@ import { AuditAnswer } from "./vouch.ts";
  */
 export const FindingsBody = z.object({ team: Id, findings: z.array(Finding) });
 export type FindingsBody = z.infer<typeof FindingsBody>;
+
+/** What a Default Pack Rule checks for, in a word: the topics What Warden checked groups its Rules by (spec #1275). */
+export const RuleTopic = z.enum(["secrets", "agent_permissions", "agent_tools"]);
+export type RuleTopic = z.infer<typeof RuleTopic>;
+
+/**
+ * One Default Pack Rule on each of the last Guard Scan's Repos, each Repo in exactly one list: `found` when the Scan saw
+ * a Finding of it there (whatever its Status now), `passed` when it covered the pair and saw none, `not_checked` when
+ * it didn't cover the pair (a Repo it skipped, or read only in part).
+ */
+export const RuleCoverage = z.object({
+  rule_id: RuleId,
+  topic: RuleTopic,
+  title: Title,
+  found: z.array(Asset),
+  passed: z.array(Asset),
+  not_checked: z.array(Asset),
+});
+export type RuleCoverage = z.infer<typeof RuleCoverage>;
+
+/**
+ * `GET /api/guard/coverage`: what the session's Team's last Guard Scan checked, and that Team's id, as in
+ * `FindingsBody`. `last_scan` is null before the Team's first applied Guard Scan; otherwise its Repos, by ref, and the
+ * Default Pack Rules it covered or saw a Finding for, in the Pack's order.
+ */
+export const CoverageSummaryBody = z.object({
+  team: Id,
+  last_scan: z
+    .object({
+      id: Id,
+      started_at: DateTime,
+      repos: z.array(Asset),
+      rules: z.array(RuleCoverage),
+    })
+    .nullable(),
+});
+export type CoverageSummaryBody = z.infer<typeof CoverageSummaryBody>;
 
 /**
  * A Team's Level on the journey (GLOSSARY.md), read from what it has set up: Quick, then Standard (the agent hook and
