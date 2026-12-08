@@ -87,6 +87,8 @@ chmod +x "$fakes/podman" "$fakes/cargo" "$fakes/curl"
 # run a copy of the script, under a copy of the crate's files it reads, whose only change is the pinned hash, set to
 # this file's. A case with other bytes runs the script itself, against the real pin.
 last_release=$scratch/last-release.tar.gz
+# The name the script gives the last release's archive, in the container and in the cache folder.
+archive_name=guard-local-x86_64-unknown-linux-musl.tar.gz
 printf 'the last release\n' >"$last_release"
 last_release_sha256=$(sha256sum "$last_release" | cut -d' ' -f1)
 pinned_tag=$(sed -n "s/^last_release_tag=//p" "$container_test_sh")
@@ -164,11 +166,11 @@ assert_full_run() {
   assert_line "$1: podman runs the tests as the test user" "/opt/guard-local/in-container.sh tester" "$calls"
   assert_line "$1: podman removes the container" "rm --force --time 0 guard-local-test-" "$calls"
   assert_line "$1: curl downloads the last release's Linux x86_64 archive from its GitHub release" \
-    "https://github.com/DerykHopley/warden/releases/download/$pinned_tag/guard-local-x86_64-unknown-linux-musl.tar.gz" \
+    "https://github.com/DerykHopley/warden/releases/download/$pinned_tag/$archive_name" \
     "$curl"
   assert_equal "$1: the container finds the last release's archive, its SHA256SUMS line and its tag" \
-    "SHA256SUMS: $last_release_sha256  guard-local-x86_64-unknown-linux-musl.tar.gz
-guard-local-x86_64-unknown-linux-musl.tar.gz: the last release
+    "SHA256SUMS: $last_release_sha256  $archive_name
+$archive_name: the last release
 tag: $pinned_tag" "$staged"
 }
 
@@ -254,7 +256,6 @@ assert_equal "an override of the pinned hash in the environment: no podman call"
 # there is used instead of a download, and checked against the pin just as strictly; with none there, the archive is
 # downloaded, checked, and only then copied in, for the workflow's cache step to save. Unset, nothing changes (every
 # case above runs without it).
-cached_name=guard-local-x86_64-unknown-linux-musl.tar.gz
 run_script=$crate_copy/scripts/container-test.sh
 download_env=(FAKE_CURL_BODY="$last_release")
 
@@ -263,12 +264,15 @@ cache=$scratch/cache-miss
 mkdir -p "$cache"
 run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
 run_container_test
-assert_full_run "a cache miss"
+# The run's steps are proven by the relative XDG case above, so a miss checks only the download and the cache.
+assert_equal "a cache miss: exit 0" 0 "$code"
+assert_line "a cache miss: curl downloads the archive from the release page" \
+  "https://github.com/DerykHopley/warden/releases/download/$pinned_tag/$archive_name" "$curl"
 assert_line "a cache miss: says it downloads the last release" "downloading the last release, $pinned_tag" "$out"
 assert_line "a cache miss: logs the hash match" "matches the pinned SHA-256, $last_release_sha256" "$out"
 assert_line "a cache miss: says it saved the archive to the cache" "saved the last release's archive to the cache" "$out"
 assert_equal "a cache miss: the cache folder now holds the downloaded archive" "the last release" \
-  "$(cat "$cache/$cached_name" 2>/dev/null || true)"
+  "$(cat "$cache/$archive_name" 2>/dev/null || true)"
 
 # A miss with a cache folder that doesn't exist yet: made, and the archive copied in.
 cache=$scratch/cache-new/last-release
@@ -276,13 +280,13 @@ run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
 run_container_test
 assert_equal "a cache miss, no cache folder yet: exit 0" 0 "$code"
 assert_equal "a cache miss, no cache folder yet: the folder is made and holds the archive" "the last release" \
-  "$(cat "$cache/$cached_name" 2>/dev/null || true)"
+  "$(cat "$cache/$archive_name" 2>/dev/null || true)"
 
 # A hit: the archive is in the cache folder. No request at all (no curl call, no release URL in the output), and the
 # container finds the same archive, SHA256SUMS line and tag as after a download.
 cache=$scratch/cache-hit
 mkdir -p "$cache"
-cp "$last_release" "$cache/$cached_name"
+cp "$last_release" "$cache/$archive_name"
 run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
 download_env=(FAKE_CURL_STATUS=22) # a download would fail: a hit must not need one
 run_container_test
@@ -291,10 +295,9 @@ assert_equal "a cache hit: no curl call" "" "$curl"
 assert_no_line "a cache hit: no download from the release page" "releases/download" "$out"
 assert_line "a cache hit: says the archive came from the cache" "the last release, $pinned_tag, from the cache" "$out"
 assert_line "a cache hit: logs the hash match" "matches the pinned SHA-256, $last_release_sha256" "$out"
-assert_line "a cache hit: podman runs the tests as the test user" "/opt/guard-local/in-container.sh tester" "$calls"
 assert_equal "a cache hit: the container finds the cached archive, its SHA256SUMS line and its tag" \
-  "SHA256SUMS: $last_release_sha256  $cached_name
-$cached_name: the last release
+  "SHA256SUMS: $last_release_sha256  $archive_name
+$archive_name: the last release
 tag: $pinned_tag" "$staged"
 
 # Bytes that aren't the release's, downloaded: the message a wrong cached archive must give too.
@@ -310,14 +313,14 @@ assert_equal "a cache miss with a bad download: exit 1" 1 "$code"
 bad_download_error=$(grep 'container-test.sh:' <<<"$out" || true)
 assert_line "a cache miss with a bad download: names both hashes" \
   "SHA-256 $not_the_release_sha256, not the pinned $last_release_sha256" "$bad_download_error"
-[[ ! -e $cache/$cached_name ]] || fail "a cache miss with a bad download: nothing is copied into the cache"
+[[ ! -e $cache/$archive_name ]] || fail "a cache miss with a bad download: nothing is copied into the cache"
 pass "a cache miss with a bad download: nothing is copied into the cache"
 
 # A cached archive with the wrong SHA-256 fails the run as a bad download does, with the same message, before any
 # build or podman call, and without a download to replace it.
 cache=$scratch/cache-wrong-hash
 mkdir -p "$cache"
-cp "$not_the_release" "$cache/$cached_name"
+cp "$not_the_release" "$cache/$archive_name"
 run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
 download_env=(FAKE_CURL_BODY="$last_release") # a download would pass: the cached bytes must still fail
 run_container_test

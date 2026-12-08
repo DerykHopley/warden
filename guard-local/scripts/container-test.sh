@@ -2,8 +2,8 @@
 # Guard Local's container tests: builds the musl binary and the container-only tests, builds the systemd test image
 # (guard-local/tests/container/), starts it with --systemd=always, and runs the in-container script there, as root
 # for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services. First, it
-# downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test (in CI, from the
-# cache folder GUARD_LOCAL_LAST_RELEASE_CACHE names when the archive is there, #1352).
+# downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test (from the cache
+# folder GUARD_LOCAL_LAST_RELEASE_CACHE names, when it's set and the archive is there, as in CI, #1352).
 #   guard-local/scripts/container-test.sh
 # Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
 # test container runs is staged in a temporary folder, removed when it ends.
