@@ -2,6 +2,7 @@
 // ticket's first comment). Not the signed-in person's landing page (`landingPage`, landing.ts), which `/` opens once
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
+import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
 
 /**
@@ -23,14 +24,50 @@ export const LANDING_TOTALS = {
  */
 export const SIGN_IN_CHOICE = "/?sign-in=choose";
 
-/** The README on GitHub (the repo is public): the docs until there are others, and each module's part of it. */
-const README = "https://github.com/DerykHopley/warden#readme";
-const MODULE_LINKS = [
-  { name: "Guard", href: "https://github.com/DerykHopley/warden#connecting-github" },
-  { name: "Patch", href: "https://github.com/DerykHopley/warden#cve-data" },
-  { name: "Vouch", href: "https://github.com/DerykHopley/warden#vouch" },
-  { name: "Docs", href: README },
-];
+/**
+ * Each module's section under the totals, with the owner's approved copy (#1304, 2026-12-08), word for word. The nav
+ * links to each by its id, and See how it works to the first.
+ */
+const MODULES = [
+  {
+    id: "guard",
+    name: "Guard",
+    heading: "Guard: how your software is made",
+    summary: "Guard watches the AI coding agents your team works with.",
+    bullets: [
+      "Scans each Repo for risky agent configuration, such as permission skips and secrets in agent settings.",
+      "Records Claude Code sessions through an agent hook, with developers pseudonymised.",
+      "Spot-checks sessions with the Judge and raises what it finds as Findings.",
+    ],
+  },
+  {
+    id: "patch",
+    name: "Patch",
+    heading: "Patch: what you ship",
+    summary: "Patch matches your Products' Dependencies against known vulnerabilities.",
+    bullets: [
+      "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
+      "Ranks each Finding by severity, and flags vulnerabilities known to be exploited.",
+      "Opens a Fix PR that upgrades the Dependency.",
+    ],
+  },
+  {
+    id: "vouch",
+    name: "Vouch",
+    heading: "Vouch: proof for the audit",
+    summary: "Vouch turns Findings into evidence, Control by Control.",
+    bullets: [
+      "Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.",
+      "Gives each Control a Verdict with its reason, for a Lead to confirm or override.",
+      "Answers one question on the Overview: are we ready for the audit?",
+    ],
+  },
+] as const;
+
+/** The module section an address's anchor names (`/#patch`), or null for any other anchor. */
+function findModuleSection(anchor: string): HTMLElement | null {
+  return MODULES.some(({ id }) => id === anchor) ? document.getElementById(anchor) : null;
+}
 
 /** The product card's example Findings, one per severity pill, each naming the Default Pack Rule that raises it. */
 const EXAMPLE_FINDINGS = [
@@ -66,6 +103,8 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
 }
 
 export function SignedOutLanding() {
+  // The page shows after Clerk loads, so the browser's own jump to `/#patch` (a shared link, a reload) found nothing.
+  useLandOnAnchor(true, findModuleSection);
   return (
     <div className="landing">
       <header className="landing-bar">
@@ -85,8 +124,8 @@ export function SignedOutLanding() {
           Warden
         </span>
         <nav className="landing-modules" aria-label="Warden">
-          {MODULE_LINKS.map(({ name, href }) => (
-            <a key={name} href={href}>
+          {MODULES.map(({ id, name }) => (
+            <a key={id} href={`#${id}`}>
               {name}
             </a>
           ))}
@@ -117,7 +156,7 @@ export function SignedOutLanding() {
               <a className="landing-button primary" href={EMAIL_SIGN_IN}>
                 Scan your repos
               </a>
-              <a className="landing-button" href={README}>
+              <a className="landing-button" href={`#${MODULES[0].id}`}>
                 See how it works
               </a>
             </p>
@@ -148,6 +187,19 @@ export function SignedOutLanding() {
           </dl>
           <p className="landing-totals-line">{LANDING_TOTALS.line}</p>
         </section>
+        {MODULES.map(({ id, heading, summary, bullets }) => (
+          <section key={id} id={id} className="landing-module" aria-labelledby={`${id}-heading`}>
+            <div>
+              <h2 id={`${id}-heading`}>{heading}</h2>
+              <p className="landing-module-summary">{summary}</p>
+            </div>
+            <ul>
+              {bullets.map((bullet) => (
+                <li key={bullet}>{bullet}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
       </main>
     </div>
   );
