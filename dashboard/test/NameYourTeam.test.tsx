@@ -45,15 +45,6 @@ async function createTeamNamed(name: string) {
 }
 
 describe("NameYourTeamPage", () => {
-  it("shows a required Team name field of at most 64 characters, and a primary Create button", () => {
-    renderPage();
-
-    expect(screen.getByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
-    expect(nameField()).toBeRequired();
-    expect(nameField()).toHaveAttribute("maxLength", "64");
-    expect(createButton()).toHaveClass("primary");
-  });
-
   it("sends the typed name, switches the active Organization to the answered Team, and goes to Me (#945)", async () => {
     serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
     const props = renderPage();

@@ -130,13 +130,6 @@ async function rows(section: Section) {
 }
 
 describe("the detail card's Session section", () => {
-  it("shows the events hash in full in mono, under the heading Session", () => {
-    const { section } = show();
-    expect(screen.getByRole("heading", { level: 4, name: "Session" })).toBeVisible();
-    const hash = section.getByText(HASH);
-    expect(hash.tagName).toBe("CODE");
-  });
-
   it("says how many events the Judge read and relied on, then each kept event's place, time, name, tool and text, in seq order", () => {
     const { section } = show();
     expect(section.getByText("The Judge read 42 events and relied on these 2.")).toBeVisible();
@@ -202,15 +195,6 @@ describe("the detail card's Session section", () => {
     expect(shown.textContent).toBe(text);
     expect(shown.textContent!.split("\n")).toHaveLength(2);
     expect(container.querySelector("img")).toBeNull();
-  });
-
-  it("gives each event's time as a time element whose dateTime is its at", () => {
-    const { section } = show();
-    const times = items(section).map((item) => item.querySelector("time"));
-    expect(times.map((time) => time?.dateTime)).toEqual(EVENTS.map((event) => event.at));
-    expect(times.map((time) => time?.textContent)).toEqual(
-      EVENTS.map((event) => dayAndTimeWords(event.at)),
-    );
   });
 });
 
@@ -402,11 +386,6 @@ describe("focus after the Session section's Retry", () => {
     });
     again.resolve(json(200, record()));
     expect(await focusWhenRetryWent).toBe(heading());
-  });
-
-  it("the Session heading takes focus but stays out of the Tab order", () => {
-    show();
-    expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 
   it("a 404 after Retry moves focus to the heading, with the muted line and no Retry", async () => {

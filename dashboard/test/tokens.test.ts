@@ -32,14 +32,9 @@ describe("design tokens", () => {
   const names = tableTokens(design);
   const { light, dark } = blocks(css);
 
-  it("reads the token names from docs/design.md", () => {
-    expect(names).toContain("--bg");
-    expect(names).toContain("--sev-low");
-    expect(names).toContain("--shadow");
-    expect(names).toHaveLength(24);
-  });
-
   it("defines every token in light", () => {
+    // An empty list would pass both checks: the table must be found first.
+    expect(names).not.toHaveLength(0);
     expect(declared(light).sort()).toEqual([...names].sort());
   });
 

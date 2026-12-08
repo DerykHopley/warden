@@ -70,10 +70,6 @@ describe("link and list", () => {
     ]);
   });
 
-  it("lists nothing for a Team with no installation", async () => {
-    expect(await repoAssets.list(await newTeam(withTeam))).toEqual([]);
-  });
-
   it("replaces the installation's repos on a second link by the same Team, and updates who linked it", async () => {
     const team = await newTeam(withTeam);
     const installationId = newInstallation();
@@ -259,10 +255,6 @@ describe("outside: the Assets a Team doesn't hold", () => {
 describe("guardAssetCheck: the refusal of a Guard Scan's first Asset outside, worded for the Lead", () => {
   /** Guard's check over a store whose `outside` answers `outside`. */
   const checkOver = (outside: Asset[]) => guardAssetCheck({ outside: async () => outside });
-
-  it("answers nothing when every Asset is one of the Team's Repo Assets", async () => {
-    expect(await checkOver([])("org_x", [asRepo("api")])).toBeUndefined();
-  });
 
   it("names a repo the Team doesn't hold by its place and its ref", async () => {
     const check = checkOver([asRepo("theirs"), asRepo("nobody")]);

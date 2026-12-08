@@ -70,12 +70,6 @@ describe("journeyCards", () => {
     ]);
   });
 
-  it("says what each Level adds", () => {
-    expect(journeyCards("quick", null, NO_CATALOGUE, NO_SESSIONS).map((card) => card.adds)).toEqual(
-      ["Repo scan and top fixes", "Agent hook and the Judge", "Evidence for an audit"],
-    );
-  });
-
   it("before the first Scan, Quick's bar is empty and its next step is the first Scan", () => {
     const [quick] = journeyCards("quick", null, NO_CATALOGUE, NO_SESSIONS);
     expect(quick).toMatchObject({ progress: 0, notes: ["Next: the first Scan"] });

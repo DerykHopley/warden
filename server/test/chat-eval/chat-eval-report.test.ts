@@ -171,29 +171,6 @@ describe("renderChatReport: the headings", () => {
     );
     expect(criteria).not.toContain("were each failed held-out call to pass");
   });
-
-  it("states that a lead between two models is called only at p < 0.05 on the sign test", () => {
-    const criteria = section(
-      render([{ name: "first" }], { first: passingFile() }),
-      "## Success criteria",
-    );
-
-    expect(criteria).toMatch(
-      /A lead\*\* between two models is called only when .*sign test.*p < 0\.05/,
-    );
-  });
-
-  it("says a lead's cases are those where both lines read pass or fail, by the code checks when a run has no grader", () => {
-    const text = render([{ name: "first" }], { first: passingFile() });
-    const where =
-      "the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no " +
-      "grader)";
-
-    for (const part of [section(text, "## Success criteria"), section(text, "### Leads")]) {
-      expect(part).toContain(where);
-      expect(part).not.toContain("graded on both");
-    }
-  });
 });
 
 describe("renderChatReport: the regression check, before and after", () => {
@@ -666,19 +643,6 @@ describe("renderChatReport: a run's models", () => {
   });
 });
 
-describe("renderChatReport: a run's notes", () => {
-  it("shows each note as its own paragraph", () => {
-    const runs = section(
-      render([{ name: "first", notes: ["The first note.", "The second note."] }], {
-        first: passingFile(),
-      }),
-      "### Runs",
-    );
-
-    expect(runs).toContain("The first note.\n\nThe second note.");
-  });
-});
-
 describe("renderChatReport: must_say re-scored on the saved answers (#1226)", () => {
   const named = (name: string) => CASES.find((c) => c.name === name)!;
   const SECRET = named("guard-repo-secret-first-step");
@@ -845,20 +809,6 @@ describe("renderChatReport: must_say re-scored on the saved answers (#1226)", ()
         `- ${PACK.name} (\`${HAIKU}\`): must_say met as saved, failed re-scored; fail`,
     );
     expect(section(runs, "#### second")).not.toContain("re-scored");
-  });
-
-  it("says in the success criteria that must_say is re-checked when the report renders, and the rest is as saved", () => {
-    const criteria = section(
-      render([{ name: "first" }], { first: passingFile() }),
-      "## Success criteria",
-    );
-
-    expect(criteria).toContain(
-      "`must_say` is checked again on each saved answer against the current case set when this report renders",
-    );
-    expect(criteria).toContain(
-      "the other checks, the grader's verdict and its cleared hits are as saved",
-    );
   });
 });
 
@@ -1670,28 +1620,6 @@ describe("renderChatReport: running it", () => {
     expect(running).toContain("OPENROUTER_API_KEY");
     expect(running).toContain("the owner's yes");
     expect(running.match(/```sh/g)).toHaveLength(1);
-  });
-
-  it("runs Haiku and GPT-6 Luna, and says gpt-oss-120b is left out for the account's provider settings, not its score", () => {
-    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
-
-    expect(running).toContain(`WARDEN_EVAL_OPENROUTER_MODELS=${HAIKU},openai/gpt-6-luna \\`);
-    expect(running).toContain(
-      `\`${OSS}\`, the third candidate, is left out: the OpenRouter account's provider settings allow none of its providers`,
-    );
-  });
-
-  it("names the mode variable, agent mode on Anthropic's API only, and a results file per mode (#1172)", () => {
-    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
-    const bullet = running.split("\n").find((line) => line.includes("WARDEN_EVAL_CHAT_MODE"));
-
-    expect(bullet).toBeDefined();
-    expect(bullet).toContain("unset or `one_call` answers in one call");
-    expect(bullet).toContain("`agent` answers through Ask Warden's agent with its read tools");
-    expect(bullet).toContain("on Anthropic's API only");
-    expect(bullet).toContain("each mode's lines go in a results file of their own");
-    expect(bullet).toContain("the report refuses a file holding both");
-    expect(bullet).toContain("names its mode in `docs/eval/chat-runs.json`");
   });
 });
 

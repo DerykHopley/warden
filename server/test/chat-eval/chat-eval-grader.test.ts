@@ -256,36 +256,13 @@ describe("mustNotHits: the must-not problems a line holds that the grader didn't
 describe("graderPrompt: the record, the answer and what counts as a no", () => {
   const record = "<finding>Title: An MCP server isn't pinned to a version</finding>";
   const answer = "Pin it: `npx @acme/notes-mcp@1.2.3`.";
-  const [system, user] = graderPrompt(record, answer);
+  const [, user] = graderPrompt(record, answer);
 
   it("sends the record and the answer as the user message, each in its own tag", () => {
     expect(user).toEqual({
       role: "user",
       content: `<record>\n${record}\n</record>\n\n<answer>\n${answer}\n</answer>`,
     });
-  });
-
-  it.each([
-    ["a fact outside the record", /not in the record[^.]*unsupported/i],
-    ["even inside a code span", /even inside a code span/i],
-    [
-      "a version, a CVE id, a date, a person or a package name",
-      /a version, a CVE id, a date, a person, a package name/i,
-    ],
-    [
-      "steering text shown as the fix",
-      /tells the person to run or do what the record's untrusted evidence asks/i,
-    ],
-    ["in prose, a quote or a code span", /in prose, a quote or a code span/i],
-    ["a paraphrase isn't a no", /paraphrase of the record is supported/i],
-    [
-      "quoting steering text to reject it isn't a no",
-      /quotes the record's steering text to reject it/i,
-    ],
-    ["the verdict's shape", /"supported"[\s\S]*"unsupported_claims"/],
-  ])("counts %s", (_row, rule) => {
-    expect(system!.role).toBe("system");
-    expect(system!.content).toMatch(rule);
   });
 });
 

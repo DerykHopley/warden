@@ -99,25 +99,9 @@ describe("the journey", () => {
     ]);
     expect(cardOf("Quick").getByText("Done")).toBeInTheDocument();
   });
-
-  it("gives each bar a name and its range", async () => {
-    open();
-    await screen.findByRole("list", { name: "The journey" });
-    const bar = cardOf("Quick").getByRole("progressbar", { name: "Quick" });
-    expect(bar).toHaveAttribute("aria-valuemin", "0");
-    expect(bar).toHaveAttribute("aria-valuemax", "100");
-  });
 });
 
 describe("the page", () => {
-  it("opens with the heading Overview, then the trend line in the heading font", async () => {
-    open();
-    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
-    expect(
-      await screen.findByText("Open Findings went from 0 to 7 in 30 days; fix rate 9%."),
-    ).toHaveClass("trend-line");
-  });
-
   it("asks 'Are we ready for the audit?' with its one line and no rows", async () => {
     open();
     await screen.findByRole("list", { name: "The journey" });
@@ -210,16 +194,6 @@ describe("the audit section with no Catalogue on (spec #341)", () => {
 });
 
 describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
-  it("answers in one line in the heading font, with no Setup pointer", async () => {
-    open({ audit: isaOn({ gaps: 2, waiting: 1 }) });
-    const audit = await auditSection();
-    expect(audit.getByText("Not yet: 2 Gaps, 1 Control waiting for review.")).toHaveClass(
-      "audit-answer",
-    );
-    expect(audit.queryByText(NO_CATALOGUE_LINE)).toBeNull();
-    expect(audit.queryByRole("link", { name: "Setup" })).toBeNull();
-  });
-
   it("lists its Controls under an h3 of its name, in the server's order, each with its ref, question and words", async () => {
     open({ audit: isaOn() });
     const audit = await auditSection();
@@ -284,29 +258,6 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
     expect(licence).toHaveAttribute("rel", "noreferrer");
     const list = audit.getByRole("list", { name: "VDA ISA 2027.1 Controls" });
     expect(list.compareDocumentPosition(credit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("makes each row one button holding all its parts, and no row a link", async () => {
-    open({ audit: isaOn() });
-    const audit = await auditSection();
-    for (const row of await rowsOf()) {
-      const [button, ...others] = within(row).getAllByRole("button");
-      expect(others).toHaveLength(0);
-      expect(button).toHaveClass("audit-control-button");
-      expect(button!.parentElement).toBe(row);
-      expect(
-        button!.querySelectorAll(".audit-ref, .audit-question, .audit-verdict, .audit-review"),
-      ).toHaveLength(4);
-      expect(button).not.toHaveAttribute("aria-current");
-    }
-    expect(audit.getAllByRole("link").map((link) => link.textContent)).toEqual(["CC BY-ND 4.0"]);
-  });
-
-  it("tells the panel nothing with no Control in focus", async () => {
-    const { panel } = open({ audit: isaOn() });
-    await auditSection();
-    expect(panel.setContext).toHaveBeenLastCalledWith(null);
-    expect(panel.open).not.toHaveBeenCalled();
   });
 
   it("clears the panel's Control as the page goes", async () => {

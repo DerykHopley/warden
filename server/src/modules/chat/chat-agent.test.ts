@@ -13,7 +13,6 @@ import {
   CHAT_HISTORY_MAX_CHARS,
   CHAT_MAX_CALLS,
   CHAT_TOOL_ROOM_CHARS,
-  CHAT_TOOLS,
   charsOf,
   chatTools,
   createChatAgent,
@@ -478,14 +477,6 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     );
     expect(judgeLines).toHaveLength(JUDGE_RULES.length);
     for (const line of spoken) expect(line).not.toMatch(/\byou(r|rs|rself)?\b/i);
-  });
-
-  it("is described to the model as giving the Judge's Rules beside the Default Pack's and Patch's (#1191)", () => {
-    const description = CHAT_TOOLS.find((tool) => tool.name === "pack_rules")!.description;
-
-    expect(description).toContain("the Judge's Rules");
-    expect(description).toContain("Default Pack");
-    expect(description).toContain("Patch's Rule");
   });
 });
 

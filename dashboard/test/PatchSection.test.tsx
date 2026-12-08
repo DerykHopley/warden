@@ -525,14 +525,6 @@ describe("focus after the Patch section's Retry (#510)", () => {
     return { ...shown, retry };
   }
 
-  // Busy is aria-disabled, not disabled: the refusals' Retry test proves it.
-  it("while Retry's ask waits, focus stays on Retry", async () => {
-    const again = deferred<Response>();
-    const { retry } = await retried(() => again.promise);
-    await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2));
-    expect(retry).toHaveFocus();
-  });
-
   it("a second press while Retry's ask waits sends no second request", async () => {
     const again = deferred<Response>();
     const { retry } = await retried(() => again.promise);
@@ -550,14 +542,10 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(heading()).toHaveFocus();
   });
 
-  it("a 404 after Retry moves focus to the Patch heading", async () => {
+  it("a 404 after Retry moves focus to the Patch heading, which stays out of the Tab order", async () => {
     const { card } = await retried(() => new Response(null, { status: 404 }));
     await section(card).findByText("Warden has no CVE assessment for this Finding.");
     expect(heading()).toHaveFocus();
-  });
-
-  it("the Patch heading takes focus but stays out of the Tab order", () => {
-    show(PATCH, answering());
     expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 

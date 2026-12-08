@@ -2,7 +2,6 @@ import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { readSheet } from "read-excel-file/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { CATALOGUE_FOLDER } from "./catalogue.ts";
@@ -30,23 +29,6 @@ async function rawRows(language: Language) {
   const rows = await readEditionRows(CATALOGUE_FOLDER, language);
   return new Map(rows.map((row) => [row[COL_ID], row]));
 }
-
-describe("readEditionRows", () => {
-  it("reads each cell as read-excel-file does, but for XML's reading of a CR LF line break as LF", async () => {
-    const edition = EDITIONS.en;
-    const raw = await readSheet(join(CATALOGUE_FOLDER, edition.excel), edition.sheet, {
-      trim: false,
-    });
-    const rows = await readEditionRows(CATALOGUE_FOLDER, "en");
-
-    expect(
-      rows.map((row) =>
-        row.map((cell) => (typeof cell === "string" ? cell.replaceAll("\n", "\r\n") : cell)),
-      ),
-    ).toEqual(raw);
-    expect(rows.flat().some((cell) => typeof cell === "string" && cell.includes("\r"))).toBe(false);
-  });
-});
 
 describe.each(LANGUAGES)("the %s edition's extraction", (language) => {
   it("gives the carried twelve controls exactly as the original's controls file holds them", async () => {

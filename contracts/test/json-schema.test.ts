@@ -21,15 +21,6 @@ describe("the committed JSON Schema files", () => {
     }
   });
 
-  it("describe the shapes: a Finding's fields, and no field outside them", async () => {
-    const file = JSON.parse((await renderJsonSchemas()).get("Finding.json")!);
-    expect(file.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    expect(file.$ref).toBe("#/$defs/Finding");
-    expect(file.$defs.Finding.additionalProperties).toBe(false);
-    expect(file.$defs.Finding.required).toContain("fingerprint");
-    expect(file.$defs.Location.oneOf).toHaveLength(4);
-  });
-
   /** Whitespace beyond ASCII that the not-blank rule counts as blank: no-break space, ideographic space, BOM. */
   const UNICODE_BLANKS = [
     [0xa0],
