@@ -1,16 +1,17 @@
 // `useRetryFocus`, the one hook behind every card's and page's Retry (#510, #714, #747), tested once here rather than
-// per section: a press asks again once and holds Retry busy until its answer, and that answer moves focus only when
-// the press was for this call, focus is still free, and the session hasn't ended.
+// per section, through the shared `CallRefused` that shows its Retry: a press asks again once and holds Retry busy
+// until its answer, and that answer moves focus only when the press was for this call, focus is still free, and the
+// session hasn't ended.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { useRetryFocus } from "../src/warden-call.tsx";
+import { CallRefused, useRetryFocus } from "../src/warden-call.tsx";
 import { focusedElsewhere } from "./fake-api.ts";
 
 type Answer = { kind: "read" } | { kind: "failed"; id: number } | { kind: "session-ended" };
 
-/** A card with a heading, an element of its own to fall back to, and Retry while its answer is a failure. */
+/** A card with a heading, an element of its own to fall back to, and CallRefused's Retry while its answer is a failure. */
 function Card({
   call,
   result,
@@ -23,7 +24,7 @@ function Card({
   ownFallback?: boolean;
 }) {
   const own = useRef<HTMLDivElement>(null);
-  const { retry, retryBusy, retryRef, fallbackRef } = useRetryFocus<Answer, HTMLDivElement>(
+  const retry = useRetryFocus<Answer, HTMLDivElement>(
     call,
     result,
     refresh,
@@ -31,15 +32,17 @@ function Card({
   );
   return (
     <>
-      <div role="heading" aria-level={4} tabIndex={-1} ref={ownFallback ? undefined : fallbackRef}>
+      <div
+        role="heading"
+        aria-level={4}
+        tabIndex={-1}
+        ref={ownFallback ? undefined : retry.fallbackRef}
+      >
         Card
       </div>
       <div role="table" aria-label="The caller's own" tabIndex={-1} ref={own} />
-      {result !== "loading" && result.kind === "failed" && (
-        // Keyed by the failure, so a new failure is a new Retry, as `CallRefused` renders it.
-        <button key={result.id} type="button" ref={retryRef} aria-busy={retryBusy} onClick={retry}>
-          Retry
-        </button>
+      {result !== "loading" && (
+        <CallRefused result={result} retryable={{ failed: "It failed" }} retry={retry} />
       )}
     </>
   );
@@ -61,10 +64,13 @@ async function pressed(props: { ownFallback?: boolean } = {}) {
 }
 
 describe("useRetryFocus", () => {
-  it("a press asks again once and holds Retry busy; another press while it waits asks nothing", async () => {
+  it("a press asks again once and holds Retry busy, aria-disabled but not disabled so it keeps focus (#695); another press while it waits asks nothing", async () => {
     const { refresh } = await pressed();
     expect(refresh).toHaveBeenCalledOnce();
     expect(retryButton()).toHaveAttribute("aria-busy", "true");
+    expect(retryButton()).toHaveAttribute("aria-disabled", "true");
+    expect(retryButton()).toBeEnabled();
+    expect(retryButton()).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
     await userEvent.click(retryButton());
@@ -72,11 +78,11 @@ describe("useRetryFocus", () => {
     expect(retryButton()).toHaveFocus();
   });
 
-  it("another failure after the press focuses its Retry, no longer busy", async () => {
+  it("another failure straight after the press keeps focus on Retry, no longer busy", async () => {
     const { answer } = await pressed();
-    answer("loading");
     answer(failed(2));
-    expect(retryButton()).toHaveAttribute("aria-busy", "false");
+    expect(retryButton()).not.toHaveAttribute("aria-busy");
+    expect(retryButton()).not.toHaveAttribute("aria-disabled");
     expect(retryButton()).toHaveFocus();
   });
 

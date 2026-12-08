@@ -745,13 +745,19 @@ describe("a review's refusals keep the form open with what was typed", () => {
       { review: () => new Response(null, { status: 404 }) },
       "Warden refused this review.",
     ],
-    // /api/me's 409 and 429 reach the card as these same kinds: reviewControlInTeam hands them back (vouch.test.ts).
+    // /api/me's 409 reaches the card as this same `team-not-opened` (vouch.test.ts's reviewControlInTeam); its 429
+    // comes as `too-many-sign-ins`, a kind of its own, so it keeps its row below.
     ["a 409", { review: notOpened }, TEAM_NOT_OPENED],
     ["a 429 with Retry-After 30", { review: slowDown }, tryAgainIn(30)],
+    ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
+    // /api/me answers the read as usual; `failing.me` answers from the review on.
+    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
+      me: () => meAnswer(),
       review: failing.review ?? confirmed,
     });
+    if (failing.me) meAnswer = failing.me;
     await userEvent.type(form.getByRole("textbox"), "Checked the tool list");
     await userEvent.click(submit());
 

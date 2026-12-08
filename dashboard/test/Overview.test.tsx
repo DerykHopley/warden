@@ -741,8 +741,8 @@ describe("waiting and refusals", () => {
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
   });
 
-  // The refusals' words are the shared CallRefused's, whose own tests (warden-call.test.tsx, Findings.test.tsx) spec
-  // #1275 is changing; these stay until it lands, so the page's wiring stays proven.
+  // The refusals' words are the shared CallRefused's, also proven on Findings (Findings.test.tsx), which spec #1275 is
+  // changing; these stay until it lands, so the page's wiring stays proven.
   it("shows the too-many-attempts notice on a 429", async () => {
     open(
       {},

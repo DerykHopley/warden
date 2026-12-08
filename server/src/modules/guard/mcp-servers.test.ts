@@ -505,7 +505,7 @@ describe("serverStart's customRegistry: the runner option or env key that points
       withEnv(server("uvx", ["acme-mcp"]), { PIP_FIND_LINKS: PRIVATE }),
       "PIP_FIND_LINKS",
     ],
-    // Moved from fixedEdit's table, where each was the only row naming its option or key.
+    // serverStart's own rows for the options and keys fixedEdit's table also names, so each is read here directly.
     ["npx --registry=", server("npx", ["-y", `--registry=${PRIVATE}`, "acme-mcp"]), "--registry"],
     [
       "pnpm dlx --registry",

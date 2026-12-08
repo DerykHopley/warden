@@ -413,15 +413,27 @@ describe("People's writes confirm the active Team first (#603)", () => {
   );
 
   // Every write hands the refusal back through the one writeInTeam, so two stand for them all.
-  it.each(
-    writes.filter(([name]) =>
-      ["changeMemberRoleInTeam", "changeMemberLaptopProfileInTeam"].includes(name),
-    ),
-  )(
-    "%s hands back the Team check's refusal unchanged and sends nothing",
-    async (_, route, path, send) => {
-      serve({ me: () => json(429, {}, { "Retry-After": "30" }), ...route });
-      expect(await send(getToken, "org_a")).toEqual({ kind: "too-many-sign-ins", retryAfter: 30 });
+  const tooManySignIns = () => json(429, {}, { "Retry-After": "30" });
+  it.each<[string, string, () => Response, object]>([
+    [
+      "changeMemberRoleInTeam",
+      "429",
+      tooManySignIns,
+      { kind: "too-many-sign-ins", retryAfter: 30 },
+    ],
+    [
+      "changeMemberLaptopProfileInTeam",
+      "429",
+      tooManySignIns,
+      { kind: "too-many-sign-ins", retryAfter: 30 },
+    ],
+    ["changeMemberRoleInTeam", "401", () => json(401, {}), { kind: "session-ended" }],
+  ])(
+    "%s hands back the Team check's refusal to /api/me's %s unchanged and sends nothing",
+    async (name, _status, me, refusal) => {
+      const [, route, path, send] = writes.find(([write]) => write === name)!;
+      serve({ me, ...route });
+      expect(await send(getToken, "org_a")).toEqual(refusal);
       expect(writesTo(path)).toHaveLength(0);
     },
   );

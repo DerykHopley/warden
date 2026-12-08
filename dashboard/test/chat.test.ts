@@ -246,7 +246,8 @@ describe("askWardenInTeam", () => {
     }
   });
 
-  // /api/me's 401 passes through writeInTeam unchanged, as its other refusals do (members.test.ts, patch.test.ts).
+  // /api/me's 401 comes back from writeInTeam as session-ended (members.test.ts's "hands back the Team check's
+  // refusal" row for 401), and askWardenInTeam hands that kind back as it is.
   it("posts nothing once the question was stopped during the Team check", async () => {
     serve({ me: meIn("org_a"), chatAnswer: () => ndjson([line({ type: "done" })]) });
     const stop = new AbortController();

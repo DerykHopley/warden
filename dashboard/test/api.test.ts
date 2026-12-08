@@ -24,7 +24,10 @@ describe("callWarden", () => {
 
     const [path, init] = fetchMock.mock.calls[0]!;
     expect(path).toBe("/api/findings");
-    expect(init).toEqual({ method: "GET", headers: { Authorization: "Bearer session-token" } });
+    expect(init).toStrictEqual({
+      method: "GET",
+      headers: { Authorization: "Bearer session-token" },
+    });
   });
 
   it("sends a body as JSON, with its method, keepalive and signal when given", async () => {
@@ -38,7 +41,7 @@ describe("callWarden", () => {
     });
 
     const [, init] = fetchMock.mock.calls[0]!;
-    expect(init).toEqual({
+    expect(init).toStrictEqual({
       method: "PUT",
       headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
       body: JSON.stringify({ hidden: true }),
@@ -163,7 +166,7 @@ describe("askAboutTeam", () => {
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
-  it("asks no more once its signal is aborted, and answers not answering", async () => {
+  it("asks once more after an abort during its wait, then answers not answering; aborted before, asks once", async () => {
     vi.useFakeTimers();
     const ask = asks({ kind: "read", team: "org_left" });
     const stopped = asking();
@@ -173,7 +176,8 @@ describe("askAboutTeam", () => {
     });
     expect(ask).toHaveBeenCalledOnce();
 
-    // Aborted while it waits: the ask after the wait is its last, not the fourth.
+    // Aborted while it waits: the wait ignores the signal, so one more ask goes out after the abort, its last
+    // (3, not the 4 with no abort). It should stop at 2: #1410.
     ask.mockClear();
     const stop = asking();
     const answer = askAboutTeam(ask, aboutTeam, "org_a", stop.signal);
