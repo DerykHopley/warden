@@ -9,17 +9,16 @@
 // would (each Team's Member joins too); everyone opened here has their first day read as well, so none makes a first
 // visit (spec #561, story 6); each Admin's first day is hidden, so the header shows every page (#945), and so is Acme's
 // Member Grace's, so she lands by Role at `/`, not on Me, where a shown first day lands anyone (spec #1275, story 5);
-// Hazel's
-// Mae is never opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made
-// for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets
-// one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
-// Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
-// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Use on my
-// laptop" on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from
-// a stale tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her
-// laptop in one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them
-// (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and two Open Findings, for
-// story 6's Fix PR and story 11's why-not line (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
+// Hazel's Mae is never opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key
+// made for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri
+// gets one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and
+// her Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
+// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Use on my laptop"
+// on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from a stale
+// tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her laptop in
+// one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo
+// Asset, a write grant and two Open Findings, for story 6's Fix PR and story 11's why-not line (`seedDahliaFixPr`);
+// Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
@@ -717,7 +716,9 @@ export default async function globalSetup() {
     await writeTeams(connection, database.name, teams);
     // Opening Warden as each Team's Admin reads their first day; Grace's first visit joins Acme as a Member, and
     // Margaret's joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would,
-    // so their tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
+    // so none makes a first visit: only a person never opened here does (e2e/me.spec.ts). A shown first day (any Role)
+    // lands on Me at `/` (spec #1275, story 5), so the Admins and Grace, whose first days are hidden below, land by Role
+    // (Admin → Overview, Member → Findings), and every other seeded Member lands on Me.
     const open = async (
       person: Person,
       team: Team,

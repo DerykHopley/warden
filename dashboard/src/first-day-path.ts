@@ -3,7 +3,7 @@
 // and the header pages the path has reached. Pure: Me (slices 6 and 7) and the header (slice 6) build on it, and the
 // words around each step (why it matters, hints) are theirs. No step is locked: every page still opens by its address.
 import type { FirstDayStartBody, Role } from "@warden/contracts";
-import { REPOS_ANCHOR } from "./github-setup.ts";
+import { GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
 import { ME_PAGE } from "./landing.ts";
 import { CONNECT_LAPTOP_ANCHOR } from "./me.ts";
 
@@ -35,8 +35,6 @@ export type FirstDayPath = {
   done: boolean;
 };
 
-/** Setup's GitHub heading (Setup.tsx). */
-const GITHUB_ANCHOR = "setup-github";
 const FINDINGS = "/findings";
 const SETUP = "/setup";
 

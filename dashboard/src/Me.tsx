@@ -323,8 +323,9 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         : old,
     );
     focusNext.current = result.dismissed ? "show" : "heading";
-    // An Admin's header shows fewer pages while their first day shows (#945).
-    if (me.role === "admin") refreshMe();
+    // The shell reads the first day again: an Admin's header shows fewer pages while it shows (#945), and `/` lands on Me
+    // while it shows, for any Role (#1337).
+    refreshMe();
   }
 
   // Each new place in the conversation: kept on the page at once, so Show your first day again opens the conversation where it was,

@@ -1146,20 +1146,24 @@ describe("hiding the first day", () => {
     });
   });
 
-  it.each<[Role, number]>([
-    ["admin", 1],
-    ["member", 0],
-  ])(
-    "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
-    async (role, asks) => {
+  it.each<Role>(["admin", "lead", "member"])(
+    "asks /api/me again after a hide and after a show as %s, so the header and the landing at / follow (#945, #1337)",
+    async (role) => {
+      let dismissed = false;
       const props = renderMe(role, {
-        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+        setFirstDay: () => {
+          dismissed = !dismissed;
+          return json(200, { dismissed, privacyTier: "details", place: null });
+        },
       });
       await firstDay();
       await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
-      await screen.findByRole("button", { name: "Show your first day again" });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show your first day again" }),
+      );
+      await screen.findByRole("button", { name: "Hide this" });
 
-      expect(props.refreshMe).toHaveBeenCalledTimes(asks);
+      expect(props.refreshMe).toHaveBeenCalledTimes(2);
     },
   );
 

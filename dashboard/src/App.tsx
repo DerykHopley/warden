@@ -295,8 +295,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         path !== DEVICE_APPROVAL_PAGE,
     );
   }
-  // At `/`, a first visit, an Admin's first day or the person's Role picks the page, once /api/me has answered; until
-  // then no page shows.
+  // At `/`, a first visit, a shown first day (any Role) or the person's Role picks the page, once /api/me has answered;
+  // until then no page shows.
   const landing = !signedIn?.role
     ? null
     : path === "/"

@@ -10,6 +10,7 @@ import {
   type FirstDayPath,
   type PathStepId,
 } from "../src/first-day-path.ts";
+import { GITHUB_ANCHOR } from "../src/github-setup.ts";
 
 const NOTHING: FirstDayStartBody = {
   productAdded: false,
@@ -62,7 +63,7 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
           number: 1,
           title: "Connect GitHub",
           page: "/setup",
-          href: "/setup#setup-github",
+          href: `/setup#${GITHUB_ANCHOR}`,
           done: false,
           optional: false,
         },

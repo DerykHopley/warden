@@ -3,7 +3,7 @@
 // them (first-day-conversation.ts). While it shows, the header adds Products and Findings as the Admin starts them.
 import type { FirstDayStartBody, Module } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
-import { fetchInstallations, fetchRepos, REPOS_ANCHOR } from "./github-setup.ts";
+import { fetchInstallations, fetchRepos, GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
 import { fetchFirstDayStart } from "./me.ts";
 import { fetchInvitations, fetchMembers } from "./members.ts";
 import { AUDIT_ANCHOR, fetchOverview } from "./overview.ts";
@@ -76,7 +76,7 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
   const connect = step(
     "connect-github",
     "Connect GitHub",
-    "/setup#setup-github",
+    `/setup#${GITHUB_ANCHOR}`,
     start.githubConnected,
   );
   const chooseRepos = step(
