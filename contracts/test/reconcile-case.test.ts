@@ -49,12 +49,7 @@ describe("ReconcileCase", () => {
     expectRefused(ReconcileCase, withStep(1, decision({ candidate: { id: "f-1" } })), "candidate");
   });
 
-  it.each([" ", "\t", "\n", " \t\r\n "])(
-    "refuses a decision whose reason is only whitespace (%j)",
-    (reason) => {
-      expectRefused(ReconcileCase, withStep(1, decision({ reason })), "reason");
-    },
-  );
+  // A decision's reason of only whitespace is json-schema.test.ts's, with the titles' and accepted_reason's.
 
   it("refuses an expected Finding whose title is only whitespace", () => {
     expectRefused(

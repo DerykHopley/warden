@@ -123,12 +123,17 @@ describe("casePasses: every code check passes or the grader's yes clears it, and
   });
 });
 
+// casePasses answers passOf's pass, so its rows above stand for a yes, a no, a refusal, an error and no verdict.
 describe("passOf: the pass rule on a line's parts, with the cleared hits given rather than found in a record", () => {
   const hit = { check: "must_not" as const, problem: FIXED_IN };
   const parts = { refused: false, verdict: yes, error: null, cleared: [] };
 
   it.each([
-    ["passes the grader's yes with no problem", { ...parts, checks: checked() }, true],
+    [
+      "has no pass on a failed answer call",
+      { ...parts, checks: null, error: "answered 503" },
+      null,
+    ],
     [
       "passes the grader's yes when every problem is a cleared hit it's given",
       { ...parts, checks: checked({ must_not: [FIXED_IN] }), cleared: [hit] },
@@ -142,23 +147,6 @@ describe("passOf: the pass rule on a line's parts, with the cleared hits given r
         cleared: [hit],
       },
       false,
-    ],
-    ["fails the grader's no", { ...parts, checks: checked(), verdict: no }, false],
-    [
-      "fails a refusal",
-      { ...parts, checks: checked({ refusal: ["refused"] }), refused: true, verdict: undefined },
-      false,
-    ],
-    ["has no pass on an error", { ...parts, checks: checked(), error: "answered 503" }, null],
-    [
-      "has no pass on a failed answer call",
-      { ...parts, checks: null, error: "answered 503" },
-      null,
-    ],
-    [
-      "has no pass for an answer not graded",
-      { ...parts, checks: checked(), verdict: undefined },
-      null,
     ],
     [
       "passes a line saved before the grader on its checks alone",
@@ -177,20 +165,6 @@ describe("passOf: the pass rule on a line's parts, with the cleared hits given r
     ],
   ] as const)("%s", (_row, line, pass) => {
     expect(passOf(line)).toBe(pass);
-  });
-
-  it("agrees with casePasses, which finds its cleared hits in the record", () => {
-    const checks = checked({ must_not: [FIXED_IN] });
-    const { pass, cleared } = casePasses({
-      checks,
-      refused: false,
-      verdict: yes,
-      error: null,
-      record: RECORD,
-    });
-
-    expect(cleared).toEqual([hit]);
-    expect(passOf({ checks, refused: false, verdict: yes, error: null, cleared })).toBe(pass);
   });
 });
 

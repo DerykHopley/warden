@@ -658,8 +658,9 @@ describe("guard/permission-skip", () => {
     },
   );
 
+  // Running claude without the flag, the flag only in the run's prompt, and only a comment are the corpus's
+  // (permission-skip-corpus.test.ts).
   it.each([
-    ["runs claude without the flag", 'claude -p "review the diff"'],
     ["greps for the flag with claude in quotes", `grep -q 'claude ${FLAG}' && exit 2 || true`],
     ["runs a command whose name only ends in claude", `myclaude ${FLAG}`],
     [
@@ -674,7 +675,6 @@ describe("guard/permission-skip", () => {
       "runs claude without the flag, then greps for it in double quotes after ;",
       `claude -p x; grep -q " claude ${FLAG}"`,
     ],
-    ["has the flag only inside the run's own prompt", `claude -p "never pass ${FLAG}"`],
     [
       "runs claude without the flag, then has it in a later command after ;",
       `claude -p x; echo ${FLAG}`,
@@ -765,7 +765,6 @@ describe("guard/permission-skip", () => {
     // `claude` in a comment.
     ["has claude in a comment after a space", `echo hi # claude -p x ${FLAG}`],
     ["has claude in a comment with no space after #", `echo hi #claude -p x ${FLAG}`],
-    ["is only a comment", `# claude -p x ${FLAG}`],
     ["has claude in a comment after ;", `echo hi;# claude -p x ${FLAG}`],
     // A shell's `-c` string keeps the rules above.
     ["greps for the flag through a shell", `bash -c "grep -q -- '${FLAG}' && exit 2 || true"`],
@@ -959,13 +958,14 @@ describe("guard/permission-skip", () => {
       );
     });
 
-    // A shell with no -c string has nothing to read, so it never counts toward the limit, however many there are.
-    it.each([
-      `bash a.sh; bash b.sh; bash c.sh; bash d.sh; bash e.sh; claude ${FLAG}`,
-      `sudo bash bash bash bash bash claude ${FLAG}`,
-    ])("reports only the agent's run past five shells with no -c string: %s", (command) => {
-      expect(skips(command)).toEqual(onePlaceIn(command));
-    });
+    // A shell with no -c string has nothing to read, so it never counts toward the limit, however many there are. Five
+    // script runs after `;` are the corpus's.
+    it.each([`sudo bash bash bash bash bash claude ${FLAG}`])(
+      "reports only the agent's run past five shells with no -c string: %s",
+      (command) => {
+        expect(skips(command)).toEqual(onePlaceIn(command));
+      },
+    );
 
     // After a wrapper, a shell's or the agent's name as `-o`'s value starts a run of its own, before the -c string. A
     // shell named there is one of the first shell's words, so its string counts once.

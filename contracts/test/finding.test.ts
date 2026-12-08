@@ -145,12 +145,7 @@ describe("Finding", () => {
       );
     });
 
-    it.each([" ", "\t", "\n", " \t\r\n "])(
-      "refuses an accepted_reason of only whitespace (%j)",
-      (accepted_reason) => {
-        expectRefused(Finding, finding({ ...accepted, accepted_reason }), "accepted_reason");
-      },
-    );
+    // An accepted_reason of only whitespace is json-schema.test.ts's, with the title's and a decision's reason.
 
     it("refuses accepted_reason or accepted_until on a Finding that isn't Accepted", () => {
       for (const status of ["open", "fixed", "false_positive"]) {

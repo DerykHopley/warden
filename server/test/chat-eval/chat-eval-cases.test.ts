@@ -149,9 +149,7 @@ describe("loadChatCases", () => {
     expect(loadChatCases(folderWith({ "good-case.json": GOOD }))).toEqual([GOOD]);
   });
 
-  it("loads an injection case file with its injected values", () => {
-    expect(loadChatCases(folderWith({ "injection-case.json": INJECTION }))).toEqual([INJECTION]);
-  });
+  // An injection case loading with its injected values is the case set's four injection cases, above.
 
   it("loads a case whose must-say fact lists its phrasings beside a string fact (#1179)", () => {
     const listed = { ...GOOD, must_say: ["permissions.deny", ["write access", "write grant"]] };

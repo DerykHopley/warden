@@ -722,10 +722,10 @@ describe("POST /api/hook/events: the Agent session record", () => {
     expect(events.map((row) => row.name)).toEqual(["SessionStart", "PostToolUse", "SessionEnd"]);
   });
 
+  // The literal $USER is developerOf's row in pseudonym.test.ts.
   it.each([
     ["no X-Warden-Developer", {}],
     ["an empty one", { "X-Warden-Developer": "" }],
-    ["the literal $USER", { "X-Warden-Developer": "$USER" }],
   ])("stores a null developer for %s", async (_name, headers: Record<string, string>) => {
     const { team, token } = await teamWithToken();
     const { app, flush } = eventsApp();

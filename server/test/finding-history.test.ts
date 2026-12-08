@@ -121,7 +121,8 @@ describe("finding_history is append-only", () => {
   });
 });
 
-// 0005_person_decisions: a person's named decision is history too (ADR 0005); an agent only proposes, so never.
+// 0005_person_decisions: a person's named decision is history too (ADR 0005); an agent only proposes, so never. A
+// person's row and the daily Job's are written by decisions-api.test.ts and daily-expiry.test.ts.
 describe("finding_history's actor_kind", () => {
   const historyRow = (actor_kind: string, actor_id: string) =>
     withTeamAs.warden_app(team, (tx) =>
@@ -141,12 +142,6 @@ describe("finding_history's actor_kind", () => {
         .execute(),
     );
 
-  it("takes a person", async () => {
-    await historyRow("person", "user_lead");
-
-    expect((await rows()).at(-1)).toMatchObject({ actor_kind: "person", actor_id: "user_lead" });
-  });
-
   it("refuses an agent, and adds no row", async () => {
     const before = await rows();
 
@@ -155,13 +150,6 @@ describe("finding_history's actor_kind", () => {
     );
 
     expect(await rows()).toEqual(before);
-  });
-
-  // 0006_proposals: the daily Job reopens an expired acceptance.
-  it("takes the daily Job", async () => {
-    await historyRow("job", "daily-expiry");
-
-    expect((await rows()).at(-1)).toMatchObject({ actor_kind: "job", actor_id: "daily-expiry" });
   });
 });
 

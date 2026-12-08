@@ -918,19 +918,8 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
     },
   );
 
-  it("reads both Langfuse keys, with Langfuse's EU region unless LANGFUSE_BASE_URL names another", () => {
-    const keys = { LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk-lf-1" };
-    expect(judgeSettings(keys).langfuse).toEqual({
-      publicKey: "pk-lf-1",
-      secretKey: "sk-lf-1",
-      baseUrl: "https://cloud.langfuse.com",
-    });
-    expect(
-      judgeSettings({ ...keys, LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" }).langfuse
-        ?.baseUrl,
-    ).toBe("https://us.cloud.langfuse.com");
-  });
-
+  // Reading the keys and the region is loadConfig's: both read them with one reader. A key's value, and a URL that
+  // isn't https (the keys would leave over plain HTTP), stay here as security rows.
   it.each([
     ["LANGFUSE_PUBLIC_KEY", { LANGFUSE_PUBLIC_KEY: "pk-lf-planted" }, "LANGFUSE_SECRET_KEY"],
     ["LANGFUSE_SECRET_KEY", { LANGFUSE_SECRET_KEY: "sk-lf-planted" }, "LANGFUSE_PUBLIC_KEY"],
@@ -955,22 +944,11 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
     },
   );
 
-  it("traces nothing, and doesn't stop the run, for a LANGFUSE_BASE_URL that isn't https with neither key set", () => {
-    expect(
-      judgeSettings({ LANGFUSE_BASE_URL: "http://langfuse.example" }).langfuse,
-    ).toBeUndefined();
-  });
-
   it("turns localhost on with WARDEN_JUDGE_LOCALHOST=1", () => {
     expect(judgeSettings({ WARDEN_JUDGE_LOCALHOST: "1" }).allowLocalhost).toBe(true);
   });
 
-  it("refuses WARDEN_JUDGE_LOCALHOST=yes, naming the variable", () => {
-    expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: "yes" })).variables).toEqual([
-      "WARDEN_JUDGE_LOCALHOST",
-    ]);
-  });
-
+  // Any other value than 1 is loadConfig's row; a whitespace-only one, below, is the same refusal here.
   it("still refuses a whitespace-only WARDEN_JUDGE_LOCALHOST", () => {
     expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: " " })).variables).toEqual([
       "WARDEN_JUDGE_LOCALHOST",

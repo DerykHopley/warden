@@ -7,6 +7,8 @@ import { HOOK_EVENTS_PATH, managedSettings, type ManagedSettings } from "./manag
 const URL_BASE = "https://warden.example";
 const TOKEN = "org_a.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+// No SessionStart at any tier: Claude Code runs only `command` hooks for it, and skips an `http` one (#465). The exact
+// event lists below leave it out.
 const EVERY_TIER = ["PostToolUse", "PostToolUseFailure", "SessionEnd"];
 
 /** Every hook handler in the block, with the event it's under. */
@@ -30,16 +32,6 @@ describe("managedSettings: the events follow the Privacy tier", () => {
 
     expect(Object.keys(block.hooks).sort()).toEqual([...EVERY_TIER, "UserPromptSubmit"].sort());
   });
-
-  // Claude Code runs only `command` hooks for SessionStart: it skips an `http` one (#465).
-  it.each(["metadata", "details", "content"] as const)(
-    "at %s has no SessionStart, which Claude Code skips as an http hook",
-    (tier) => {
-      const block = managedSettings({ url: URL_BASE, token: TOKEN, tier });
-
-      expect(block.hooks).not.toHaveProperty("SessionStart");
-    },
-  );
 });
 
 describe("managedSettings: every hook is the same http handler", () => {

@@ -197,7 +197,7 @@ describe("openRouterModel (story 10)", () => {
       () => ({ error: "mid-generation" }),
       "answered no chat completion",
     ],
-    ["times out", neverAnswers, "timed out after 50 ms"],
+    // A timeout's own words are the Judge's timeout test below.
   ])(
     "names the step it was given when its call %s (Ask Warden, #1080)",
     async (_case, answer, failure) => {

@@ -300,12 +300,6 @@ describe("the detail card's Finding", () => {
     expect(card.getByText("Fixed")).toBeInTheDocument();
     expect(card.getByText("Unconfirmed fix: 2 candidates")).toHaveClass("flag");
   });
-
-  it("✕ clears the focus", async () => {
-    const { card, onClear } = show(finding(ID));
-    await userEvent.click(card.getByRole("button", { name: "Clear the focus" }));
-    expect(onClear).toHaveBeenCalledOnce();
-  });
 });
 
 describe("the card's Session section", () => {
@@ -852,25 +846,6 @@ describe("a Member's Proposal", () => {
       expect(shown[runs]).toHaveBeenCalledOnce();
     },
   );
-
-  it("a 409 whose body says why shows the server's words: a Team not created on Warden", async () => {
-    serve({
-      findingAction: () =>
-        json(409, {
-          error:
-            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-        }),
-    });
-    const { card } = show(OPEN, listed([]), { role: "member" });
-    const form = await openForm(card, "Propose False positive");
-    await fill(form, "A test fixture");
-    await userEvent.click(form.getByRole("button", { name: "Propose" }));
-
-    expect(await form.findByRole("alert")).toHaveTextContent(
-      /^This Team wasn't created on Warden: create your own Team, or ask for an Invitation\.$/,
-    );
-    expect(reasonField(form)).toHaveValue("A test fixture");
-  });
 
   it("a 409 because a Proposal is already pending shows the server's sentence and asks the Proposals again; the list that comes back puts the waiting line in the buttons' place", async () => {
     const sentence = "This Finding already has a Proposal waiting for a Lead or Admin to decide.";

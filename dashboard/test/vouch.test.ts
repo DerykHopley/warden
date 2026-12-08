@@ -65,18 +65,7 @@ describe("switchCatalogueInTeam", () => {
     }
   });
 
-  it("hands back the Team check's own refusals: too many sign-ins, a Team not opened", async () => {
-    serve({ me: () => json(429, {}, { "Retry-After": "30" }) });
-    expect(await switchCatalogueInTeam(getToken, "org_a", ID, true)).toEqual({
-      kind: "too-many-sign-ins",
-      retryAfter: 30,
-    });
-    serve({ me: () => json(409, { error: "not opened" }) });
-    expect(await switchCatalogueInTeam(getToken, "org_a", ID, true)).toEqual({
-      kind: "team-not-opened",
-    });
-    expect(callsTo(PATH)).toHaveLength(0);
-  });
+  // Its pass-through of the Team check's refusals is reviewControlInTeam's, the same two lines.
 });
 
 describe("reviewControlInTeam (slice 7b)", () => {

@@ -133,17 +133,6 @@ describe("0029_chat_conversations", () => {
     }
   });
 
-  it("deletes a conversation's checkpoints and writes with it", async () => {
-    const { team, conversation } = await storedConversation();
-
-    await withTeam(team, (tx) =>
-      tx.deleteFrom("chat_conversations").where("id", "=", conversation).execute(),
-    );
-
-    expect(await counts(withTeam, team)).toEqual({
-      chat_conversations: 0,
-      chat_checkpoints: 0,
-      chat_checkpoint_writes: 0,
-    });
-  });
+  // The cascade that deletes a conversation's checkpoints and writes with it is the daily step's test
+  // (chat-daily-step.test.ts), which deletes only the conversation.
 });

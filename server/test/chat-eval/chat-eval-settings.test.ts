@@ -86,10 +86,15 @@ describe("readChatEvalSettings: the grader", () => {
       { WARDEN_EVAL_GRADER: "openai/gpt-6-luna", WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
       /^WARDEN_EVAL_GRADER names openai\/gpt-6-luna, which needs OPENROUTER_API_KEY$/,
     ],
-  ])("stops at a grader %s, naming the variable", (_row, extra, message) => {
-    if (typeof message === "string") expect(thrown(env(extra))).toBe(message);
-    else expect(thrown(env(extra))).toMatch(message);
-  });
+  ])(
+    "stops at a grader %s, naming the variable, as the grader check does",
+    (_row, extra, message) => {
+      if (typeof message === "string") expect(thrown(env(extra))).toBe(message);
+      else expect(thrown(env(extra))).toMatch(message);
+      // readGraderSetting, the grader check's reader, stops on the same words.
+      expect(() => readGraderSetting(env(extra), () => {})).toThrow(message);
+    },
+  );
 
   it.each([
     [
@@ -131,11 +136,7 @@ describe("readGraderSetting: the grader alone, for the grader check", () => {
     });
   });
 
-  it("names the key variables a paid grader needs, and no key", () => {
-    expect(() => readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5" })).toThrow(
-      `WARDEN_EVAL_GRADER names anthropic/claude-sonnet-5.5, which needs ${ANY_KEY}`,
-    );
-  });
+  // Its refusals, a paid grader's missing key among them, are the grader table's rows above.
 
   it.each([
     [

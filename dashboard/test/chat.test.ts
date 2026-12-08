@@ -246,15 +246,8 @@ describe("askWardenInTeam", () => {
     }
   });
 
-  it("ends the session when /api/me says it has ended, and posts nothing", async () => {
-    serve({ me: () => json(401, {}), chatAnswer: () => ndjson([line({ type: "done" })]) });
-
-    expect(await askWardenInTeam(getToken, "org_a", question, asking())).toEqual({
-      kind: "session-ended",
-    });
-    expect(callsTo("/api/chat/answers")).toHaveLength(0);
-  });
-
+  // /api/me's 401 comes back from writeInTeam as session-ended (members.test.ts's "hands back the Team check's
+  // refusal" row for 401), and askWardenInTeam hands that kind back as it is.
   it("posts nothing once the question was stopped during the Team check", async () => {
     serve({ me: meIn("org_a"), chatAnswer: () => ndjson([line({ type: "done" })]) });
     const stop = new AbortController();
@@ -331,11 +324,9 @@ describe("loadConversation", () => {
     expect(await load()).toEqual({ kind: "failed" });
   });
 
-  it.each<[string, Routes]>([
-    ["/api/me", { me: () => json(401, {}) }],
-    ["the read", { me: meIn("org_a"), chatConversation: () => json(401, {}) }],
-  ])("ends the session when %s says it has ended", async (_where, routes) => {
-    serve(routes);
+  // /api/me's 401 is the Team check's own: askInTeam's tests (patch.test.ts, members.test.ts).
+  it("ends the session when the read says it has ended", async () => {
+    serve({ me: meIn("org_a"), chatConversation: () => json(401, {}) });
 
     expect(await load()).toEqual({ kind: "session-ended" });
   });

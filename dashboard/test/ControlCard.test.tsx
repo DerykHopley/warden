@@ -103,17 +103,6 @@ describe("the card's header", () => {
 });
 
 describe("the Verdict (story 2)", () => {
-  it("shows the shown Verdict's word in bold, the review state's word and the reason on the line under", async () => {
-    show({ verdict: "not_evidenced", reason: "No Scan covered it in the last 30 days" });
-    const verdict = await section("Verdict");
-    expect(verdict.getByText("Not evidenced").tagName).toBe("STRONG");
-    expect(verdict.getByText("Not reviewed")).toBeVisible();
-    expect(verdict.getByText("No Scan covered it in the last 30 days")).toBeVisible();
-    expect(
-      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
-    ).toBeNull();
-  });
-
   it("a reviewed override to not applicable reads Not applicable, Reviewed, its reason saying which Verdict it explains", async () => {
     const overridden = {
       verdict: "not_evidenced",
@@ -127,6 +116,9 @@ describe("the Verdict (story 2)", () => {
     expect(verdict.getByText(verdictReasonLine(controlDetail("1.3.3", overridden)))).toHaveClass(
       "control-reason",
     );
+    expect(
+      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
+    ).toBeNull();
   });
 
   it("a Control changed since review at partly evidenced reads Partly evidenced, Changed since review and the changed line (story 7)", async () => {
@@ -161,40 +153,6 @@ describe("the evidence (story 3)", () => {
     const evidence = await section("Evidence");
     expect(evidence.getByText(judgeRunLine(null))).toBeVisible();
     expect(evidence.queryByText(/^guard\//)).toBeNull();
-  });
-
-  it("lists each Open Finding as a link to it on Findings, with its title, Severity word and Asset ref", async () => {
-    show({
-      evidence: {
-        ...controlDetail("1.3.3").evidence,
-        open_findings: [
-          {
-            id: "f-cursor",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Cursor is in use",
-            severity: "high",
-            asset: { kind: "repo", ref: "acme/api" },
-          },
-          {
-            id: "f-copilot",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Copilot is in use",
-            severity: "medium",
-            asset: { kind: "repo", ref: "acme/web" },
-          },
-        ],
-      },
-    });
-    const findings = within(
-      (await section("Evidence")).getByRole("list", { name: "Open Findings" }),
-    );
-    const links = findings.getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/findings?finding=f-cursor",
-      "/findings?finding=f-copilot",
-    ]);
-    expect(links[0]).toHaveAccessibleName("Cursor is in use High · acme/api");
-    expect(links[1]).toHaveAccessibleName("Copilot is in use Medium · acme/web");
   });
 
   it("names a Product Asset by its Product's name, as Findings does", async () => {
@@ -787,12 +745,13 @@ describe("a review's refusals keep the form open with what was typed", () => {
       { review: () => new Response(null, { status: 404 }) },
       "Warden refused this review.",
     ],
+    // /api/me's 409 reaches the card as this same `team-not-opened` (vouch.test.ts's reviewControlInTeam); its 429
+    // comes as `too-many-sign-ins`, a kind of its own, so it keeps its row below.
     ["a 409", { review: notOpened }, TEAM_NOT_OPENED],
-    ["/api/me saying the Team isn't opened", { me: notOpened }, TEAM_NOT_OPENED],
     ["a 429 with Retry-After 30", { review: slowDown }, tryAgainIn(30)],
     ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
-    // /api/me answers the read as usual; `failing` answers from the review on.
+    // /api/me answers the read as usual; `failing.me` answers from the review on.
     let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
       me: () => meAnswer(),

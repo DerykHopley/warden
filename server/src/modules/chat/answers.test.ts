@@ -164,20 +164,12 @@ describe("ChatAnswers.answer's model call", () => {
     expect(answer).toEqual({ refusal: true });
   });
 
-  it("throws ModelCallFailed when the call fails", async () => {
+  it("throws ModelCallFailed naming Ask Warden's model call, not the Judge's, when Ask Warden's model fails", async () => {
     const { answers } = answersWith(() => new Response("upstream down", { status: 500 }));
 
-    await expect(
-      answers.answer(TEAM, { findingId: ENV.id, question: "How do I fix it?" }),
-    ).rejects.toThrow(ModelCallFailed);
-  });
-
-  it("names Ask Warden's model call, not the Judge's, when Ask Warden's model fails", async () => {
-    const { answers } = answersWith(() => new Response("upstream down", { status: 500 }));
-
-    await expect(
-      answers.answer(TEAM, { findingId: ENV.id, question: "How do I fix it?" }),
-    ).rejects.toThrow(new ModelCallFailed(`${CHAT_MODEL_CALL} answered 500`));
+    const answering = answers.answer(TEAM, { findingId: ENV.id, question: "How do I fix it?" });
+    await expect(answering).rejects.toBeInstanceOf(ModelCallFailed);
+    await expect(answering).rejects.toThrow(new ModelCallFailed(`${CHAT_MODEL_CALL} answered 500`));
   });
 });
 

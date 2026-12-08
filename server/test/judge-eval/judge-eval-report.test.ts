@@ -359,6 +359,7 @@ describe("ReportRuns: the paragraphs", () => {
       { ...runList(), runs: [{ ...FIRST, notes: [WHITESPACE] }] },
       "runs.0.notes.0",
     ],
+    ["the conclusions", { ...runList(), conclusions: [WHITESPACE] }, "conclusions.0"],
   ];
 
   it.each(refusals)(
@@ -527,13 +528,15 @@ const folderBytes = (folder: string) =>
 
 describe("eval:report: story 17, the report from the run list and its saved results", () => {
   it("writes the case set, criteria, summary, each run, the regressions with the flip as noise, the held-out score and the cost, in order, and exits 0", async () => {
-    const { runsFile, report } = reportFolder();
+    const { folder, runsFile } = reportFolder();
+    // A report path that doesn't exist yet; the INIT_CWD case below overwrites one that does.
+    const report = join(folder, "new-report.md");
 
     const { code, stdout, stderr } = await evalReport([runsFile, report]);
 
     expect(stderr).toBe("");
     expect(code).toBe(0);
-    expect(stdout).toContain(report);
+    expect(stdout).toBe(`wrote ${report}\n`);
     const written = readFileSync(report, "utf8");
     const at = (text: string) => {
       const found = written.indexOf(text);
@@ -595,17 +598,6 @@ describe("eval:report: story 17, the report from the run list and its saved resu
     expect(code).toBe(0);
     expect(stdout).toBe(`wrote ${report}\n`);
     expect(readFileSync(report, "utf8")).not.toBe("the old report\n");
-  });
-
-  it("writes a report path that doesn't exist yet", async () => {
-    const { folder, runsFile } = reportFolder();
-    const report = join(folder, "new-report.md");
-
-    const { code, stdout } = await evalReport([runsFile, report]);
-
-    expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
-    expect(readFileSync(report, "utf8")).toBe(render(FULL_FILES, runList(), runsFile));
   });
 
   it("is linked from docs/eval/README.md, the eval's own doc beside it, and the committed report exists", () => {
@@ -727,12 +719,6 @@ describe("eval:report: refuses, writing nothing", () => {
       { ...runList(), conclusions: [] },
       FULL_FILES,
       "runs.json: conclusions",
-    ],
-    [
-      "a conclusions paragraph of only spaces",
-      { ...runList(), conclusions: ["   "] },
-      FULL_FILES,
-      "runs.json: conclusions.0 holds no text",
     ],
     [
       "a repeated run name",

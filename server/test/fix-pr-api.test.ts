@@ -862,12 +862,13 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     expect(fake.writes()).toEqual([]);
   });
 
-  it.each([403, 422])("writes no revoked row when the token request answers %i", async (status) => {
+  // A 422 (an installation that doesn't reach the repo) is skipped the same way: the second-installation case below.
+  it("writes no revoked row when the token request answers 403", async () => {
     const { team, repoId, granted, finding } = await fixableTeam();
     const [installationId = 0] = granted;
     const fake = fakeGitHub({
       repoId,
-      installations: installationsOf(granted, { [installationId]: { status } }),
+      installations: installationsOf(granted, { [installationId]: { status: 403 } }),
     });
     const { app } = fixApp(fake);
 
@@ -878,7 +879,7 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     expect(fake.writes()).toEqual([]);
   });
 
-  it("uses the second installation's token when the first doesn't reach the repo", async () => {
+  it("uses the second installation's token when the first doesn't reach the repo (422), revoking neither", async () => {
     const first = newInstallation();
     const second = first + 1;
     const { team, repoId, finding } = await fixableTeam({ granted: [first, second] });
@@ -898,6 +899,7 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     ]);
     const used = fake.gitHub().filter((c) => !c.url.pathname.endsWith("/access_tokens"));
     expect(used.length).toBeGreaterThan(0);
+    expect(await grantRows(team, "revoked")).toHaveLength(0);
   });
 
   it("refuses a token holding workflows write beside the three, writing nothing", async () => {

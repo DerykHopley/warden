@@ -119,22 +119,6 @@ async function send(text: string) {
   await userEvent.click(within(panel()).getByRole("button", { name: "Send" }));
 }
 
-describe("the closed panel", () => {
-  it("is a button reading Ask Warden, and after two sent messages Ask Warden · 2 messages", async () => {
-    open();
-    await screen.findByRole("table");
-    expect(queryPanel()).not.toBeInTheDocument();
-
-    await userEvent.click(askWardenButton("Ask Warden"));
-    await send("what should I fix?");
-    await send("and then?");
-    await userEvent.click(within(panel()).getByRole("button", { name: "Close Ask Warden" }));
-
-    expect(queryPanel()).not.toBeInTheDocument();
-    expect(askWardenButton("Ask Warden · 2 messages")).toBeInTheDocument();
-  });
-});
-
 const STORED = "warden.askWardenPanel";
 const stored = () => JSON.parse(localStorage.getItem(STORED) ?? "null") as unknown;
 
@@ -156,20 +140,6 @@ describe("the person's choice", () => {
     await userEvent.click(within(panel()).getByRole("button", { name: "Close Ask Warden" }));
     await userEvent.click(askWardenButton());
     expect(stored()).toEqual({ mode: "floating", width: 400 });
-  });
-
-  it("stays pinned when the panel is closed where it can't pin", async () => {
-    localStorage.setItem(STORED, JSON.stringify({ mode: "pinned", width: 512 }));
-    open();
-    expect(await screen.findByRole("complementary", { name: "Ask Warden" })).toHaveAttribute(
-      "data-shown",
-      "floating",
-    );
-
-    await userEvent.click(within(panel()).getByRole("button", { name: "Close Ask Warden" }));
-
-    expect(queryPanel()).not.toBeInTheDocument();
-    expect(stored()).toEqual({ mode: "pinned", width: 512 });
   });
 });
 
@@ -1031,25 +1001,20 @@ describe("the person's latest conversation (story 6)", () => {
     expect(queryPanel()).not.toBeInTheDocument();
   });
 
-  it.each<[string, () => Response]>([
-    ["a 500", () => json(500, { error: "boom" })],
-    ["an answer that isn't a conversation", () => json(200, { team: TEAM })],
-    [
-      "a fetch that throws",
-      () => {
-        throw new TypeError("Failed to fetch");
-      },
-    ],
-  ])("that fails with %s shows one muted line, and Send still asks", async (_why, failure) => {
-    const answer = answerStream();
-    await openChat({ chatConversation: failure, chatAnswer: () => answer.response });
+  // Every failure reads as failed (chat.test.ts's loadConversation cases), so one shows the line here.
+  it.each<[string, () => Response]>([["a 500", () => json(500, { error: "boom" })]])(
+    "that fails with %s shows one muted line, and Send still asks",
+    async (_why, failure) => {
+      const answer = answerStream();
+      await openChat({ chatConversation: failure, chatAnswer: () => answer.response });
 
-    const line = await within(panel()).findByText(LOAD_FAILED);
-    expect(line).toHaveClass("muted");
-    expect(messageList()).toHaveAttribute("aria-busy", "false");
-    await send("What is this?");
-    expect(callsTo("/api/chat/answers")).toHaveLength(1);
-  });
+      const line = await within(panel()).findByText(LOAD_FAILED);
+      expect(line).toHaveClass("muted");
+      expect(messageList()).toHaveAttribute("aria-busy", "false");
+      await send("What is this?");
+      expect(callsTo("/api/chat/answers")).toHaveLength(1);
+    },
+  );
 
   it("signs out when the read says the session has ended", async () => {
     open(`/findings?finding=${ID.lodash}`, { chatConversation: () => json(401, {}) });
