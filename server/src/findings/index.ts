@@ -116,10 +116,12 @@ export interface LastScanCoverage {
   /**
    * The pairs it saw a Finding on (#1287), read from what is stored, as a later Spot run that sees a Finding again
    * overwrites its `last_seen_scan`: a Finding whose `last_seen_scan` or `first_seen_scan` is this Scan, whatever its
-   * Status now; or one Open or Accepted now, on a pair this Scan covered, opened by a run that started no later than
-   * this Scan, last seen by a Spot run of the same module that started after it, and not Fixed as this Scan left it
-   * (Fixed by it, or by an earlier run with no change since). That last also takes in a Finding this Scan left as it
-   * was in a file it couldn't read, once a later Spot run sees it: the stored data can't tell the two apart.
+   * Status now; or one Open, Accepted or False positive now, on a pair this Scan covered, opened by a run that started
+   * no later than this Scan, last seen by a Spot run of the same module that started after it, and not Fixed as this
+   * Scan left it (Fixed by it, or by an earlier run with no change since). That last also takes in a Finding this Scan
+   * left as it was in a file it couldn't read, and a False positive Finding it covered but didn't see (reconcile never
+   * marks one Fixed, #1298), once a later Spot run sees it: the stored data can't tell either from one it saw. A newer
+   * run did see the problem, so `found` is never untrue of the Asset.
    */
   found: RuleAssetPair[];
   /**
@@ -807,7 +809,8 @@ export function createFindings({
               eb("f.last_seen_scan", "=", scan.id),
               eb("f.first_seen_scan", "=", scan.id),
               eb.and([
-                eb("f.status", "in", ["open", "accepted"]),
+                // False positive too (#1298): marking one doesn't undo what the Scan saw.
+                eb("f.status", "in", ["open", "accepted", "false_positive"]),
                 pairCovered(eb),
                 // A `first_seen_scan` with no `scans` row is treated as started no later than the Scan, as reconcile's
                 // `runsStartedAfter` treats it.

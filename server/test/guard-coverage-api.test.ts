@@ -579,6 +579,117 @@ describe("GET /api/guard/coverage: a later run sees the Scan's Finding again (#1
     // Neither later-applied run overwrote what the Scan saw.
     expect((await findings.list(team))[0]!.last_seen_scan).toBe(last.id);
   });
+
+  /** Marks the Team's only Finding False positive, as a person does. */
+  async function markOnlyFindingFalsePositive(team: string) {
+    const [finding] = await findings.list(team);
+    await findings.markFalsePositive(team, finding!.id, {
+      actor: admin,
+      reason: "A placeholder value, not a real key",
+    });
+  }
+
+  it("keeps a False positive Finding the last Scan saw, but didn't open, found once a later Spot run sees it (#1298)", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await markOnlyFindingFalsePositive(team);
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+
+    const spot = await guardSpotRun(team, [seen]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+    const [finding] = await findings.list(team);
+    expect(finding).toMatchObject({ status: "false_positive", last_seen_scan: spot.id });
+  });
+
+  it("keeps a Finding marked False positive before the last Scan found, once the Scan and a later Spot run see it (#1298)", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await markOnlyFindingFalsePositive(team);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+
+    await guardSpotRun(team, [seen]);
+
+    expect((await findings.list(team))[0]!.status).toBe("false_positive");
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+  });
+
+  it("keeps a Finding the last Scan opened found once it is False positive and a later Spot run sees it (#1298)", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await markOnlyFindingFalsePositive(team);
+
+    await guardSpotRun(team, [seen]);
+
+    expect((await findings.list(team))[0]!.status).toBe("false_positive");
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+  });
+
+  it("reads found for a False positive Finding the last Scan covered but didn't see, once a later Spot run sees it: the stored data's limit (#1298)", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await markOnlyFindingFalsePositive(team);
+    // Reconcile never marks a False positive Finding Fixed, so the Scan that didn't see it leaves no trace of that.
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+    expect((await findings.list(team))[0]!.status).toBe("false_positive");
+
+    await guardSpotRun(team, [seen]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+  });
+
+  it("doesn't read found for a Finding the last Scan marked Fixed, a later Spot run reopened, then marked False positive (#1298)", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+    expect((await findings.list(team))[0]!.status).toBe("fixed");
+    await guardSpotRun(team, [seen]);
+    await markOnlyFindingFalsePositive(team);
+
+    const body = states(await coverage(team));
+
+    expect(body[SECRET]!.found).toEqual([]);
+  });
+
+  it("keeps a pair the Scan didn't cover (a Repo read in part) not_checked when a later Spot run sees its False positive Finding (#1298)", async () => {
+    const team = await teamWithMember();
+    const assets = [repo("web"), repo("big")];
+    const rules = [SECRET, MCP];
+    const seen = observation(repo("big"), SECRET);
+    await findings.reconcile(guardScan(team, assets, rules, [seen]));
+    await markOnlyFindingFalsePositive(team);
+    const last = guardScan(team, assets, rules);
+
+    await findings.scan(
+      { id: last.id, started_at: last.started_at, team, module: "guard", assets, rules },
+      async (recorder) => {
+        recorder.partial(repo("big"), [MCP]);
+      },
+    );
+    await guardSpotRun(team, [seen]);
+
+    expect((await findings.list(team))[0]!.status).toBe("false_positive");
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: [], passed: ["web"], not_checked: ["big"] },
+      [MCP]: { found: [], passed: ["big", "web"], not_checked: [] },
+    });
+  });
 });
 
 describe("GET /api/guard/coverage: another Team never sees it", () => {
