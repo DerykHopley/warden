@@ -64,13 +64,16 @@ async function tabThrough(page: Page, times: number) {
   return reached;
 }
 
-test("Tab reaches the Level line's link, each card, then each filter tab, then each row, in order, then the closed panel's button, and leaves", async ({
+test("Tab reaches the Level line's link, What Warden checked's button, each card, then each filter tab, then each row, in order, then the closed panel's button, and leaves", async ({
   page,
 }) => {
   await open(page, 1024);
   await page.getByRole("button", { name: "Sign out" }).focus();
 
-  expect(await tabThrough(page, 1)).toEqual(["a:see the journey"]);
+  expect(await tabThrough(page, 2)).toEqual([
+    "a:see the journey",
+    "button:Show the Rules by topic",
+  ]);
   const reached = await tabThrough(page, 5 + 14 + 7 + 2);
 
   const cards = await page.locator(".finding-card .card-title").allTextContents();

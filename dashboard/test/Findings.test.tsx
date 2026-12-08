@@ -296,6 +296,192 @@ describe("the Scan now line (#342)", () => {
   );
 });
 
+describe("What Warden checked (spec #1275, story 10)", () => {
+  const SHOP = { kind: "repo", ref: "https://github.com/acme/shop-web" };
+  /** The demo seed's last Guard Scan: one Repo, three Rules, each found there. */
+  const DEMO_SCAN = {
+    id: "scan-1",
+    started_at: "2026-12-08T09:00:00.000Z",
+    repos: [SHOP],
+    rules: [
+      {
+        rule_id: "guard/secret-in-repo",
+        topic: "secrets",
+        title: "A secret is committed to the repo",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+      {
+        rule_id: "guard/blanket-bash-allow",
+        topic: "agent_permissions",
+        title: "A broad Bash allow gets round the agent's deny rules",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+      {
+        rule_id: "guard/agent-can-read-env",
+        topic: "agent_permissions",
+        title: "The agent can read .env files",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+    ],
+  };
+  /** The same Scan, had it found nothing. */
+  const CLEAN_SCAN = {
+    ...DEMO_SCAN,
+    rules: DEMO_SCAN.rules.map((rule) => ({ ...rule, found: [], passed: [SHOP] })),
+  };
+  const coverage =
+    (last_scan: unknown, team = TEAM) =>
+    () =>
+      json(200, { team, last_scan });
+  const block = () => screen.queryByRole("region", { name: "What Warden checked" });
+  /** Waits for `count` GET /api/guard/coverage calls, then for the last answer to be read and rendered. */
+  const coverageAnswered = async (count = 1) => {
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(count), {
+      timeout: 3000,
+    });
+    await settle();
+  };
+  /** The page as it reads with the demo Findings, whatever the block does. */
+  const expectRestOfPage = () => {
+    expect(
+      screen.getByRole("heading", { level: 1, name: "7 open Findings, 2 Critical" }),
+    ).toBeInTheDocument();
+    expect(cards()).toHaveLength(5);
+    expect(rows()).toHaveLength(7);
+  };
+
+  it("asks for the coverage beside the Findings list, and shows the block with the list, never above it later", async () => {
+    const list = deferred<Response>();
+    const late = deferred<Response>();
+    open("/findings", demoFindings, {
+      findings: () => list.promise,
+      guardCoverage: () => late.promise,
+    });
+    // Both reads start at once: the coverage doesn't wait for the list.
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(1));
+    expect(callsTo("/api/findings")).toHaveLength(1);
+
+    // The list answers first: the page keeps loading rather than show Start here, which the block would push down.
+    list.resolve(answer());
+    await settle();
+    expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Start here" })).not.toBeInTheDocument();
+
+    late.resolve(coverage(DEMO_SCAN)());
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+    const summary = screen.getByRole("heading", { level: 1 });
+    const startHere = screen.getByRole("heading", { level: 2, name: "Start here" });
+    expect(summary.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      region.compareDocumentPosition(startHere) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows no block before the first Guard Scan, and the summary, Start here and the table still show", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(null) });
+    await screen.findByRole("table");
+    await coverageAnswered();
+
+    expect(block()).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Last Scan:/)).not.toBeInTheDocument();
+    expectRestOfPage();
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => json(500, { error: "Internal Server Error" })],
+    ["a body that doesn't parse", () => json(200, { team: TEAM, last_scan: { id: "scan-1" } })],
+  ])(
+    "shows no block when the coverage read answers %s, and the rest of the page is unchanged",
+    async (_, guardCoverage) => {
+      open("/findings", demoFindings, { guardCoverage });
+      await screen.findByRole("table");
+      await coverageAnswered();
+
+      expect(block()).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expectRestOfPage();
+    },
+  );
+
+  it("shows no block for an answer about another Team", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(DEMO_SCAN, "org_b") });
+    await screen.findByRole("table");
+    // Asked again three times, as every read on the page is, then counted as not answering.
+    await coverageAnswered(4);
+
+    expect(block()).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expectRestOfPage();
+  });
+
+  it("ends the session when the coverage read answers 401", async () => {
+    const { onSessionEnded } = open("/findings", demoFindings, {
+      guardCoverage: () => json(401, { error: "Unauthorized" }),
+    });
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows a Team with no Findings, whose last Guard Scan found nothing, the block with 0 found something", async () => {
+    open("/findings", [], {
+      guardCoverage: coverage(CLEAN_SCAN),
+      repos: () => json(200, { repos: [] }),
+    });
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+
+    expect(
+      within(region).getByText(
+        "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 3 passed, 0 found something.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No Findings yet: they appear after the first Scan or Spot run."),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the Rules by topic with Show the Rules by topic, which becomes Hide the Rules, aria-expanded following it", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(DEMO_SCAN) });
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+    const toggle = within(region).getByRole("button", { name: "Show the Rules by topic" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveClass("secondary");
+    expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAccessibleName("Hide the Rules");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(region)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["Secrets", "Agent permissions"]);
+    const secrets = within(region).getByRole("list", { name: "Secrets" });
+    expect(
+      within(secrets)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["A secret is committed to the repo: found on https://github.com/acme/shop-web"]);
+    expect(
+      within(within(region).getByRole("list", { name: "Agent permissions" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(2);
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAccessibleName("Show the Rules by topic");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+  });
+});
+
 describe("the Level line", () => {
   it("reads Level: Quick · see the journey above the summary line, from /api/me's answer, with no call of its own", async () => {
     open();

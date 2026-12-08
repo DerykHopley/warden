@@ -1,6 +1,7 @@
 // Story 9, end to end: a Member opening Warden lands on the Findings page with their Team's seeded Findings, the
 // top 5 in order, filters that change the table and step back with Back, and a selection a reload keeps.
 import type { Page } from "@playwright/test";
+import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { isOnTop } from "./on-top.ts";
 import { expect, GRACE, test } from "./session.ts";
 
@@ -48,6 +49,61 @@ test("a Member lands on Findings, filters the table, steps Back, and keeps a sel
   expect(page.url()).toBe(selected);
   await expect(card).toHaveAttribute("aria-current", "true");
 });
+
+// Spec #1275, story 10, end to end: the seeded Team's last Guard Scan, through the real GET /api/guard/coverage. The
+// wording over other Scans (passed, not fully checked, plurals) is dashboard/test/what-warden-checked.test.ts's.
+test("a Member sees What Warden checked above Start here, and opens the Rules by topic", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(GRACE);
+  await page.goto("/findings");
+
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  await expect(block).toContainText(
+    "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 0 passed, 3 found something.",
+  );
+  const startHere = page.getByRole("heading", { level: 2, name: "Start here" });
+  const above = await block.evaluate(
+    (region, heading) =>
+      Boolean(region.compareDocumentPosition(heading!) & Node.DOCUMENT_POSITION_FOLLOWING),
+    await startHere.elementHandle(),
+  );
+  expect(above).toBe(true);
+
+  const toggle = block.getByRole("button", { name: "Show the Rules by topic" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(block.getByRole("button", { name: "Hide the Rules" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(block.getByRole("list", { name: "Secrets" }).getByRole("listitem")).toContainText([
+    "A secret is committed to the repo: found on https://github.com/acme/shop-web",
+  ]);
+});
+
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, What Warden checked with its Rules open fits, its button a 44px target with the focus ring`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(GRACE);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/findings");
+    const block = page.getByRole("region", { name: "What Warden checked" });
+    await block.getByRole("button", { name: "Show the Rules by topic" }).click();
+    const toggle = block.getByRole("button", { name: "Hide the Rules" });
+    await expect(block.getByRole("list", { name: "Agent permissions" })).toBeVisible();
+
+    await expectNoSidewaysScroll(page);
+    // Nothing in the block reaches past its own right edge.
+    const overflow = await block.evaluate((region) => region.scrollWidth - region.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await expectTargets([toggle]);
+    await expectRings(page, [toggle]);
+  });
+}
 
 // #452: a Proposal answered 404 (the Finding has left the Team) puts the gone notice on the page, and the full-screen
 // panel on a phone closes so the notice can be read. #491: submitted from the keyboard, focus stays on the busy submit

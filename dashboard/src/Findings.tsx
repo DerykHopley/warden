@@ -30,13 +30,19 @@ import {
 } from "./finding-words.ts";
 import {
   assetLabel,
+  checkedLine,
+  fetchCoverage,
   fetchFindings,
   inView,
   productName,
+  ruleLine,
+  rulesByTopic,
   shortId,
   summaryLine,
   topFive,
+  type CoverageResult,
   type FindingsResult,
+  type LastScan,
 } from "./findings.ts";
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { findingsViewWords } from "./panel.ts";
@@ -82,6 +88,19 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     [getToken, me.team],
   );
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
+  // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
+  // lands above Start here and the table once they're on screen, moving them under a click or a Tab.
+  const askCoverage = useCallback(
+    (signal: AbortSignal) =>
+      askAboutTeam(
+        () => fetchCoverage(getToken),
+        (result) => (result.kind === "coverage" ? result.team : undefined),
+        me.team,
+        signal,
+      ),
+    [getToken, me.team],
+  );
+  const coverage = useWardenCall<CoverageResult>(askCoverage, onSessionEnded);
   // The Team's Products, once per page load, only to name a Product Asset and link it to Products: until they come, or
   // when they're refused, each Asset shows its ref, with no link, and the page says nothing about it.
   const listProducts = useCallback(
@@ -181,10 +200,12 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           {FINDING_GONE}
         </p>
       )}
-      {list.result === "loading" && <p className="muted">Loading Findings…</p>}
+      {(list.result === "loading" || (findings !== null && coverage.result === "loading")) && (
+        <p className="muted">Loading Findings…</p>
+      )}
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
-      {findings !== null && (
+      {findings !== null && coverage.result !== "loading" && (
         <>
           {me.level !== null && <LevelLine level={me.level} />}
           <h1 className="summary-line">{summaryLine(findings)}</h1>
@@ -192,6 +213,9 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
             <NoFindingsLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
           ) : (
             <FindingsScanLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
+          )}
+          {coverage.result.kind === "coverage" && coverage.result.last_scan !== null && (
+            <CheckedBlock scan={coverage.result.last_scan} products={products} />
           )}
           <TopFive
             findings={topFive(findings)}
@@ -309,6 +333,40 @@ function ScanLine() {
     <p className="setup-line">
       <a href={`/setup#${REPOS_ANCHOR}`}>Scan now</a> on Setup.
     </p>
+  );
+}
+
+/**
+ * What Warden checked (spec #1275, story 10): the Team's last Guard Scan in one line, and its Rules by topic behind a
+ * button, for every Role. A pointer, not a notice, as the repos lines are: the page shows nothing before the first Guard
+ * Scan, when it can't be read, or for an answer about a Team the person switched away from.
+ */
+function CheckedBlock({ scan, products }: { scan: LastScan; products: readonly Product[] | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="card what-checked" aria-labelledby="what-checked">
+      <h2 id="what-checked">What Warden checked</h2>
+      <p>{checkedLine(scan)}</p>
+      <button
+        type="button"
+        className="secondary"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {open ? "Hide the Rules" : "Show the Rules by topic"}
+      </button>
+      {open &&
+        rulesByTopic(scan).map(({ topic, name, rules }) => (
+          <div key={topic} className="checked-topic">
+            <h3 id={`checked-${topic}`}>{name}</h3>
+            <ul aria-labelledby={`checked-${topic}`}>
+              {rules.map((rule) => (
+                <li key={rule.rule_id}>{ruleLine(rule, products)}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+    </section>
   );
 }
 

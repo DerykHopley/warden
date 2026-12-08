@@ -976,6 +976,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .start-here h2,
+.what-checked h2,
 .all-findings h2,
 .audit h2,
 .setup-section h2 {
@@ -983,6 +984,33 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+/* What Warden checked (spec #1275, story 10): a card under the summary's lines, above "Start here". Its h2 is the
+   section headings' (the card's first child, so no space above); its button the secondary Button; the Rules by topic a
+   quiet list, a Repo's long ref wrapping rather than the page scrolling sideways. */
+.what-checked {
+  margin-top: 24px;
+}
+
+.what-checked p {
+  margin: 0 0 12px;
+}
+
+.what-checked h3 {
+  margin: 16px 0 4px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.what-checked ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.what-checked li {
+  overflow-wrap: anywhere;
 }
 
 /* Under 640px the cards stack; from 640px they wrap two or three to a row; from 1100px five sit in a row. */
