@@ -25,15 +25,8 @@ export const DEVICE_APPROVAL_PAGE = "/device";
 export const CREATED_LANDING = ME_PAGE;
 
 /**
- * Whether this is an Admin whose first day shows on Me (#945), from /api/me: only an Admin's first day trims the
- * header's pages, until spec #1275's slice 6 moves the header onto the path model. No Role (no Team) is never one.
- */
-export const adminFirstDayShows = (me: Pick<MeBody, "role" | "firstDayShown">): boolean =>
-  me.role === "admin" && me.firstDayShown;
-
-/**
  * Whether anyone's first day shows on Me, from /api/me: every Role's is a path on the first-day start (#1378), so the
- * shell reads that start while this holds. No Role (no Team) is never one.
+ * shell reads that start, and trims the header by it (#1379), while this holds. No Role (no Team) is never one.
  */
 export const firstDayShows = (me: Pick<MeBody, "role" | "firstDayShown">): boolean =>
   me.role !== null && me.firstDayShown;

@@ -1,5 +1,5 @@
 // The Team's first-day start (#945, #1358, #1378): the one small read the shell makes while anyone's first day shows.
-// The header trims an Admin's pages by it, and Me's first-day path opens on the same answer, so the two never disagree
+// The header trims anyone's pages by it (#1379), and Me's first-day path opens on the same answer, so the two never disagree
 // and the start is asked for once per page load.
 import { useCallback } from "react";
 import type { GetToken, Refused } from "./api.ts";

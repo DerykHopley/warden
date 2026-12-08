@@ -475,6 +475,8 @@ describe("the header while an Admin's first day shows (#945)", () => {
   /** A new Team's Admin: their path is at step 1, Connect GitHub, done on Setup (spec #1275, story 5). */
   const NEW_TEAM = ["Setup", "Me"];
   const EVERY = ["Findings", "Overview", "Products", "People", "Setup", "Me"];
+  /** A Member's or a Lead's path before the Team's first Scan: at step 1, See your Team's Findings (#1379). */
+  const MEMBER_BEFORE_SCAN = ["Findings", "Me"];
   /** GitHub connected, Repos chosen and a Scan run: the path is at step 4, Invite your Team. */
   const SCANNED = { githubConnected: true, reposChosen: true, scanRun: true };
   const twoMembers = () =>
@@ -511,8 +513,8 @@ describe("the header while an Admin's first day shows (#945)", () => {
     });
   };
 
-  // The pages the Admin's path has reached (spec #1275, story 5), from `firstDayPath` over the start read; a Member's and
-  // a Lead's header isn't trimmed yet (slice 7b), though the shell reads their start for Me's path (#1378).
+  // The pages the person's path has reached (spec #1275, story 5), from `firstDayPath` over the start read. A Member's
+  // and a Lead's path reaches Findings and Me until the Team's first Scan, then is done (#1379).
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
     ["a new Team's Admin", "admin", true, {}, NEW_TEAM],
@@ -538,8 +540,23 @@ describe("the header while an Admin's first day shows (#945)", () => {
       { firstDayStart: started({ productAdded: true }) },
       EVERY,
     ],
-    ["a Lead whose first day shows", "lead", true, {}, EVERY],
-    ["a Member whose first day shows", "member", true, {}, EVERY],
+    ["a Lead whose first day shows", "lead", true, {}, MEMBER_BEFORE_SCAN],
+    [
+      "a Lead whose Team has a Scan",
+      "lead",
+      true,
+      { firstDayStart: started({ scanRun: true }) },
+      EVERY,
+    ],
+    ["a Member whose first day shows", "member", true, {}, MEMBER_BEFORE_SCAN],
+    [
+      "a Member whose Team has a Scan",
+      "member",
+      true,
+      { firstDayStart: started({ scanRun: true }) },
+      EVERY,
+    ],
+    ["a Member who hid it", "member", false, {}, EVERY],
   ] as const)("shows %s the pages their path has reached", async (_, role, shown, more, pages) => {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
@@ -747,6 +764,20 @@ describe("the header while an Admin's first day shows (#945)", () => {
     );
   });
 
+  it("shows a Member only Me while the first day's start read answers, then the pages their path has reached", async () => {
+    const answer = deferred<Response>();
+    openWithFirstDay("member", "/people", { firstDayStart: () => answer.promise });
+    render(<App />);
+
+    await header().findByText("Member");
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
+    expect(headerLinks().map(([label]) => label)).toEqual(["Me"]);
+    answer.resolve(started()());
+    await vi.waitFor(() =>
+      expect(headerLinks().map(([label]) => label)).toEqual(MEMBER_BEFORE_SCAN),
+    );
+  });
+
   // Refused, the header shows every page, where nothing started would show only Setup and Me (#1358's verifier); Me's
   // path still opens at step 1 (Me.test.tsx). Which answers count as refused (a 500, an unknown shape, no answer) is
   // first-day.test.ts's (readHeaderStart); here, one of them.
@@ -771,6 +802,32 @@ describe("the header while an Admin's first day shows (#945)", () => {
     render(<App />);
 
     await header().findByText("Admin");
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+  });
+
+  // A Member's header, refused, shows every page too, where nothing started would show only Findings and Me (#1379).
+  it("shows a Member every page when the first day's start read is refused (500)", async () => {
+    openWithFirstDay("member", "/people", { firstDayStart: () => json(500, { error: "boom" }) });
+    render(<App />);
+
+    await header().findByText("Member");
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
+  });
+
+  it("shows a Member every page when the first day's start read is refused at its Team check", async () => {
+    // The shell's /api/me answers; the start read's Team check, the next /api/me, is too many sign-in attempts.
+    let meReads = 0;
+    openWithFirstDay("member", "/people", {
+      me: () =>
+        meReads++ === 0
+          ? me("org_a", "member", false, true)
+          : json(429, { error: "too many" }, { "Retry-After": "30" }),
+    });
+    render(<App />);
+
+    await header().findByText("Member");
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
     expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
   });
@@ -852,8 +909,16 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
-  it("reads the start again when the Scan on Setup ends, adding Findings and People without a reload (refreshStart)", async () => {
-    // Only the timeouts are fake: Setup reads its Repos again 5 s after each answer while a Scan is under way.
+  /**
+   * Opens Setup as `role` with one Repo whose Scan runs until Setup's second read of the Repos; the start read answers
+   * `before` until the Scan has ended, then `after`. Only the timeouts are fake: Setup reads its Repos again 5 s after
+   * each answer while a Scan is under way.
+   */
+  function openSetupWithScanEnding(
+    role: "admin" | "lead",
+    before: Partial<HeaderStart>,
+    after: Partial<HeaderStart>,
+  ) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -880,12 +945,10 @@ describe("the header while an Admin's first day shows (#945)", () => {
           },
         ],
       });
-    // The Scan runs until Setup's second read of the Repos; the start read answers it once the Scan has ended.
     let scanEnded = false;
     let repoReads = 0;
-    openWithFirstDay("admin", "/setup", {
-      firstDayStart: () =>
-        started(scanEnded ? SCANNED : { githubConnected: true, reposChosen: true })(),
+    openWithFirstDay(role, "/setup", {
+      firstDayStart: () => started(scanEnded ? after : before)(),
       githubApp: () => json(200, { slug: "warden-reader", client_id: "Iv23li-client" }),
       installations: () => json(200, { installations: [] }),
       repos: () => {
@@ -906,6 +969,10 @@ describe("the header while an Admin's first day shows (#945)", () => {
       laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     });
     render(<App />);
+  }
+
+  it("reads the start again when the Scan on Setup ends, adding Findings and People without a reload (refreshStart)", async () => {
+    openSetupWithScanEnding("admin", { githubConnected: true, reposChosen: true }, SCANNED);
 
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(NEW_TEAM));
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
@@ -914,6 +981,20 @@ describe("the header while an Admin's first day shows (#945)", () => {
     await vi.waitFor(() =>
       expect(headerLinks().map(([label]) => label)).toEqual(["Findings", "People", "Setup", "Me"]),
     );
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+  });
+
+  // A Lead starts Scans on Setup too (#1379): the Scan's end moves their path on to done, so every page shows.
+  it("reads a Lead's start again when the Scan on Setup ends, showing every page without a reload (refreshStart)", async () => {
+    openSetupWithScanEnding("lead", { scanRun: false }, { scanRun: true });
+
+    await vi.waitFor(() =>
+      expect(headerLinks().map(([label]) => label)).toEqual(MEMBER_BEFORE_SCAN),
+    );
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
     expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
   });
 

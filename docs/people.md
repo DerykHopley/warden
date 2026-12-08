@@ -78,8 +78,8 @@ action itself: the form to link their laptop user name, or, with a Laptop profil
 shows done once they have a link, typed or verified. Its "What does this mean?" says what Warden collects about them,
 at the Team's Privacy tier. The path opens at step 1 until the Team has a Scan, then at step 2 until they link;
 `/me#connect-laptop` opens it at step 2, as does a move to that address while Me is open. Me's Ask Warden panel waits
-while it shows, as for an Admin, and "I know my
-way around: show every page" hides it. Their header shows all six pages.
+while it shows, as for an Admin, and "I know my way around: show every page" hides it. While it shows, their header
+shows Findings and Me until their Team's first Scan, then all six pages (#1379).
 
 **Who passes, in order:**
 

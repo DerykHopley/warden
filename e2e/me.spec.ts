@@ -1,6 +1,6 @@
 // The Me page (People spec #561, stories 5 to 8; spec #1275, stories 3 and 4): Mae, Hazel's Member whom the global
 // setup never opens Warden as, makes her first visit here. It opens Me on her first-day path, at step 1 of 2, as Hazel
-// has run no Scan; /me#connect-laptop opens step 2, where she links her laptop user name, and the pseudonym Me shows is
+// has run no Scan, and her header shows Findings and Me until she hides it (#1379); /me#connect-laptop opens step 2, where she links her laptop user name, and the pseudonym Me shows is
 // the one the hook stores for an event sent with that name; she hides the first day and brings it back, each kept
 // across a reload; her next visit lands on Me while it shows, and by her Role once she's hidden it. Then (story 8) a
 // session she ends is judged with Hazel's own model, and Your sessions lists it, with its Finding, which opens in the
@@ -81,6 +81,12 @@ function firstDayPath(page: Page) {
   };
 }
 
+/** The header's page links. */
+const headerLinks = (page: Page) =>
+  page.getByRole("banner").getByRole("navigation", { name: "Pages" }).getByRole("link");
+
+const EVERY_PAGE = ["Findings", "Overview", "Products", "People", "Setup", "Me"];
+
 /** The Ask Warden panel and its closed button: neither shows while a first-day path does. */
 function askWarden(page: Page) {
   return page
@@ -115,11 +121,15 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
   await expect(page.getByRole("list", { name: "Where to go next" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Hide this" })).toHaveCount(0);
   await expect(askWarden(page)).toHaveCount(0);
+  // Spec #1275's story 5 (#1379): her header shows only the pages her path has reached, Findings and Me, until Hazel's
+  // first Scan.
+  await expect(headerLinks(page)).toHaveText(["Findings", "Me"]);
 
-  // The accessibility floor on step 1's controls: the column's steps, the card's link and What does this mean?, Next
-  // step, and I know my way around; nothing scrolls sideways at any width.
+  // The accessibility floor on step 1's controls: the header's two links, the column's steps, the card's link and What
+  // does this mean?, Next step, and I know my way around; nothing scrolls sideways at any width.
   const hide = firstDay.getByRole("button", { name: "I know my way around: show every page" });
   const stepOne = [
+    ...(await headerLinks(page).all()),
     ...(await column.getByRole("button").all()),
     findings,
     card.locator("summary", { hasText: "What does this mean?" }),
@@ -205,13 +215,15 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
   await expect(field).toHaveCount(0);
   expect(await page.content()).not.toContain(MAE_DEVELOPER);
 
-  // Story 7: I know my way around leaves only Show your first day again, focused; Ask Warden is back, and the page's
-  // foot (the end of Your sessions) is clear of its closed button at 390px.
+  // Story 7: I know my way around leaves only Show your first day again, focused, and every page in the header with no
+  // reload; Ask Warden is back, and the page's foot (the end of Your sessions) is clear of its closed button at 390px.
+  await expect(headerLinks(page)).toHaveText(["Findings", "Me"]);
   await hide.click();
   const show = page.getByRole("button", { name: "Show your first day again" });
   await expect(show).toBeVisible();
   await expect(show).toBeFocused();
   await expect(firstDay).toHaveCount(0);
+  await expect(headerLinks(page)).toHaveText(EVERY_PAGE);
   await expect(page.getByRole("button", { name: /^Ask Warden/ })).toBeVisible();
   await expectTargets([show]);
   await expectRings(page, [show]);
@@ -329,6 +341,8 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
   await expect(step("Link your laptop")).toHaveAttribute("aria-current", "step");
   await expect(card).toHaveAccessibleName("Link your laptop");
   await expect(card.getByText(/^Step 2 of 2/)).toHaveText("Step 2 of 2 · optional");
+  // Fir has a Scan, so her path is done (step 2 is optional) and her header shows every page (#1379).
+  await expect(headerLinks(page)).toHaveText(EVERY_PAGE);
 
   await step("See your Team's Findings").click();
   await expect(card).toHaveAccessibleName("See your Team's Findings");
