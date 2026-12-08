@@ -300,6 +300,15 @@ describe("a decision's bad input", () => {
     expect(answer.body).toEqual({ error: expect.any(String) });
     expect(await stored(team)).toEqual(before);
   });
+
+  // #933: the contracts' words say what's wrong with the reason, after its name, once.
+  it("accept answers a reason of spaces alone as only whitespace", async () => {
+    const { team, finding } = await teamWithFinding();
+
+    expect(
+      await post(`/api/findings/${finding.id}/accept`, team, { reason: "   ", until: nextWeek() }),
+    ).toEqual({ status: 400, body: { error: "reason: is only whitespace" } });
+  });
 });
 
 describe("Team B and Team A's Finding", () => {

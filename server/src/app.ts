@@ -9,6 +9,7 @@ import {
   FirstDayPlaceChangeBody,
   InviteBody,
   MarkMovedBody,
+  NO_SUCH_LAPTOP_PROFILE,
   ProposeBody,
   PseudonymClaimBody,
   ReasonBody,
@@ -58,6 +59,7 @@ import type { Logger } from "./log.ts";
 import {
   INVITATIONS_PER_HOUR,
   type LinkCleared,
+  type ClaimConfirmed,
   type Members,
   type PseudonymLinkRow,
   type RoleChanged,
@@ -74,7 +76,7 @@ import {
   type Scans,
 } from "./scans.ts";
 import { securityHeaders } from "./security-headers.ts";
-import { clientAddress, createSignInLimit } from "./sign-in-limit.ts";
+import { createSignInLimit, requestAddress } from "./sign-in-limit.ts";
 import type { TeamCreation } from "./team-creation.ts";
 
 export type AppDeps = {
@@ -120,8 +122,18 @@ export type AppDeps = {
   pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
   /** The Team's Privacy tier, which the Me page's first-day section names; read from the Guard module (ADR 0005). */
   privacyTierOf: (team: string) => Promise<PrivacyTier>;
+  /** What the app reads of the Team's Laptop profiles (#809), built by the Guard module (ADR 0005). */
+  laptopProfiles: LaptopProfileReads;
   /** Whether the Team has a Product and any Scan has run: the header's two facts on an Admin's first day (#945). */
   firstDayStartOf: FirstDayStartOf;
+};
+
+/**
+ * What the app reads of a Team's Laptop profiles (Guard Local spec #562, slice 7b), built by the Guard module (ADR
+ * 0005): whether one exists, so an invitation names only the Team's own.
+ */
+export type LaptopProfileReads = {
+  exists(team: string, id: string): Promise<boolean>;
 };
 
 /**
@@ -198,7 +210,11 @@ function userNameRefusal(userName: string): PseudonymRefusalBody | undefined {
 }
 
 function linkBody(link: PseudonymLinkRow): PseudonymLinkBody {
-  return { pseudonym: link.pseudonym, linkedAt: link.linkedAt.toISOString() };
+  return {
+    pseudonym: link.pseudonym,
+    linkedAt: link.linkedAt.toISOString(),
+    verified: link.verified,
+  };
 }
 
 function memberBody(member: TeamMemberRow): TeamMember {
@@ -259,13 +275,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
    * the check, so tokens sent at once count too, and taken back unless the token was bad.
    */
   async function signIn(c: Context<AppEnv>): Promise<Session | Response> {
-    const address = clientAddress(
-      {
-        forwardedFor: c.req.header("X-Forwarded-For"),
-        socketAddress: c.env?.incoming?.socket.remoteAddress,
-      },
-      deps.behindCloudRun,
-    );
+    const address = requestAddress(c, deps.behindCloudRun);
     // Clerk not answering throws on: the token wasn't found bad, so it doesn't count.
     const checked = await signInLimit.check(
       address,
@@ -461,6 +471,15 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           } satisfies ConflictBody,
           409,
         );
+      case "has_laptop_profile":
+        return c.json(
+          {
+            error:
+              "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+            code: "has_laptop_profile",
+          } satisfies ConflictBody,
+          409,
+        );
       case "not_in_team":
         return c.json(NO_TEAM, 403);
     }
@@ -537,6 +556,14 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
 
     const team = c.get("team");
+    const { laptopProfileId } = parsed.data;
+    // Checked before Clerk is asked, so an invitation never names another Team's profile (#809).
+    if (
+      laptopProfileId !== undefined &&
+      !(await deps.laptopProfiles.exists(team, laptopProfileId))
+    ) {
+      return c.json({ error: NO_SUCH_LAPTOP_PROFILE }, 404);
+    }
     const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
     const result = await deps.members.invite({
       team,
@@ -544,6 +571,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       role: parsed.data.role,
       actorId: c.get("session").userId,
       ...(redirectUrl === undefined ? {} : { redirectUrl }),
+      ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
     });
     switch (result.kind) {
       case "invited":
@@ -651,8 +679,56 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       links: listed.links.map((link) => ({
         userId: link.userId,
         linkedAt: link.linkedAt.toISOString(),
+        verified: link.verified,
+      })),
+      claims: listed.claims.map((claim) => ({
+        userId: claim.userId,
+        claimedAt: claim.claimedAt.toISOString(),
+        heldBy: claim.heldBy,
       })),
     } satisfies PseudonymLinksBody);
+  });
+
+  // An Admin confirms a person's pending claim (Guard Local spec #562, story 7; #848): the only way a name another
+  // person holds moves. The claimant gets a verified link to it, the holder's link goes, and the confirm is logged.
+  app.post("/api/team/members/:userId/pseudonym-claim", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const userId = c.req.param("userId");
+    // An id that can be no stored one has no claim, before Postgres or Clerk sees it.
+    const result: ClaimConfirmed =
+      pathId(userId) === undefined
+        ? { kind: "no_claim" }
+        : await deps.members.confirmPseudonymClaim({
+            team,
+            userId,
+            actorId: c.get("session").userId,
+          });
+    switch (result.kind) {
+      case "confirmed":
+        return c.body(null, 204);
+      case "no_claim":
+        return c.json({ error: "No pending claim to confirm" }, 404);
+      case "name_taken":
+        return c.json(
+          {
+            error:
+              "Someone else in the Team has just linked that user name, so the claim stays pending",
+            code: "name_taken",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        logger.error("Clerk's membership list couldn't be read; no claim confirmed", {
+          team,
+          userId,
+          error: result.error,
+        });
+        return c.json({ error: "Clerk couldn't be reached, so the claim wasn't confirmed" }, 502);
+    }
   });
 
   // An Admin clears a person's link to their pseudonym (story 9), so a wrong link stops showing one developer's

@@ -1,6 +1,7 @@
-// 0040_scan_progress on data the last release (0029) stored (#1302): every Scan row, in each of its four states, keeps
-// each field, and reads back with no Repos done and no current Repo, through `Scans.get` as `ScanBody` too. A database
-// of its own, migrated to 0029, written as the app wrote it then, then migrated to the shipped migrations.
+// 0040_scan_progress on data the last release (0039, spec #562's last) stored (#1302): every Scan row, in each of its
+// four states, keeps each field, and reads back with no Repos done and no current Repo, through `Scans.get` as
+// `ScanBody` too. A database of its own, migrated to 0039, written as the app wrote it then, then migrated to the
+// shipped migrations.
 import { randomUUID } from "node:crypto";
 import { ScanBody, type ScanState } from "@warden/contracts";
 import { sql } from "kysely";
@@ -30,7 +31,7 @@ const scanRows = (run: WithTeam) =>
 
 beforeAll(async () => {
   const made = await ownDatabase(["warden_app"], {
-    upTo: "0029_chat_conversations",
+    upTo: "0039_laptop_profile_optional_langfuse",
     before: async ({ warden_app: app }) => {
       await seedTeam(app, team, [[ADMIN, "admin"]]);
       // Started a minute ago and ended now, so neither stale limit ends the running one on a read.

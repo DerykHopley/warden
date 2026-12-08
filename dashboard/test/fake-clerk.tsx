@@ -1,6 +1,6 @@
 // A stand-in for @clerk/react's hooks and components, so the dashboard's tests drive sign-in, the active
 // Organization and its memberships without Clerk. A test file mocks the package with this module and changes `clerk`.
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { vi } from "vitest";
 
 type Membership = {
@@ -42,6 +42,11 @@ export const clerk = {
   memberships: [] as Membership[],
   /** The memberships pages (from 1) whose read fails. */
   failingMembershipPages: new Set<number>(),
+  /**
+   * Set, the first memberships page isn't read until it resolves: until then the memberships are still loading
+   * (`isLoading`, no `data`), as Clerk's are before its first answer. Null, the first page is read at once.
+   */
+  firstMembershipsRead: null as Promise<void> | null,
   /** Each memberships page read, by number, in the order asked. */
   membershipPagesAsked: [] as number[],
   /** The props each OrganizationSwitcher was last given. */
@@ -91,6 +96,7 @@ export function resetClerk() {
   clerk.orgNames = {};
   clerk.memberships = [];
   clerk.failingMembershipPages = new Set();
+  clerk.firstMembershipsRead = null;
   clerk.membershipPagesAsked = [];
   clerk.switcherProps = [];
   clerk.signInProps = [];
@@ -179,9 +185,11 @@ function useMemberships(config: MembershipsConfig | undefined) {
     if (clerk.failingMembershipPages.has(page)) throw new Error(`page ${page} failed`);
     return clerk.memberships.slice((page - 1) * pageSize, page * pageSize);
   };
+  // The first page held back (`clerk.firstMembershipsRead`), as the hook first rendered.
+  const [held] = useState(() => (config === undefined ? null : clerk.firstMembershipsRead));
   const [state, setState] = useState<{ pages: Membership[][]; total: number; failed: boolean }>(
     () => {
-      if (config === undefined) return { pages: [], total: 0, failed: false };
+      if (config === undefined || held !== null) return { pages: [], total: 0, failed: false };
       try {
         return { pages: [readPage(1)], total: clerk.memberships.length, failed: false };
       } catch {
@@ -189,9 +197,31 @@ function useMemberships(config: MembershipsConfig | undefined) {
       }
     },
   );
-  const [fetching, setFetching] = useState(false);
+  const [fetching, setFetching] = useState(held !== null);
+  const [loading, setLoading] = useState(held !== null);
   // A read under way, for a second ask before the page renders again.
-  const reading = useRef(false);
+  const reading = useRef(held !== null);
+
+  // The held first page is read once it's let go.
+  useEffect(() => {
+    if (held === null) return;
+    let live = true;
+    void held.then(() => {
+      if (!live) return;
+      try {
+        setState({ pages: [readPage(1)], total: clerk.memberships.length, failed: false });
+      } catch {
+        setState((old) => ({ ...old, failed: true }));
+      }
+      reading.current = false;
+      setFetching(false);
+      setLoading(false);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- readPage reads `clerk` as it is when the page is let go.
+  }, [held]);
 
   /** Reads pages `from`..`to` later, as Clerk's calls answer later, after the pages in `keep`. */
   const read = (from: number, to: number, keep: Membership[][]) => {
@@ -212,6 +242,7 @@ function useMemberships(config: MembershipsConfig | undefined) {
 
   return {
     data: state.pages.flat(),
+    isLoading: loading,
     isFetching: fetching,
     isError: state.failed,
     hasNextPage: state.pages.length * pageSize < state.total,

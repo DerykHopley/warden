@@ -143,6 +143,7 @@ const SETUP_ROUTES = {
   writeGrant: noGrants,
   catalogues: cataloguesOf(CATALOGUE),
   hook: noHookToken,
+  laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
 } satisfies Routes;
 
 function renderSetup(role: Role, routes: Routes = {}) {
@@ -200,6 +201,10 @@ const ANSWERED_BY = {
   repos: () => repos().findByText("No repos linked yet."),
   hook: () =>
     within(screen.getByRole("region", { name: "Agent hook" })).findByText("No hook token yet."),
+  laptopProfiles: () =>
+    within(screen.getByRole("region", { name: "Laptop profiles" })).findByText(
+      "No Laptop profiles yet. Guard Local stays off on your Team's laptops until you add one.",
+    ),
 };
 
 describe("SetupPage", () => {
@@ -216,6 +221,7 @@ describe("SetupPage", () => {
       "/api/repos",
       "/api/vouch/catalogues",
       "/api/hook",
+      "/api/team/laptop-profiles",
     ];
     // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
     expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);
@@ -595,6 +601,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       "Repos",
       "Catalogues",
       "Agent hook",
+      "Laptop profiles",
     ]);
     expect(write().getByText("Asking Warden's server about the write app…")).toBeInTheDocument();
     expect(await write().findByRole("link", { name: "Install the write app" })).toHaveAttribute(
@@ -1655,6 +1662,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       ["the write grants", "writeGrant", "/api/github/write-grant"],
       ["the Repos", "repos", "/api/repos"],
       ["the agent hook", "hook", "/api/hook"],
+      ["the Laptop profiles", "laptopProfiles", "/api/team/laptop-profiles"],
     ] as const)(
       "waits for %s, answering after the list, so the heading isn't pushed away",
       async (_section, route, path) => {
@@ -1716,20 +1724,21 @@ describe("SetupPage: landing on a section's anchor (#423, #464)", () => {
     ["#setup-github", "GitHub"],
     ["#setup-write", "Grant write access"],
     ["#setup-hook", "Agent hook"],
+    ["#setup-laptop-profiles", "Laptop profiles"],
   ] as const)(
-    "opened at %s, brings the %s heading into view only once the agent hook, the last section, has answered too",
+    "opened at %s, brings the %s heading into view only once Laptop profiles, the last section, has answered too",
     async (anchor, heading) => {
       window.history.replaceState(null, "", `/setup${anchor}`);
       const late = deferred<Response>();
-      renderSetup("admin", { hook: () => late.promise });
+      renderSetup("admin", { laptopProfiles: () => late.promise });
 
       await within(screen.getByRole("region", { name: "Catalogues" })).findByRole("listitem");
       for (const [other, answered] of Object.entries(ANSWERED_BY)) {
-        if (other !== "hook") await answered();
+        if (other !== "laptopProfiles") await answered();
       }
-      expect(callsTo("/api/hook")).toHaveLength(1);
+      expect(callsTo("/api/team/laptop-profiles")).toHaveLength(1);
       expect(scrolled).not.toHaveBeenCalled();
-      late.resolve(SETUP_ROUTES.hook());
+      late.resolve(SETUP_ROUTES.laptopProfiles());
 
       await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
       expect(scrolled.mock.contexts[0]).toBe(

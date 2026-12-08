@@ -19,7 +19,7 @@ import { createFindings } from "./findings/index.ts";
 import { createFirstDayStart } from "./first-day-start.ts";
 import { createTracer } from "./langfuse.ts";
 import { createLogger } from "./log.ts";
-import { createMembers } from "./members.ts";
+import { createMembers, linkVerified } from "./members.ts";
 import { chatStreamingModel } from "./modules/chat/answers.ts";
 import { createChatConversations } from "./modules/chat/chat-conversations.ts";
 import { chatRoutes } from "./modules/chat/chat-routes.ts";
@@ -28,16 +28,31 @@ import { fixPrRoutes } from "./modules/guard/fix-pr-routes.ts";
 import { createFixPrs } from "./modules/guard/fix-prs.ts";
 import { createGitHubWriter } from "./modules/guard/github-writer.ts";
 import { createGitHub } from "./modules/guard/github.ts";
+import {
+  createGuardLocalDownloadLimit,
+  guardLocalDownloadRoutes,
+} from "./modules/guard/guard-local-download-routes.ts";
+import {
+  GUARD_LOCAL_INSTALL_TEMPLATE,
+  guardLocalInstallRoutes,
+} from "./modules/guard/guard-local-install-routes.ts";
+import { guardLocalReleasesFor } from "./modules/guard/guard-local-releases.ts";
+import { createRequireDevice, deviceRoutes } from "./modules/guard/device-routes.ts";
+import { createDevices } from "./modules/guard/devices.ts";
 import { hookEventRoutes } from "./modules/guard/hook-event-routes.ts";
 import { hookRoutes } from "./modules/guard/hook-routes.ts";
 import { createHookSettings } from "./modules/guard/hook-settings.ts";
 import { judgeModelRoutes } from "./modules/guard/judge-model-routes.ts";
 import { createJudgeModels } from "./modules/guard/judge-models.ts";
+import { laptopProfileRoutes } from "./modules/guard/laptop-profile-routes.ts";
+import { createLaptopProfiles } from "./modules/guard/laptop-profiles.ts";
+import { createStandingAcceptances } from "./modules/guard/standing-acceptances.ts";
 import { createPackageRegistry } from "./modules/guard/package-registry.ts";
 import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
 import { guardRoutes } from "./modules/guard/routes.ts";
 import { createSessionActivity } from "./modules/guard/session-activity.ts";
+import { teamDeviceRoutes } from "./modules/guard/team-device-routes.ts";
 import { agentSessionRoutes } from "./modules/guard/session-routes.ts";
 import { writeGrantRoutes } from "./modules/guard/write-grant-routes.ts";
 import { createWriteGrants } from "./modules/guard/write-grants.ts";
@@ -134,11 +149,40 @@ const products = createProducts({ withTeam });
 // fails its schema stops start-up with that error, before the server listens. A Control's Verdict reads the Team's
 // Findings, and its Repo Assets and Products handed in here, as Vouch imports neither Guard nor Patch.
 const vouch = createVouchDeps({ withTeam, findings, repoAssets, products });
-// Each person's Role and link, which the app's routes and Guard's own-sessions route read.
+// A Team's Laptop profiles and who has which, each Application key sealed with WARDEN_PROFILE_SECRETS_KEY: the Admin's
+// routes, the app's reads, and an invitation's profile given at the first visit share it.
+const laptopProfiles = createLaptopProfiles({
+  withTeam,
+  profileSecretsKey: config.profileSecretsKey,
+});
+// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store. A replacing login
+// closes the old Device's Findings through `findings`, and the leave step a leaver's.
+const devices = createDevices({ withTeam, linkVerified, findings });
+// Each person's Role and link, which the app's routes and Guard's own-sessions route read. The leave step closes a
+// leaver's Device Findings through Guard's Devices store, in the leave step's transaction (#1063).
 const members = createMembers({
   withTeam,
   clerkOrganizations: clerkOrganizations(clerk.organizations),
   logger,
+  giveInvitedProfile: laptopProfiles.giveInvited,
+  holdsLaptopProfile: laptopProfiles.holdsLaptopProfile,
+  closeLeaversDevices: devices.closeLeaversDevices,
+});
+// Guard Local's releases, read through the read-only App on GUARD_LOCAL_RELEASE_REPO; without either, the download
+// routes answer 503. The routes share one per-address limit, kept in this instance's memory.
+const guardLocalReleases = guardLocalReleasesFor(config);
+const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
+// A laptop user name's pseudonym, on the hook's key and read as the hook reads its header: for a typed link and for a
+// login's link. Without WARDEN_PSEUDONYM_KEY there is none.
+const pseudonymOf =
+  config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
+// The Device token check every route behind the token shares, so an address's refused tokens are counted once. It asks
+// the members module whether the token's person is still in the Team (#1160), so a leaver's Device stops within a
+// minute, and their next request runs the leave step.
+const requireDevice = createRequireDevice({
+  devices,
+  members,
+  behindCloudRun: config.behindCloudRun,
 });
 const appDeps: AppDeps = {
   logger,
@@ -218,7 +262,9 @@ const appDeps: AppDeps = {
       allowLocalhost: config.judgeLocalhost,
     }),
     // Without WARDEN_PSEUDONYM_KEY, the hook endpoint answers 503 and stores nothing. A stored SessionEnd starts the
-    // Judge run, chosen as the Scan Job's starter is; on Cloud Run without a Job, none starts.
+    // Judge run, chosen as the Scan Job's starter is; on Cloud Run without a Job, none starts. The same events on the
+    // Device token (`POST /api/v1/device/events`, #913) are stored under the Device's person's link, through the same
+    // store step and per-Team limit, and the HTTP route stands aside for that person.
     hookEventRoutes({
       hookSettings,
       agentSessions,
@@ -226,6 +272,47 @@ const appDeps: AppDeps = {
       behindCloudRun: config.behindCloudRun,
       startJudgeJob: judgeJobStarterFor(config, { logger }),
       logger,
+      device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
+    }),
+    // Guard Local's release assets, public: no session and no token.
+    guardLocalDownloadRoutes({
+      releases: guardLocalReleases,
+      limit: guardLocalDownloadLimit,
+      behindCloudRun: config.behindCloudRun,
+      logger,
+    }),
+    // Guard Local's install script, public too, sharing the asset route's reader and limit. Its template is read here,
+    // once: a missing one stops start-up, naming its path.
+    guardLocalInstallRoutes({
+      releases: guardLocalReleases,
+      limit: guardLocalDownloadLimit,
+      behindCloudRun: config.behindCloudRun,
+      logger,
+      templatePath: GUARD_LOCAL_INSTALL_TEMPLATE,
+    }),
+    // Device-code login: the Device API's start and poll (no token) and GET /api/v1/device (the Device token), and a
+    // signed-in person's approval of a code; and a Device's report (the Device token), reconciled as a Guard Scan of
+    // it. Their limits count in this instance's memory. A login's laptop user is kept only as its pseudonym, which the
+    // issue of its Device links to the approver (#804); without WARDEN_PSEUDONYM_KEY, logins make no link. A Company
+    // device's profile answer carries its Langfuse target, opened with WARDEN_PROFILE_SECRETS_KEY; without it, none.
+    deviceRoutes({
+      devices,
+      members,
+      findings,
+      behindCloudRun: config.behindCloudRun,
+      pseudonymOf,
+      requireDevice,
+      profileSecretsKey: config.profileSecretsKey,
+      logger,
+    }),
+    // The Team's Devices with their latest reports, for a Lead or an Admin, and an Admin's change of a Device's kind.
+    teamDeviceRoutes({ devices }),
+    // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
+    // the list and giving a profile still answer. Setting a Standing acceptance accepts the Open Findings it covers.
+    laptopProfileRoutes({
+      laptopProfiles,
+      standingAcceptances: createStandingAcceptances({ withTeam }),
+      findings,
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.
@@ -270,10 +357,11 @@ const appDeps: AppDeps = {
   dashboardDir: existsSync(`${dashboardDir}/index.html`) ? dashboardDir : undefined,
   // Linking a person to their pseudonym, on the hook's key and read as the hook reads its header; without
   // WARDEN_PSEUDONYM_KEY, a claim answers 503 as the hook endpoint does.
-  pseudonymOf:
-    config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
+  pseudonymOf,
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
   privacyTierOf: hookSettings.privacyTier,
+  // Whether an invitation's Laptop profile is the Team's.
+  laptopProfiles,
   // The header's two facts while an Admin's first day shows: a Product, and any Scan run.
   firstDayStartOf: createFirstDayStart({ withTeam }),
 };

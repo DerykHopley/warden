@@ -4,8 +4,7 @@
 -- and clears the current Repo when it ends. It holds Repo refs, outcomes and counts only: no path, file name, line,
 -- snippet or other code. Row-level security is the table's own (0010), and it is kept and deleted with the row.
 --
--- It must run after spec #562's 0030 to 0039: Kysely refuses a migration older than the newest one run, so until #562
--- lands in main this runs only on throwaway databases (CI, test databases on spare ports).
+-- It runs after spec #562's 0030 to 0039, which landed in main first.
 
 -- Each Repo the Job is done with, in the order it finished them: `{ asset, outcome, found }`, its outcome `read`,
 -- `partial`, `skipped` or `dropped`, and `found` the problems the Scan saw on it.

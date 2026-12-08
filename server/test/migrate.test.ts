@@ -2,7 +2,7 @@
 // unknown role set, and another role set's roles.
 // Each case gets a fresh database; the grants cases share a migrated one of their own. Cases that assert the exit code
 // or the output run it as its own process; the rest call `migrate` directly.
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   createTestDatabase,
   poolAs,
   runInServer,
+  shippedMigrationNames,
   testName,
 } from "./databases.ts";
 import { closedPort } from "./ports.ts";
@@ -48,11 +49,7 @@ async function appliedMigrations(pool: { query: (text: string) => Promise<{ rows
   return rows.map((row) => (row as { name: string }).name);
 }
 
-/** The migrations Warden ships, by name, in byte order of their file names. */
-const shipped = readdirSync(MIGRATIONS_FOLDER)
-  .filter((file) => file.endsWith(".sql"))
-  .sort()
-  .map((file) => file.slice(0, -".sql".length));
+const shipped = await shippedMigrationNames();
 
 describe("pnpm migrate", () => {
   it("applies the migrations folder, then nothing on a second run", async () => {

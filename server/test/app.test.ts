@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { CryptoKey } from "jose";
+import { DeviceApiError } from "@warden/contracts";
 import { FRONTEND_API_HOST, sessionToken, testApp, testKey } from "./helpers.ts";
 
 let key: CryptoKey;
@@ -164,6 +165,15 @@ describe("security headers", () => {
     const csp = (await app.request("/")).headers.get("content-security-policy") ?? "";
     const imgSrc = csp.split("; ").filter((directive) => directive.startsWith("img-src "));
     expect(imgSrc).toEqual(["img-src 'self' https://img.clerk.com data:"]);
+  });
+});
+
+describe("the Device API", () => {
+  it("answers an unknown /api/v1 path 404 with a body Guard Local reads as a DeviceApiError", async () => {
+    const { app } = testApp({ publicPem });
+    const res = await app.request("/api/v1/no-such-route");
+    expect(res.status).toBe(404);
+    expect(DeviceApiError.safeParse(await res.json()).success).toBe(true);
   });
 });
 

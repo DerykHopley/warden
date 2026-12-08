@@ -17,8 +17,9 @@ import {
 import { sql, type ExpressionBuilder, type Transaction } from "kysely";
 import type { z } from "zod";
 import type { Database } from "../schema.ts";
-import { lockTeamFindings, writtenAt } from "./reconcile.ts";
-import { fromRow, loadFinding, sameAsset, toRow } from "./rows.ts";
+import { lockTeamFindings } from "./reconcile.ts";
+import { fromRow, loadFinding, sameAsset } from "./rows.ts";
+import { updateFindings, writeChanges } from "./status-changes.ts";
 
 /** Each named call, as `Findings` names it, and the contracts schema its input is checked against (the API's too). */
 export const DECISION_INPUT = {
@@ -331,32 +332,12 @@ export async function applyLockedDecision(
     }
   }
 
-  for (const after of [...changes.map((change) => change.after), ...untouchedStatus]) {
-    const { team_id, id: changedId, ...fields } = toRow(after);
-    await tx
-      .updateTable("findings")
-      .set(fields)
-      .where("team_id", "=", team_id)
-      .where("id", "=", changedId)
-      .execute();
-  }
-  await tx
-    .insertInto("finding_history")
-    .values(
-      changes.map(({ before, after }) => ({
-        team_id: team,
-        finding_id: after.id,
-        at: writtenAt,
-        status_before: before.status,
-        status_after: after.status,
-        severity_before: before.severity,
-        severity_after: after.severity,
-        actor_kind: "person" as const,
-        actor_id: person,
-        reason: decision.reason,
-        proposal_id: proposal?.id ?? null,
-      })),
-    )
-    .execute();
+  await writeChanges(
+    tx,
+    team,
+    changes.map((change) => ({ ...change, reason: decision.reason })),
+    { actor_kind: "person", actor_id: person, proposal_id: proposal?.id ?? null },
+  );
+  await updateFindings(tx, untouchedStatus);
   return (await loadFinding(tx, team, id))!;
 }

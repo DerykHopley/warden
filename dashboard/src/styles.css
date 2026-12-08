@@ -193,6 +193,8 @@ button:focus-visible,
 .field select:focus-visible,
 .candidate input:focus-visible,
 .product-name:focus-visible,
+.laptop-profile-name:focus-visible,
+.standing-acceptance:focus-visible,
 h1[data-focus]:focus-visible,
 .connect-heading:focus-visible,
 .setup-section > h2:focus-visible,
@@ -204,6 +206,7 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
+.connect-step a:focus-visible,
 .conversation-pages a:focus-visible,
 .module-steps a:focus-visible,
 a.conversation-tile:focus-visible,
@@ -211,6 +214,8 @@ a.conversation-tile:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .first-day h2:focus-visible,
+.first-day h3:focus-visible,
+.device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
 .role-word:focus-visible,
@@ -487,6 +492,35 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* People's Devices (Guard Local spec #562, story 8; #896): under the People table, above the not-opened list, an h2 as
+   the invitations list's over a table in the People table's look, an Admin's kind select in the Role picker's. The
+   latest report is one short line each, an org's UUID in mono wrapping rather than pushing the page sideways. Under
+   640px a row shows the person and the kind only, as the People table shows the name and Role. */
+.devices {
+  margin-top: 24px;
+}
+
+.devices td {
+  overflow-wrap: anywhere;
+}
+
+.device-report-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-report-lines li + li {
+  margin-top: 4px;
+}
+
+@container app-column (max-width: 639px) {
+  .devices .device-seen,
+  .devices .device-report {
+    display: none;
+  }
 }
 
 /* A refused read's words (the people read again, or the links), and Retry when it has one, above the People table it
@@ -771,6 +805,26 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   cursor: pointer;
 }
 
+/* An Admin's Laptop profile select in a People row (Guard Local story 2): under the Role picker in the same cell, so it
+   shows at every width, labelled above in the field label's words. It is the Role picker's look and states, and never
+   wider than 16rem or its cell, so a long profile name never pushes the page sideways. */
+.profile-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 16rem;
+  margin-top: 8px;
+}
+
+/* Only the label is smaller: the select keeps the Role picker's size. */
+.profile-picker .field-label {
+  font-size: 0.875rem;
+}
+
+.profile-picker .role-picker {
+  width: 100%;
+}
+
 /* A row's message after a change it couldn't make: words in a quiet box, under the Role. */
 .row-message {
   margin: 8px 0 0;
@@ -810,6 +864,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
   .invitation-email {
     flex: 1;
+  }
+
+  /* The Laptop profile select, between Role and Send: a long profile name is cut, not the email field. */
+  .invitation-profile {
+    max-width: 16rem;
   }
 }
 
@@ -947,6 +1006,379 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 8px 0 0;
 }
 
+/* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
+   mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
+   second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
+   example Findings card; then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
+   their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side, the
+   card turned a little, as in the prototype. Every link is a 44px target with the focus ring. */
+.landing {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 16px 32px;
+}
+
+.landing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/* Under 640px the modules' links take their own line under the mark and the account links. */
+.landing-modules {
+  display: flex;
+  order: 3;
+  flex-basis: 100%;
+  border-top: 1px solid var(--line);
+}
+
+.landing-modules a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.landing-modules a:first-child {
+  border-left: 0;
+}
+
+.landing-modules a:hover {
+  color: var(--fg);
+}
+
+.landing-account {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (min-width: 640px) {
+  .landing-modules {
+    order: 0;
+    flex: 1 1 auto;
+    flex-basis: auto;
+    border-top: 0;
+  }
+
+  .landing-modules a {
+    min-height: 60px;
+  }
+
+  .landing-modules a:first-child {
+    border-left: 1px solid var(--line);
+  }
+}
+
+/* A link dressed as the Button: --chip, or --accent for the screen's one main action, Scan your repos
+   (docs/design.md: one main action per screen). 45px, a pixel over the 44px target: the hero's buttons sit at a
+   fractional y (the 1100px grid centres its columns), where Firefox measured a 44px box at 43.99997px (#1305). */
+.landing-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--chip);
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 0.875rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.landing-button:hover {
+  border-color: var(--muted);
+}
+
+.landing-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.landing-button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
+}
+
+.landing a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.landing-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+  padding: 32px 0 40px;
+}
+
+.landing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.landing-pill b {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.landing-headline {
+  margin: 24px 0 20px;
+  font-weight: 500;
+  font-size: clamp(2.5rem, 7vw, 5.25rem);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.landing-headline-second {
+  display: block;
+  color: var(--muted);
+}
+
+.landing-lede {
+  max-width: 520px;
+  margin: 0 0 32px;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+
+.landing-example {
+  min-width: 0;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.landing-example h2 {
+  margin: 0 0 4px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.375rem;
+}
+
+.landing-example-sub {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.landing-example ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-example li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.8125rem;
+}
+
+.landing-example-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.landing-example code {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.landing-example-fixed {
+  margin: 12px 0 0;
+  color: var(--ok);
+  font-size: 0.75rem;
+}
+
+@media (min-width: 1100px) {
+  .landing-hero {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    padding: 56px 0 64px;
+  }
+
+  .landing-example {
+    transform: perspective(1200px) rotateY(-10deg) rotateX(4deg);
+  }
+}
+
+.landing-totals dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-totals dl > div {
+  padding: 36px 16px;
+  border-left: 1px solid var(--line);
+  text-align: center;
+}
+
+.landing-totals dl > div:nth-child(odd) {
+  border-left: 0;
+}
+
+.landing-totals dl > div:nth-child(n + 3) {
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 640px) {
+  .landing-totals dl {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .landing-totals dl > div:nth-child(odd) {
+    border-left: 1px solid var(--line);
+  }
+
+  .landing-totals dl > div:first-child {
+    border-left: 0;
+  }
+
+  .landing-totals dl > div:nth-child(n + 3) {
+    border-top: 0;
+  }
+}
+
+.landing-totals dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.landing-totals dd {
+  margin: 8px 0 0;
+  font-family: var(--font-head);
+  font-size: 2.5rem;
+}
+
+.landing-totals-line {
+  margin: 0;
+  padding: 16px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links and See how it works jump to: rows
+   between line rules, as the totals strip, the heading (--font-head) and its one-line summary (--muted) over three
+   bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
+   heading is never under it; the section's top padding keeps the heading off the window's edge. The jump scrolls
+   smoothly, and at once under prefers-reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.landing) {
+    scroll-behavior: smooth;
+  }
+}
+
+.landing-module {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 64px;
+  padding: 48px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-module h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.landing-module-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-module ul {
+  max-width: 640px;
+  margin: 0;
+  padding-left: 1.25em;
+  line-height: 1.6;
+}
+
+.landing-module li + li {
+  margin-top: 8px;
+}
+
+.landing-module li::marker {
+  color: var(--muted);
+}
+
+@media (min-width: 1100px) {
+  .landing-module {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    padding: 64px 0;
+  }
+
+  .landing-module ul {
+    padding-top: 6px;
+  }
+}
+
 /* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
    each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
    A refused revoke's line sits under Revoke in the row message's quiet box. */
@@ -955,7 +1387,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .pending-invitations h2,
-.not-opened h2 {
+.not-opened h2,
+.devices h2 {
   margin: 0 0 12px;
   font-family: var(--font-head);
   font-size: 1.125rem;
@@ -1568,6 +2001,199 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .judge-model-setting dd {
+  margin: 0;
+}
+
+/* Setup's Laptop profiles (Guard Local spec #562, #817): laid out as Products are, under its own names. Add above the
+   list (and a refused read again's line and Retry above that), one card per profile with its name and Edit on one
+   line, its lines spaced as a card's, then its settings as the Judge's model's are: the orgs one per line with no
+   bullets, each value mono and wrapping rather than pushing the page sideways. */
+.laptop-profiles-refused {
+  margin-bottom: 16px;
+}
+
+.laptop-profiles-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.laptop-profile-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.laptop-profile-adding {
+  margin: 0 0 12px;
+}
+
+.laptop-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.laptop-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.laptop-profile > p {
+  margin: 0 0 8px;
+}
+
+.laptop-profile > p:last-child {
+  margin-bottom: 0;
+}
+
+.laptop-profile-setting {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-setting dt {
+  font-weight: 600;
+}
+
+.laptop-profile-setting dd {
+  margin: 0;
+}
+
+.laptop-profile-orgs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile-value {
+  overflow-wrap: anywhere;
+}
+
+/* The form, as the Product form is: its fields in one fieldset, disabled while a save runs, that draws nothing of its
+   own; Save and Cancel, then the refusal line, outside it, so a busy Save keeps focus (#585), each spaced by the
+   form's gap rather than its own margin. */
+.laptop-profile-form,
+.laptop-profile-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.laptop-profile-form fieldset.field {
+  gap: 8px;
+}
+
+.laptop-profile-form .notice {
+  margin: 0;
+}
+
+/* Add's "Use this profile on my laptop" (#1267): the Internet-facing box's look, at the start of its line at every
+   width, where a Product's framework row puts it at the end. */
+.laptop-profile-form .check {
+  align-self: flex-start;
+}
+
+/* A field's label with its "(required)" mark beside it (#1215): the mark in --muted at normal weight, so it reads as a
+   note on the label, not part of it; it wraps under the label on a narrow screen. */
+.laptop-profile-form .field-head {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: baseline;
+}
+
+.laptop-profile-form .field-required {
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+/* What's wrong with a field, under its control: set apart by weight, not colour, as a refused card's line is. */
+.laptop-profile-form .field-problem {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* A profile's Standing acceptances (#842), under its settings: a small heading as the detail card's are, then one entry
+   per Rule and kind, set apart from the next by a rule line, its lines spaced as the card's; Set a Standing acceptance
+   under them, and its form under that, spaced from it as the card's lines are. */
+.standing-acceptances-head {
+  margin: 16px 0 8px;
+  font-size: 0.9375rem;
+}
+
+.standing-acceptance-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.standing-acceptance {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.standing-acceptance:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.standing-acceptance p {
+  margin: 0 0 4px;
+}
+
+.standing-acceptance p:last-child {
+  margin-bottom: 0;
+}
+
+.standing-acceptance-rule {
+  font-weight: 600;
+}
+
+.standing-acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.standing-acceptance-form {
+  margin: 16px 0 0;
+}
+
+.laptop-profile-adding .standing-acceptance-form {
   margin: 0;
 }
 
@@ -2474,6 +3100,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field textarea,
 .field input[type="date"],
 .field input[type="email"],
+.field input[type="password"],
 .field input[type="text"],
 .field select {
   width: 100%;
@@ -2606,18 +3233,59 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* A typed link's Unverified sentence (story 7), under the line saying when it was linked. */
+.linked-line + .linked-line {
+  margin-top: 8px;
+}
+
 .next-steps {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.next-steps a {
+.next-steps a,
+.connect-step a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent);
   border-radius: var(--radius);
+}
+
+/* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
+   profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
+   Copy button. The /device address is a link with Where to go next's 44px target, its long origin wrapping too. */
+.connect-step {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.connect-step li + li {
+  margin-top: 12px;
+}
+
+.connect-step .hook-block {
+  margin: 8px 0;
+}
+
+.connect-step a {
+  overflow-wrap: anywhere;
+}
+
+/* Setup's Laptop profiles end with the same two commands (#1222), under their own heading, apart from the cards. */
+.laptop-profiles-install {
+  margin-top: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.laptop-profiles-install h3 {
+  margin: 0 0 8px;
+}
+
+.laptop-profiles-install > p {
+  margin: 0 0 12px;
 }
 
 .step-done {
@@ -2819,7 +3487,9 @@ button.text-button {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 0 8px;
+  /* 10px above and below: a one-line step stays 44px high, and the link's 12px padding (its target) stays inside the
+     step, so the ring round the step holds it on a step that wraps too (#1225). */
+  padding: 10px 8px;
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
@@ -2831,10 +3501,29 @@ button.text-button {
 }
 
 /* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
-   full; its 12px padding above and below keeps a target at least 44px high round the text. */
+   full; its 12px padding above and below keeps a target at least 44px high round the text. Focus scrolls the link into
+   view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
+   or "Done" line, the step's padding and the ring): the whole ring then stops above the closed Ask Warden strip at
+   390px, which the page's scroll padding keeps clear of (#1248). */
 .module-steps a {
   display: inline;
   padding: 12px 0;
+  scroll-margin-bottom: 32px;
+}
+
+/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place
+   of an aria-current step's outline; the link draws none of its own (#1225). An inline link's outline is drawn round
+   each line it sits on, its padding included, so on a step that wraps it cut through the next line and left "(optional)"
+   and "Done" outside it. A browser without :has() keeps the ring on the link, from the shared rule. */
+@supports selector(:has(a:focus-visible)) {
+  .module-steps li:has(a:focus-visible) {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .module-steps a:focus-visible {
+    outline: none;
+  }
 }
 
 /* A step's mark: its number, or ✓ once Done; drawn from data-mark, so it adds no words to the step. */
@@ -2894,6 +3583,30 @@ button.text-button {
 
 .me-line {
   margin: 12px 0 0;
+}
+
+/* The device approval page (Guard Local spec #562, story 6): Me's card width, the Link step's form, the code in mono,
+   and the warning a step heavier than the line naming the Team. Approved, its one line takes focus where the form was. */
+.device-approval {
+  max-width: 640px;
+}
+
+.device-approval > p:first-child {
+  margin-top: 0;
+}
+
+.device-warning {
+  font-weight: 600;
+}
+
+/* As specific as .field input[type="text"]'s `font: inherit`, and after it, so the typed code stays mono. */
+.field.device-code-field input[type="text"] {
+  font-family: var(--font-mono);
+}
+
+.device-approved {
+  margin: 0;
+  border-radius: var(--radius);
 }
 
 /* Your sessions (Me): the person's own sessions, newest first, a line between each. Under each session's times, a

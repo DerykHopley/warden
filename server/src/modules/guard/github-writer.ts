@@ -10,6 +10,7 @@ import { createPrivateKey } from "node:crypto";
 import { FixPrBody } from "@warden/contracts";
 import { z } from "zod";
 import { CallFailed, callJson, type Answer, type Fetch } from "../../http-call.ts";
+import { REPO_FULL_NAME } from "../../repo-name.ts";
 import { signAppJwt } from "./app-jwt.ts";
 import { GitHubUnavailable, keptSlug, readAppSlug, type GitHubRepo } from "./github.ts";
 
@@ -94,10 +95,8 @@ const InstallationToken = z.object({
   token: z.string().min(1),
   permissions: z.record(z.string(), z.string()).optional(),
 });
-/** A repo's `full_name`: owner and name, each as `github-reader.ts`'s REPO_URL takes them. */
-const FULL_NAME = /^([A-Za-z0-9_-]{1,100})\/([A-Za-z0-9._-]{1,100})$/;
 const Repository = z.object({
-  full_name: z.string().regex(FULL_NAME),
+  full_name: z.string().regex(REPO_FULL_NAME),
   default_branch: z.string().min(1),
 });
 /** A commit's sha: SHA-1's 40 hex digits, or SHA-256's 64. */
