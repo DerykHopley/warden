@@ -14,7 +14,7 @@ const CARDS = [
 const DATA_DOC =
   "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
 
-for (const path of ["/", "/people"]) {
+for (const path of ["/?sign-in=choose", "/people"]) {
   test(
     `signed out at ${path}, the four cards, the Discord button and the email link meet the accessibility floor at each width`,
     SIGNS_IN_ITSELF,
@@ -55,7 +55,7 @@ test(
   "Sign in with Discord asks Clerk for Discord's sso, and Sign in with email opens Clerk's sign-in with sign-up",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?sign-in=choose");
     await page.getByRole("button", { name: "Sign in with Discord" }).click();
     await expect
       .poll(() =>
