@@ -52,6 +52,7 @@ import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { LaptopProfilesSection } from "./LaptopProfilesSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { goTo } from "./navigate.ts";
+import { ScanProgressPanel } from "./ScanProgressPanel.tsx";
 import {
   useReportAnswered,
   type AskingSection,
@@ -642,8 +643,32 @@ function lastScanWords(scan: ScanBody | null): string {
   }
 }
 
-const isUnderWay = (repo: ListedRepoBody) =>
-  repo.last_scan?.state === "queued" || repo.last_scan?.state === "running";
+/** A Scan that is queued or running: none is not. */
+const scanUnderWay = (scan: ScanBody | null): scan is ScanBody & { state: "queued" | "running" } =>
+  scan?.state === "queued" || scan?.state === "running";
+
+const isUnderWay = (repo: ListedRepoBody) => scanUnderWay(repo.last_scan);
+
+/**
+ * The Scan the progress panel shows (spec #1275, story 8). The one with `seenId` (the last seen under way on this
+ * visit), as the list now answers it, once it has ended: it keeps its result on screen until a Scan queued after it is
+ * under way, so an older Scan still running never takes its place. Otherwise the listed Repos' newest last Scan (by
+ * `queued_at`) that is queued or running; else none.
+ */
+function scanToShow(repos: readonly ListedRepoBody[], seenId: string | null): ScanBody | null {
+  let newest: ScanBody | null = null;
+  for (const { last_scan } of repos) {
+    if (!scanUnderWay(last_scan)) continue;
+    if (newest === null || Date.parse(last_scan.queued_at) > Date.parse(newest.queued_at)) {
+      newest = last_scan;
+    }
+  }
+  if (seenId === null || newest?.id === seenId) return newest;
+  const seen = repos.find((repo) => repo.last_scan?.id === seenId)?.last_scan ?? null;
+  if (seen === null || scanUnderWay(seen)) return newest;
+  if (newest !== null && Date.parse(newest.queued_at) > Date.parse(seen.queued_at)) return newest;
+  return seen;
+}
 
 /** The list with `scan` as the last Scan of each repo it names: what a 202 started, before the list is read again. */
 function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | "loading" {
@@ -678,6 +703,13 @@ function RepoList({
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const underWay = listed?.repos.some(isUnderWay) ?? false;
+  // The Scan last seen under way on this visit: once it ends, the panel keeps showing it until the person leaves Setup
+  // or another Scan starts. A fresh open after it ended has seen none, so shows no panel. Noted while rendering, as React's
+  // "storing information from previous renders" does, so the render that sees the Scan under way already keeps it.
+  const [seenId, setSeenId] = useState<string | null>(null);
+  const shown = listed === null ? null : scanToShow(listed.repos, seenId);
+  const underWayId = scanUnderWay(shown) ? shown.id : null;
+  if (underWayId !== null && underWayId !== seenId) setSeenId(underWayId);
   // A 403 whose lowered Role then takes Scan now away moves its focus to the refusal line (#740); each press forgets an
   // earlier 403 the Role outlived.
   const {
@@ -768,7 +800,6 @@ function RepoList({
           >
             Scan now
           </button>
-          {underWay && <span className="muted">A Scan is under way.</span>}
         </div>
       )}
       {refusal !== null && (
@@ -777,6 +808,8 @@ function RepoList({
           {refusal}
         </p>
       )}
+      {/* Rendered with no Scan too, as its empty status region, so the press's "Starting the Scan…" is announced. */}
+      {startsScans(me.role) && <ScanProgressPanel scan={shown} />}
       <ul className="repo-list">
         {listed.repos.map((repo) => (
           <li key={repo.asset.ref}>
