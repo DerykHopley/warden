@@ -30,10 +30,16 @@ describe("the landing page", () => {
     expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
   });
 
+  // Every copy of Sign in and Sign up (AccountLinks, #1291); e2e/landing.spec.ts checks which one shows.
   it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
     render(<SignedOutLanding />);
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", SIGN_IN_CHOICE);
-    expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", EMAIL_SIGN_IN);
+    for (const [name, href] of [
+      ["Sign in", SIGN_IN_CHOICE],
+      ["Sign up", EMAIL_SIGN_IN],
+    ]) {
+      const copies = screen.getAllByRole("link", { name });
+      for (const link of copies) expect(link).toHaveAttribute("href", href);
+    }
     expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveAttribute(
       "href",
       EMAIL_SIGN_IN,
@@ -47,8 +53,10 @@ describe("the landing page", () => {
       [...container.querySelectorAll(".landing-button.primary")].map((link) => link.textContent),
     ).toEqual(["Scan your repos"]);
     for (const name of ["Sign in", "Sign up"]) {
-      expect(screen.getByRole("link", { name })).toHaveClass("landing-button");
-      expect(screen.getByRole("link", { name })).not.toHaveClass("primary");
+      for (const link of screen.getAllByRole("link", { name })) {
+        expect(link).toHaveClass("landing-button");
+        expect(link).not.toHaveClass("primary");
+      }
     }
   });
 
