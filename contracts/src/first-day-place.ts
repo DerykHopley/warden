@@ -74,7 +74,9 @@ export type FirstDayPlaceChangeBody = z.infer<typeof FirstDayPlaceChangeBody>;
  * `GET /api/me/first-day/start`'s answer: each check every Role's first day needs (#1336), and no more. Whether the
  * Team has a Product, whether any module's Scan has run, whether the Team has any Finding, whatever run brought it (a
  * Spot run's too, #951), whether it has a GitHub installation, whether it has a Repo Asset, and whether a second person
- * is in it. `invited` never counts a pending Invitation: the read never asks Clerk.
+ * has ever joined it. `invited` stays true once a second person has opened Warden in the Team, even after they leave
+ * (#1343): it counts the Team's members and the people its Role history names. It never counts a pending Invitation,
+ * or a person Clerk has who hasn't opened Warden yet: the read never asks Clerk.
  */
 export const FirstDayStartBody = z.strictObject({
   productAdded: z.boolean(),

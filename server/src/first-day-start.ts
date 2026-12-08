@@ -2,9 +2,14 @@
 // has run (`isRepoScan`, the Overview's rule too, #1324: a Spot run doesn't count, nor a Device report's Scan, one with
 // no queued row that covered Device Assets only), whether the Team has any Finding, whatever run brought it (a Team
 // whose only Findings came from the Agent hook's Spot runs has Findings to see, #951), whether it has a GitHub
-// installation, whether it has a Repo Asset, and whether a second person is in it. Every page load reads it, so it's
-// `exists` checks in one transaction, in place of the whole Overview, and it never asks Clerk: `invited` doesn't count
-// a pending Invitation, or a person Clerk has who hasn't opened Warden yet (decided on #1336).
+// installation, whether it has a Repo Asset, and whether a second person has ever joined it. Every page load reads it,
+// so it's `exists` checks in one transaction, in place of the whole Overview, and it never asks Clerk: `invited` doesn't
+// count a pending Invitation, or a person Clerk has who hasn't opened Warden yet (decided on #1336).
+//
+// `invited` counts each person with a `team_members` row or any `role_history` row in the Team, and is true from two
+// different people on. The history is append-only and keeps a leaver's rows after the leave step deletes their
+// membership, so `invited` stays true once a second person has joined, whether they're still in the Team or have left,
+// and can't flip back at the leave step (#1343). The other checks follow the live fact.
 import type { FirstDayStartBody } from "@warden/contracts";
 import { sql } from "kysely";
 import { isRepoScan } from "./findings/index.ts";
@@ -29,7 +34,13 @@ export function createFirstDayStart({ withTeam }: { withTeam: WithTeam }): First
           exists (select 1 from findings where team_id = ${team}) as has_finding,
           exists (select 1 from github_installations where team_id = ${team}) as github_connected,
           exists (select 1 from repo_assets where team_id = ${team}) as repos_chosen,
-          exists (select 1 from team_members where team_id = ${team} offset 1) as invited
+          exists (
+            select 1 from (
+              select user_id from team_members where team_id = ${team}
+              union
+              select user_id from role_history where team_id = ${team}
+            ) as people offset 1
+          ) as invited
       `.execute(tx);
       const row = rows[0]!;
       return {
