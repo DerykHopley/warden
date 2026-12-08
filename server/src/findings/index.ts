@@ -48,6 +48,7 @@ import {
   type UncoveredPair,
   type UnreadPath,
 } from "./reconcile.ts";
+import { isRepoScan } from "./repo-scan.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
 import { applyStanding, type StandingSet } from "./standing.ts";
 import { applyDeviceChange, type DeviceFindingsChange } from "./device-change.ts";
@@ -61,6 +62,7 @@ export {
 } from "./decisions.ts";
 export { DAILY_EXPIRY, type ExpiryLimits } from "./expiry.ts";
 export { OVERVIEW_PERIOD_DAYS, type FindingsOverview } from "./overview.ts";
+export { isRepoScan } from "./repo-scan.ts";
 export { ProposalDecided, ProposalNotFound, ProposalPending } from "./proposals.ts";
 export {
   DAILY_JOB_LIMITS,
@@ -256,9 +258,9 @@ export interface Findings {
   /** When the Team's newest Spot run of `module` started, when that is at or after `since`; otherwise null. */
   lastSpotRunAt(team: string, filter: { module: Module; since: Date }): Promise<string | null>;
   /**
-   * What the Team's newest applied Scan of `module` (by `started_at`; never a Spot run, nor a Scan only queued, running
-   * or failed, nor a Device report's Scan: one with no `scan_requests` row that covered Device Assets only) covered,
-   * saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
+   * What the Team's newest applied Repo Scan of `module` (by `started_at`; `isRepoScan`: never a Spot run, nor a Device
+   * report's Scan, one with no `scan_requests` row that covered Device Assets only; nor a Scan only queued, running or
+   * failed) covered, saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
    */
   lastScanCoverage(team: string, module: Module): Promise<LastScanCoverage | null>;
   /** One Finding's history, oldest first. Throws FindingNotFound for an id the Team doesn't have. */
@@ -740,31 +742,9 @@ export function createFindings({
         const scan = await tx
           .selectFrom("scans")
           .select(["id", "started_at"])
-          .where("kind", "=", "scan")
           .where("module", "=", module)
-          // Never a Device report's Scan, however recent (#1316): one with no queued row that covered Devices only. A
-          // queued Scan, or one that covered a Repo too (the demo seed's), is kept.
-          .where(({ and, exists, not, selectFrom }) => {
-            const coverage = () =>
-              selectFrom("scan_coverage as c")
-                .select("c.scan_id")
-                .whereRef("c.team_id", "=", "scans.team_id")
-                .whereRef("c.scan_id", "=", "scans.id");
-            return not(
-              and([
-                not(
-                  exists(
-                    selectFrom("scan_requests as r")
-                      .select("r.id")
-                      .whereRef("r.team_id", "=", "scans.team_id")
-                      .whereRef("r.id", "=", "scans.id"),
-                  ),
-                ),
-                exists(coverage().where("c.asset_kind", "=", "device")),
-                not(exists(coverage().where("c.asset_kind", "<>", "device"))),
-              ]),
-            );
-          })
+          // Only a Repo Scan, so never a Device report's Scan, however recent (#1316, #1324).
+          .where(isRepoScan("scans"))
           .orderBy("started_at", "desc")
           .orderBy("applied_at", "desc")
           .orderBy("id", "desc")

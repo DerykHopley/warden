@@ -88,6 +88,11 @@ reconciled in the order they started: where a newer Scan has already covered the
 Scan's result for that Asset and Rule is dropped. The rest of it still counts.
 _Avoid_: check, audit
 
+**Repo Scan**:
+A Scan of a Team's Repos, as opposed to a Device report's Scan (one with no Scan request that covered Device Assets
+only). What Warden checked, the Overview's latest Scan and the first day's start all answer the last Repo Scan.
+_Avoid_: repository scan, real scan
+
 **Spot run**:
 A run outside the Baseline, such as one Rule on demand, or the Judge over Agent sessions. It can open
 Findings but never marks one Fixed.

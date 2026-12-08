@@ -4,6 +4,7 @@ import type { OverviewBody } from "@warden/contracts";
 import { sql, type Transaction } from "kysely";
 import type { Database } from "../schema.ts";
 import { CLOSE_REASON_END } from "./device-change.ts";
+import { isRepoScan } from "./repo-scan.ts";
 import { isoDateTime } from "./rows.ts";
 
 /** How many days the Overview's trend looks back over. */
@@ -23,7 +24,7 @@ export type FindingsOverview = Pick<
 const dateTime = (date: Date | null) => (date === null ? null : isoDateTime(date));
 
 /**
- * The Team's latest Scan (Spot runs and Devices' reports don't count), and each module's, whether it has any Finding at all, its Open Findings at the start of
+ * The Team's latest Repo Scan (`isRepoScan`: Spot runs and Devices' reports don't count), and each module's, whether it has any Finding at all, its Open Findings at the start of
  * the last `days` days and now, and the Fix rate over them: `of` is each Finding Open at the start, or opened or
  * reopened since, once; `fixed` is those of them that moved into Fixed since and are Fixed now, with no Unconfirmed
  * fix. A Finding merged into another counts in neither, nor does one a Device close left Fixed (#886: its Device
@@ -49,13 +50,11 @@ export async function readOverview(
     with period as (
       select clock_timestamp() - make_interval(days => ${days}::int) as since
     ),
-    -- A Device's report is a Scan of a laptop (#823), not of the Team's repos, so it is no module's last Scan here.
+    -- Only Repo Scans (#1324): a Device report's Scan (no queued row, Device Assets only) is a Scan of a laptop (#823),
+    -- not of the Team's repos, so it is no module's last Scan here.
     repo_scans as (
       select s.started_at, s.module from scans s
-       where s.team_id = ${team} and s.kind = 'scan'
-         and not exists (select 1 from scan_coverage c
-                          where c.team_id = s.team_id and c.scan_id = s.id
-                            and c.asset_kind = 'device')
+       where s.team_id = ${team} and ${isRepoScan("s")}
     ),
     at_start as (
       select distinct on (h.finding_id) h.finding_id, h.status_after
