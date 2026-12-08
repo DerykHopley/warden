@@ -26,9 +26,8 @@ export type TeamStart = {
 };
 
 /**
- * What the header needs while an Admin's first day shows: the first-day start read's answer as it comes, so a field
- * added to the contract reaches the header with no copy here (whether a Product exists, any module's Scan ran, the Team
- * has any Finding, a Spot run's too, #951, and GitHub connected, Repos chosen and invited, #1336).
+ * What the header needs while an Admin's first day shows: the first-day start read's answer as it comes
+ * (`FirstDayStartBody`), so a field added to the contract reaches the header with no copy here.
  */
 export type HeaderStart = FirstDayStartBody;
 

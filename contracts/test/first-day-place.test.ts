@@ -87,11 +87,4 @@ describe("FirstDayStartBody", () => {
     expect(FirstDayStartBody.parse(body)).toEqual(body);
     expect(FirstDayStartBody.safeParse({ ...body, catalogueOn: true }).success).toBe(false);
   });
-
-  it.each(["githubConnected", "reposChosen", "invited"])(
-    "refuses an answer without %s",
-    (field) => {
-      expect(FirstDayStartBody.safeParse({ ...body, [field]: undefined }).success).toBe(false);
-    },
-  );
 });

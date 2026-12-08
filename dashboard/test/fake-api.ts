@@ -27,10 +27,7 @@ export type Routes = {
   setFirstDay?: (body: unknown) => Answer;
   /** PUT /api/me/first-day/place, with the parsed body: an Admin's place in their first day (#945). */
   saveFirstDayPlace?: (body: unknown) => Answer;
-  /**
-   * GET /api/me/first-day/start: each check every Role's first day needs (#945, #1336): GitHub connected, Repos
-   * chosen, invited, a Product, a Scan run and a Finding.
-   */
+  /** GET /api/me/first-day/start: each check every Role's first day needs (`FirstDayStartBody`, #945, #1336). */
   firstDayStart?: () => Answer;
   /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
   pseudonymLink?: () => Answer;
