@@ -512,6 +512,11 @@ describe("an Admin's first day path (#1358)", () => {
       get: "Done.",
       link: ["See your Findings", "/findings"],
     });
+    // Its why line follows its title once Done (#1388), not the Scan now line of a step not Done.
+    expect(stepCard().querySelector(".path-why")).toHaveTextContent(
+      /^See what Warden found in your Repos, worst first\. Scan again any time from Setup\.$/,
+    );
+    expect(within(stepCard()).queryByText(/Press Scan now under Repos/)).not.toBeInTheDocument();
   });
 
   it("shows step 4, done, once every step is", async () => {
@@ -1563,12 +1568,27 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.";
   const LINK_WHY =
     "Optional: link the laptop you code on, so your own Agent sessions show on this page, under a pseudonym.";
+  // A Lead starts Scans (#1388): with Repos, her line says so and links Scan now on Setup, as Findings' line does.
+  const LEAD_BEFORE_SCAN =
+    "Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it: Scan now on Setup.";
+  const LEAD_NO_REPOS =
+    "Nothing to see yet: your Team's Findings show once an Admin has chosen its Repos and its first Scan has run.";
+  const SCAN_NOW = ["Scan now", "/setup#setup-repos"];
   const noScan = { firstDayStart: startOf({}) };
+  const reposNoScan = { firstDayStart: startOf({ githubConnected: true, reposChosen: true }) };
+  /** The card's line said while step 1 isn't done, read whole, with any link's words in it. */
+  const notYetLine = () =>
+    [...stepCard().querySelectorAll("p")]
+      .map((line) => line.textContent)
+      .find((words) => words?.startsWith("Nothing to see yet"));
 
-  it.each<Role>(["member", "lead"])(
-    "shows a %s in a Team with no Scan the path at step 1: the column's two steps, and step 1's card with its why line, what they'll get and its button to Findings",
-    async (role) => {
-      renderMe(role, noScan);
+  it.each<[Role, string, string[][]]>([
+    ["member", BEFORE_SCAN, STEP_ONE.links],
+    ["lead", LEAD_BEFORE_SCAN, [SCAN_NOW, ...STEP_ONE.links]],
+  ])(
+    "shows a %s in a Team with Repos and no Scan the path at step 1: the column's two steps, and step 1's card with its why line, what they'll get, when the Findings show and its button to Findings",
+    async (role, line, links) => {
+      renderMe(role, reposNoScan);
       const section = await firstDay();
 
       expect(
@@ -1578,8 +1598,12 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
         ["See your Team's Findings", "step"],
         ["Link your laptop (optional)", null],
       ]);
-      expect(cardSays()).toEqual(STEP_ONE);
-      expect(within(stepCard()).getByText(BEFORE_SCAN)).toBeVisible();
+      expect(cardSays()).toEqual({ ...STEP_ONE, links });
+      expect(notYetLine()).toBe(line);
+      // A Member starts no Scan (`startsScans`), so her line has no Scan now.
+      expect(within(stepCard()).queryAllByRole("link", { name: "Scan now" })).toHaveLength(
+        role === "lead" ? 1 : 0,
+      );
       expect(hidePath()).toBeVisible();
       expect(screen.queryByRole("list", { name: "Where to go next" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Hide this" })).not.toBeInTheDocument();
@@ -1589,6 +1613,14 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
       expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
     },
   );
+
+  it("tells a Lead in a Team with no Repos that its Findings show once an Admin has chosen them and a Scan has run, with no Scan now link", async () => {
+    renderMe("lead", noScan);
+    await firstDay();
+
+    expect(notYetLine()).toBe(LEAD_NO_REPOS);
+    expect(cardSays().links).toEqual(STEP_ONE.links);
+  });
 
   it("opens a Member's path at step 2 in a Team with a Scan, step 1 marked done, the Link form in its card and no button", async () => {
     renderMe("member");

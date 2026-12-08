@@ -26,6 +26,7 @@ function renderPath() {
     <FirstDayPath
       role="admin"
       path={firstDayPath("admin", start)}
+      reposChosen={start.reposChosen}
       headingRef={headingRef}
       busy={false}
       line={null}
@@ -89,6 +90,7 @@ describe("the line under the steps (story 13, #1401)", () => {
       <FirstDayPath
         role={role}
         path={firstDayPath(role, start)}
+        reposChosen={start.reposChosen}
         headingRef={createRef<HTMLHeadingElement>()}
         busy={false}
         line={null}

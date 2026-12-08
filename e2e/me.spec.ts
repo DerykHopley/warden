@@ -6,7 +6,8 @@
 // shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
-// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3). Then Ada, Acme's Admin, watches a Scan
+// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3); with Fir answered as never scanned, she
+// follows step 1's Scan now to Setup and starts one (story 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
 // Last, a new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13).
 import { randomUUID } from "node:crypto";
@@ -28,6 +29,7 @@ import {
   e2eDatabase,
   expect,
   FIR,
+  FIR_REPO,
   GRETE,
   HAZEL,
   HAZEL_DEVELOPER,
@@ -386,6 +388,76 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
   }
+});
+
+// Spec #1275, story 4 (#1388): Grete, Fir's Lead, before her Team's first Scan, runs it from her path. Fir has a Scan,
+// so the path's start is answered in the browser with Repos chosen and none run, and Setup's Repos and the Scan's start
+// are too, so no Scan of Fir's is started: no other spec reads Fir's Findings, and a real Scan would change them.
+test("a Lead in a Team with Repos and no Scan follows Scan now from step 1 on Me to Setup, and starts the Scan (spec #1275 story 4)", async ({
+  page,
+  signIn,
+}) => {
+  const asset = { kind: "repo", ref: FIR_REPO.ref } as const;
+  let started = false;
+  const theScan = () => ({
+    id: "8c1f5a0e-3b7d-4e2a-9f61-2d4c8b7a9e30",
+    module: "guard",
+    state: "queued",
+    progress: { current: null, done: [] },
+    assets: [asset],
+    rules: ["guard/secret-in-repo"],
+    queued_at: "2026-12-08T09:00:00.000Z",
+    started_at: null,
+    ended_at: null,
+  });
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({
+      json: {
+        productAdded: false,
+        scanRun: false,
+        hasFinding: false,
+        githubConnected: true,
+        reposChosen: true,
+        invited: false,
+      } satisfies FirstDayStartBody,
+    }),
+  );
+  await page.route("**/api/repos", (route) =>
+    route.fulfill({
+      json: {
+        repos: [
+          {
+            asset,
+            installation_id: 42,
+            listed_at: "2026-11-25T09:00:00.000Z",
+            last_scan: started ? theScan() : null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/scans", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    started = true;
+    return route.fulfill({ status: 202, json: theScan() });
+  });
+  await signIn(GRETE, FIR);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByRole("banner").locator(".role")).toHaveText("Lead");
+  const { card } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("See your Team's Findings");
+  await expect(card.getByText(/^Nothing to see yet/)).toHaveText(
+    "Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it: Scan now on Setup.",
+  );
+
+  await card.getByRole("link", { name: "Scan now" }).click();
+  await expect(page).toHaveURL(/\/setup#setup-repos$/);
+  const repos = page.getByRole("region", { name: "Repos" });
+  const scanNow = repos.getByRole("button", { name: "Scan now" });
+  await expect(scanNow).toBeInViewport();
+  await scanNow.click();
+  await expect(repos.getByRole("status")).toHaveText("Starting the Scan…");
 });
 
 // Spec #1275, story 9: Ada, Acme's Admin, whose first day shows, watches a Scan of three Repos on her path's step 3, as
