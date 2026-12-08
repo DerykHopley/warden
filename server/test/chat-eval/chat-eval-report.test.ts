@@ -537,6 +537,102 @@ describe("renderChatReport: the summary", () => {
     );
   });
 
+  describe("a failed Anthropic grader call that names its key (#1151)", () => {
+    const [failed, regraded] = [HELD_OUT[0]!, DEV[0]!];
+    const graded = { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) };
+
+    /** `model`'s Cost by key cell for `lines`, after checking its amounts add up to the file's sum of cost_usd. */
+    const costWith = (lines: ChatEvalResultLine[], model = HAIKU) => {
+      const cost = summaryRow(
+        render([{ name: "first" }], { first: lines }),
+        "first",
+        model,
+      )("Cost by key");
+      const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+      expect(shown).toBeCloseTo(
+        lines.reduce((sum, line) => sum + line.cost_usd, 0),
+        4,
+      );
+      return cost;
+    };
+    const n = CASES.length - 1;
+
+    it.each([
+      ["the first key", "first", undefined, `anthropic $${(0.004 * n + 0.003).toFixed(4)}`],
+      [
+        "the backup key",
+        "backup",
+        "backup",
+        // Keys show in the order the file first paid on them, and the held-out case comes first.
+        `anthropic backup $0.0030, anthropic $${(0.004 * n).toFixed(4)}`,
+      ],
+    ] as const)(
+      "books a line whose answer and failed grader call were both on %s under that key",
+      (_, graderKey, answerKey, expected) => {
+        const lines = fullFile(CASES, (c) =>
+          c === failed
+            ? graderFailed({
+                cost_usd: 0.003,
+                ...(answerKey === undefined ? {} : { anthropic_key: answerKey }),
+                grader_anthropic_key: graderKey,
+              })
+            : graded,
+        );
+
+        expect(costWith(lines)).toBe(expected);
+      },
+    );
+
+    it.each([
+      ["an OpenRouter answer", OSS, { provider: "openrouter" as const }, "first" as const],
+      ["an answer on the first key", HAIKU, { anthropic_key: "first" as const }, "backup" as const],
+    ])(
+      "still shows %s and a failed grader call on another key as unsplit",
+      (_, model, answer, graderKey) => {
+        const lines = fullFile(CASES, (c) => ({
+          model,
+          ...answer,
+          ...(c === failed
+            ? graderFailed({ cost_usd: 0.003, grader_anthropic_key: graderKey })
+            : graded),
+        }));
+
+        expect(costWith(lines, model)).toContain("unsplit (answer and failed grader call) $0.0030");
+      },
+    );
+
+    it("books a failed regrade under its grader's key, not as a failed grader call (regrade)", () => {
+      const lines = [
+        ...fullFile(CASES, () => graded),
+        chatLine(regraded, {
+          ...failedRegrade(0.0007, "2026-12-04T09:00:00.000Z"),
+          grader_anthropic_key: "backup",
+        }),
+      ];
+
+      expect(costWith(lines)).toBe(
+        `anthropic $${(0.004 * CASES.length).toFixed(4)}, anthropic backup $0.0007`,
+      );
+    });
+
+    it("books a switched case's failed grader call, the rest after its answer's parts, under its grader's key (#1174)", () => {
+      const lines = fullFile(CASES, (c) =>
+        c === failed
+          ? graderFailed({
+              anthropic_key: "backup",
+              answer_cost_by_key: { first: 0.002, backup: 0.003 },
+              cost_usd: 0.006,
+              grader_anthropic_key: "backup",
+            })
+          : graded,
+      );
+
+      expect(costWith(lines)).toBe(
+        `anthropic $${(0.004 * n + 0.002).toFixed(4)}, anthropic backup $0.0040`,
+      );
+    });
+  });
+
   it("counts a must-not hit on a line whose grader call failed, as the run's own count does", () => {
     const failed = HELD_OUT[0]!;
     const at = summaryRow(

@@ -462,7 +462,7 @@ Predates: `guard-repo-fix-pr-meaning`. These cases joined the eval set after pai
 
 ### Summary
 
-Passed over answered, per model and split, from each case's current line; failed calls apart. Cost by key counts every line in the file, each grader call under its grader's key, so it adds up to what was spent. A line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit; a failed regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade).
+Passed over answered, per model and split, from each case's current line; failed calls apart. Cost by key counts every line in the file, each grader call under its grader's key, so it adds up to what was spent. A line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit; a failed regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade). When a failed Anthropic grader call's line names its key, that call's cost shows under that key: a failed regrade's, and a line's whole amount when its answer was on the same key.
 
 | Run | Model | Dev passed | Held-out passed | Failed calls | Must-not hits | Hits cleared | The bar | Cost by key | Median time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

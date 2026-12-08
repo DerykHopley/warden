@@ -502,7 +502,9 @@ const paidKey = (paid: Parameters<typeof anthropicKeyOf>[0]) =>
  * shows as unsplit rather than under the answer's key. When an earlier line for the same model and case already holds
  * its answer, though, it's a failed regrade (`regrade` in `harness.ts`), whose cost is the grader call's alone. A line
  * both Anthropic keys paid answer calls for (#1174) is booked by its `answer_cost_by_key`, and the rest of it under its
- * grader's key, or as unsplit when it has no verdict.
+ * grader's key, or as unsplit when it has no verdict. A failed Anthropic grader call that names its key
+ * (`grader_anthropic_key`, #1129) is booked under that key (#1151): a failed regrade's cost, a switched case's rest, and
+ * a line's whole cost when its answer was on the same key; an answer on another key still leaves it unsplit.
  */
 function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const spent = new Map<string, number>();
@@ -510,6 +512,11 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const answers = new Map<string, Set<string>>();
   for (const line of lines) {
     const answered = answers.get(lineKey(line));
+    // The key a failed Anthropic grader call was on (#1129), as the cost by key names it; undefined when it's not known.
+    const failedGrader =
+      line.grader_anthropic_key === undefined
+        ? undefined
+        : paidKey({ provider: "anthropic", anthropic_key: line.grader_anthropic_key });
     if (line.answer_cost_by_key !== undefined) {
       // Both Anthropic keys paid for its answer calls (#1174): each key's part, and the rest the grader's call.
       // Each part is above 0, as `readChatResults` refuses a line otherwise.
@@ -519,9 +526,14 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
       const rest = line.cost_usd - first - backup;
       if (line.grader !== undefined) add(paidKey(line.grader), rest);
       // A failed line's rest is a failed grader call's, or only the parts' rounding, a fraction of a millionth of a cent.
-      else if (rest > 1e-9) add(UNSPLIT, rest);
+      else if (rest > 1e-9) add(failedGrader ?? UNSPLIT, rest);
     } else if (line.error !== null && line.checks !== null && line.grader === undefined) {
-      add(line.answer !== null && answered?.has(line.answer) ? REGRADE : UNSPLIT, line.cost_usd);
+      const regraded = line.answer !== null && answered?.has(line.answer);
+      if (regraded) add(failedGrader ?? REGRADE, line.cost_usd);
+      // One key paid for both its answer and its failed grader call, so the one amount is that key's.
+      else if (failedGrader !== undefined && failedGrader === paidKey(line))
+        add(failedGrader, line.cost_usd);
+      else add(UNSPLIT, line.cost_usd);
     } else {
       const graderCost = line.grader?.cost_usd ?? 0;
       add(paidKey(line), line.cost_usd - graderCost);
@@ -1105,7 +1117,9 @@ function summary(views: readonly RunView[]): string {
     "Passed over answered, per model and split, from each case's current line; failed calls apart. Cost by key " +
       "counts every line in the file, each grader call under its grader's key, so it adds up to what was spent. A " +
       "line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit; a failed " +
-      "regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade).",
+      "regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade). " +
+      "When a failed Anthropic grader call's line names its key, that call's cost shows under that key: a failed " +
+      "regrade's, and a line's whole amount when its answer was on the same key.",
     table(
       [
         "Run",
