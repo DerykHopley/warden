@@ -107,7 +107,7 @@ const DEMO_CONFIRMED: readonly string[] = ["1.3.4", "4.1.3", "5.2.4"];
 /** The hosts that are this machine: the compose database, or a local socket when PGHOST is unset. */
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
-/** The live database's name on Cloud SQL (README, Setting up Google Cloud). */
+/** The live database's name on Cloud SQL (docs/google-cloud.md). */
 const LIVE_DATABASE = "warden";
 
 /**

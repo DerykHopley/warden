@@ -20,7 +20,7 @@ export function refuseOwnerDatabase(
       `The tests won't run against port ${OWNER_PGPORT}: that's the owner's compose Postgres, and outside CI they`,
       "run on a throwaway one. Start one on a spare port (podman works the same), run there, then stop it:",
       "",
-      // Kept in step with the README's "Running the tests locally".
+      // Kept in step with docs/checks.md's "Running the tests locally".
       "  docker run -d --rm --name warden-test-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_USER=warden \\",
       "    -e POSTGRES_DB=warden -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:pg17",
       `  PGHOST=127.0.0.1 PGPORT=55432 ${command}`,

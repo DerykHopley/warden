@@ -132,7 +132,7 @@ for record in "${new[@]}"; do
   done
 done
 ((rebuilt == 0)) ||
-  refuse "refused, changing nothing: a rebuilt binary takes a new patch version, not the same tag (README, \"Releasing Guard Local\")"
+  refuse "refused, changing nothing: a rebuilt binary takes a new patch version, not the same tag (docs/releasing-guard-local.md)"
 
 # What's added: a hash the list doesn't hold yet. A hash it holds under another tag or target isn't added again (the
 # list holds each hash once), and the output says where it's held.

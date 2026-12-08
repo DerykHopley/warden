@@ -1,6 +1,6 @@
 name: Preview
 
-# An owner preview (README.md, "Owner previews"): a push to preview/<name>, from any commit, deploys a revision of
+# An owner preview (docs/owner-previews.md): a push to preview/<name>, from any commit, deploys a revision of
 # warden-preview tagged <name> that gets no traffic, on the preview database, as the preview accounts only.
 on:
   push:

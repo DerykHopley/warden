@@ -1,6 +1,6 @@
 name: Release
 
-# A release (README.md, "Releasing"): every push to main, or by hand from main. The full lane runs first; only when
+# A release (docs/releasing.md): every push to main, or by hand from main. The full lane runs first; only when
 # it passes does the deploy job build the image, push it to the warden repository and run
 # scripts/cloud-run-deploy.sh <image> release: migrate, a tagged revision with no traffic, its health gate, then all
 # of the traffic and the daily Job's image.
@@ -41,7 +41,7 @@ jobs:
           for name in GCP_PROJECT_ID GCP_DEPLOY_SA GCP_WIF_PROVIDER CLOUD_SQL_CONNECTION VITE_CLERK_PUBLISHABLE_KEY; do
             [ -n "${!name}" ] || missing+=("$name")
           done
-          echo "::notice title=Release skipped::Set the repository variables ${missing[*]} to release (README.md, Setting up Google Cloud)."
+          echo "::notice title=Release skipped::Set the repository variables ${missing[*]} to release (docs/google-cloud.md)."
 
   deploy:
     name: Deploy the release
@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One release at a time, and none cancelled halfway through a migration or a traffic move. Only this job holds the
-    # lock, so a full lane never waits on it; a rollback has its own (README.md, "Releasing", says how they meet).
+    # lock, so a full lane never waits on it; a rollback has its own (docs/releasing.md says how they meet).
     # GitHub keeps one waiting job per group: a newer one replaces an older one still waiting, which then shows as
     # cancelled.
     concurrency:
@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
       # main's whole history: full lanes finish in any order, so the deploy script releases this commit only when it's
-      # on main and newer than the serving release's commit (README.md, "Releasing").
+      # on main and newer than the serving release's commit (docs/releasing.md).
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
