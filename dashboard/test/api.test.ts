@@ -30,13 +30,12 @@ describe("callWarden", () => {
     });
   });
 
-  it("sends a body as JSON, with its method, keepalive and signal when given", async () => {
+  it("sends a body as JSON, with its method and signal when given", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     const signal = new AbortController().signal;
     await callWarden(getToken, "/api/me/first-day", {
       method: "PUT",
       body: { hidden: true },
-      keepalive: true,
       signal,
     });
 
@@ -45,7 +44,6 @@ describe("callWarden", () => {
       method: "PUT",
       headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
       body: JSON.stringify({ hidden: true }),
-      keepalive: true,
       signal,
     });
   });
