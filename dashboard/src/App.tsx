@@ -18,7 +18,8 @@ import {
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { shownOnFirstDay, type HeaderStart } from "./first-day.ts";
+import type { HeaderStart } from "./first-day.ts";
+import { firstDayPath, pageReached } from "./first-day-path.ts";
 import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
@@ -354,16 +355,17 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   }
   const { openFloating, uncover } = panelState;
 
-  // While an Admin's first day shows (#945), the header shows the pages they can start with, from what the Team has
-  // started; pages read it again after a change that may add one (`refreshStart`). Until /api/me first answers, and
-  // until the start is read, only the pages that always show, so links are only ever added as the shell opens; a
-  // refused read shows every page, as does a Team switch while /api/me answers again. Me's first-day path opens on the
-  // same answer (`firstDayStart`), so the start is read once (#1358).
+  // While an Admin's first day shows (#945), the header shows the pages their first-day path has reached (spec #1275,
+  // story 5), from what the Team has started; pages read it again after a change that may move the path on
+  // (`refreshStart`). Until /api/me first answers, and until the start is read, only Me, so links are only ever added
+  // as the shell opens; a refused read shows every page, as does a Team switch while /api/me answers again. Me's
+  // first-day path opens on the same answer (`firstDayStart`), so the start is read once (#1358).
   const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
   const start = useFirstDayStart(getToken, team, adminFirstDay, onSessionEnded);
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
   const everyPage = meFirstAnswered && (!adminFirstDay || start.refused);
-  const headerPages = PAGES.filter(({ path }) => everyPage || shownOnFirstDay(path, start.read));
+  const adminPath = start.read === null ? null : firstDayPath("admin", start.read);
+  const headerPages = PAGES.filter(({ path }) => everyPage || pageReached(path, adminPath, true));
 
   // The floating panel starts below the header, so the header's controls stay reachable while it floats.
   const headerRef = useRef<HTMLElement>(null);

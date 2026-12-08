@@ -70,6 +70,39 @@ const rows = (team: string) =>
     return rows;
   });
 
+/**
+ * An Admin's place as the first-day chat saved it in migration 0027's column (#945), before the path replaced the chat
+ * (spec #1275): the column stays, no longer read or written.
+ */
+const OLD_PLACE = {
+  at: { at: "step", module: "patch", step: "add-product" },
+  asked: ["guard", "patch"],
+  started: ["patch"],
+};
+
+/** Writes `place` into the person's first-day row, as the chat's save did. */
+const storePlace = (team: string, userId: string, place: unknown) =>
+  withTeam(team, (tx) =>
+    tx
+      .insertInto("first_days")
+      .values({ team_id: team, user_id: userId, lands_on_me: false, place: JSON.stringify(place) })
+      .onConflict((conflict) =>
+        conflict.columns(["team_id", "user_id"]).doUpdateSet({ place: JSON.stringify(place) }),
+      )
+      .execute(),
+  );
+
+/** The place stored in the person's first-day row, as the column holds it. */
+const storedPlace = (team: string, userId: string) =>
+  withTeam(team, async (tx) => {
+    const row = await tx
+      .selectFrom("first_days")
+      .select("place")
+      .where("user_id", "=", userId)
+      .executeTakeFirstOrThrow();
+    return row.place;
+  });
+
 /** A Team whose people (its Admin, and these) were stored before first days existed: none has a first-day row. */
 const teamOf = (people: [userId: string, role: Role][] = []) =>
   newTeam(withTeam, [[ADMIN, "admin"], ...people]);
@@ -176,22 +209,14 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
       await hookSettings.issueToken(team, { issuedBy: ADMIN });
 
       const before = await read("user_person", team);
-      expect(before.body).toEqual({ dismissed: false, privacyTier: "details", place: null });
+      expect(before.body).toEqual({ dismissed: false, privacyTier: "details" });
 
       await hookSettings.setPrivacyTier(team, { tier: "content", setBy: ADMIN });
 
       const after = await read("user_person", team);
-      expect(firstDay(after)).toEqual({
-        dismissed: false,
-        privacyTier: "content",
-        place: null,
-      });
+      expect(firstDay(after)).toEqual({ dismissed: false, privacyTier: "content" });
       // Exactly these fields: nothing of the hook token (its time, when the one before stops working).
-      expect(Object.keys(after.body as object).sort()).toEqual([
-        "dismissed",
-        "place",
-        "privacyTier",
-      ]);
+      expect(Object.keys(after.body as object).sort()).toEqual(["dismissed", "privacyTier"]);
     },
   );
 
@@ -199,11 +224,54 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
     const team = await teamOf([["user_person", "member"]]);
     await hookSettings.setPrivacyTier(team, { tier: "metadata", setBy: ADMIN });
 
-    expect(firstDay(await change("user_person", team, { dismissed: true }))).toEqual({
+    expect((await change("user_person", team, { dismissed: true })).body).toEqual({
       dismissed: true,
       privacyTier: "metadata",
-      place: null,
     });
+  });
+});
+
+describe("the place the first-day chat saved (spec #1275): kept in its column, no longer read or written", () => {
+  it("answers GET /api/me/first-day with dismissed and the Privacy tier and no place, for an Admin with one stored", async () => {
+    const team = await teamOf();
+    await storePlace(team, ADMIN, OLD_PLACE);
+
+    const res = await read(ADMIN, team);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ dismissed: false, privacyTier: "details" });
+    expect(await storedPlace(team, ADMIN)).toEqual(OLD_PLACE);
+  });
+
+  it("hides and shows the first day with PUT /api/me/first-day, answering no place, and leaves the stored one", async () => {
+    const team = await teamOf();
+    await storePlace(team, ADMIN, OLD_PLACE);
+
+    const hidden = await change(ADMIN, team, { dismissed: true });
+    expect(hidden.status).toBe(200);
+    expect(hidden.body).toEqual({ dismissed: true, privacyTier: "details" });
+    expect(firstDay(await read(ADMIN, team)).dismissed).toBe(true);
+
+    const shown = await change(ADMIN, team, { dismissed: false });
+    expect(shown.body).toEqual({ dismissed: false, privacyTier: "details" });
+    expect(firstDay(await read(ADMIN, team)).dismissed).toBe(false);
+    expect(await storedPlace(team, ADMIN)).toEqual(OLD_PLACE);
+  });
+
+  it("saves nothing on PUT /api/me/first-day/place: it answers as any unknown API path, and the column is unchanged", async () => {
+    const team = await teamOf();
+    await storePlace(team, ADMIN, OLD_PLACE);
+    const newer = { at: { at: "invite" }, asked: ["guard", "patch", "vouch"], started: [] };
+
+    const res = await call(app, key, "PUT", `${PATH}/place`, {
+      as: ADMIN,
+      teamId: team,
+      body: { place: newer },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Not found" });
+    expect(await storedPlace(team, ADMIN)).toEqual(OLD_PLACE);
   });
 });
 

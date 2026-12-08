@@ -1,7 +1,7 @@
 // The app shell's header and its Team: the Team's name from Clerk, the Role from /api/me, and an Organization switch.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import {
@@ -463,8 +463,11 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
 });
 
 describe("the header while an Admin's first day shows (#945)", () => {
-  const ALWAYS = ["Overview", "People", "Setup", "Me"];
+  /** A new Team's Admin: their path is at step 1, Connect GitHub, done on Setup (spec #1275, story 5). */
+  const NEW_TEAM = ["Setup", "Me"];
   const EVERY = ["Findings", "Overview", "Products", "People", "Setup", "Me"];
+  /** GitHub connected, Repos chosen and a Scan run: the path is at step 4, Invite your Team. */
+  const SCANNED = { githubConnected: true, reposChosen: true, scanRun: true };
   const twoMembers = () =>
     json(200, {
       members: [
@@ -499,32 +502,28 @@ describe("the header while an Admin's first day shows (#945)", () => {
     });
   };
 
+  // The pages the Admin's path has reached (spec #1275, story 5), from `firstDayPath` over the start read; a Member's and
+  // a Lead's header isn't trimmed yet (slice 7).
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
-    ["an Admin whose Team has no Product, no Scan and no Finding", "admin", true, {}, ALWAYS],
+    ["a new Team's Admin", "admin", true, {}, NEW_TEAM],
     [
-      "an Admin whose Team added a Product",
+      "an Admin whose Team connected GitHub, chose Repos and ran a Scan, but invited no one",
       "admin",
       true,
-      { firstDayStart: started({ productAdded: true }) },
-      ["Overview", "Products", "People", "Setup", "Me"],
+      { firstDayStart: started(SCANNED) },
+      ["Findings", "People", "Setup", "Me"],
     ],
     [
-      "an Admin whose Team ran a Scan",
+      "an Admin whose path is done",
       "admin",
       true,
-      { firstDayStart: started({ scanRun: true }) },
-      ["Findings", "Overview", "People", "Setup", "Me"],
-    ],
-    [
-      "an Admin whose Team's only Finding came from a Spot run (#951)",
-      "admin",
-      true,
-      { firstDayStart: started({ hasFinding: true }) },
-      ["Findings", "Overview", "People", "Setup", "Me"],
+      { firstDayStart: started({ ...SCANNED, invited: true }) },
+      EVERY,
     ],
     ["a Lead whose first day shows", "lead", true, {}, EVERY],
-  ] as const)("shows %s the pages they can start with", async (_, role, shown, more, pages) => {
+    ["a Member whose first day shows", "member", true, {}, EVERY],
+  ] as const)("shows %s the pages their path has reached", async (_, role, shown, more, pages) => {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
     serve({
@@ -698,7 +697,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
   });
 
-  it("shows only the pages that always show while /api/me first answers, then adds the rest", async () => {
+  it("shows only Me while /api/me first answers, then adds the rest", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
     const answer = deferred<Response>();
@@ -706,10 +705,58 @@ describe("the header while an Admin's first day shows (#945)", () => {
     render(<App />);
 
     await vi.waitFor(() => expect(callsTo("/api/me")).not.toHaveLength(0));
-    expect(headerLinks().map(([label]) => label)).toEqual(ALWAYS);
+    expect(headerLinks().map(([label]) => label)).toEqual(["Me"]);
     answer.resolve(me("org_a", "lead"));
     await header().findByText("Lead");
     expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
+  });
+
+  it("shows an Admin only Me while the first day's start read answers, then the pages their path has reached", async () => {
+    const answer = deferred<Response>();
+    openWithFirstDay("admin", "/people", { firstDayStart: () => answer.promise });
+    render(<App />);
+
+    await header().findByText("Admin");
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
+    expect(headerLinks().map(([label]) => label)).toEqual(["Me"]);
+    answer.resolve(started(SCANNED)());
+    await vi.waitFor(() =>
+      expect(headerLinks().map(([label]) => label)).toEqual(["Findings", "People", "Setup", "Me"]),
+    );
+  });
+
+  // Refused, the header shows every page, where nothing started would show only Setup and Me (#1358's verifier); Me's
+  // path still opens at step 1 (Me.test.tsx). Which answers count as refused is first-day.test.ts's (readHeaderStart).
+  it.each<[string, Routes["firstDayStart"]]>([
+    ["refused (500)", () => json(500, { error: "boom" })],
+    ["in a shape it doesn't know", () => json(200, { started: "yes" })],
+    ["not answering", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])(
+    "shows an Admin every page when the first day's start read is %s",
+    async (_, firstDayStart) => {
+      openWithFirstDay("admin", "/people", { firstDayStart });
+      render(<App />);
+
+      await header().findByText("Admin");
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
+    },
+  );
+
+  it("shows an Admin every page when the first day's start read is refused at its Team check", async () => {
+    // The shell's /api/me answers; the start read's Team check, the next /api/me, is too many sign-in attempts.
+    let meReads = 0;
+    openWithFirstDay("admin", "/people", {
+      me: () =>
+        meReads++ === 0
+          ? me("org_a", "admin", false, true)
+          : json(429, { error: "too many" }, { "Retry-After": "30" }),
+    });
+    render(<App />);
+
+    await header().findByText("Admin");
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
   });
 
   // What the header's read asks for is first-day.test.ts's (readHeaderStart); here, only that the shell reads it off Me.
@@ -718,32 +765,23 @@ describe("the header while an Admin's first day shows (#945)", () => {
     clerk.auth.orgId = "org_a";
     serve({
       me: () => me("org_a", "admin", false, true),
-      firstDayStart: started({ productAdded: true }),
+      firstDayStart: started(SCANNED),
       members: twoMembers,
     });
     render(<App />);
 
-    expect(await header().findByRole("link", { name: "Products" })).toBeVisible();
+    expect(await header().findByRole("link", { name: "Findings" })).toBeVisible();
   });
 
   it("reads the first day's start once on Me: the header and the first-day path take the same answer (#1358)", async () => {
     // A second read would answer nothing started: the path would then open at step 1, and the header lose Findings.
-    const answers = [
-      started({ githubConnected: true, reposChosen: true, scanRun: true }),
-      started(),
-    ];
+    const answers = [started(SCANNED), started()];
     openWithFirstDay("admin", "/me", { firstDayStart: () => (answers.shift() ?? started())() });
     render(<App />);
 
     expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
     await vi.waitFor(() =>
-      expect(headerLinks().map(([label]) => label)).toEqual([
-        "Findings",
-        "Overview",
-        "People",
-        "Setup",
-        "Me",
-      ]),
+      expect(headerLinks().map(([label]) => label)).toEqual(["Findings", "People", "Setup", "Me"]),
     );
     expect(
       within(screen.getByRole("list", { name: "Your steps" })).getByRole("button", {
@@ -751,6 +789,71 @@ describe("the header while an Admin's first day shows (#945)", () => {
       }),
     ).toBeVisible();
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+  });
+
+  it("reads the start again when the Scan on Setup ends, adding Findings and People without a reload (refreshStart)", async () => {
+    // Only the timeouts are fake: Setup reads its Repos again 5 s after each answer while a Scan is under way.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const scan = (state: "running" | "done") => ({
+      id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+      module: "guard",
+      state,
+      assets: [{ kind: "repo", ref: "https://github.com/acme/web" }],
+      rules: ["guard/secret-in-repo"],
+      queued_at: "2026-11-25T09:00:00.000Z",
+      started_at: "2026-11-25T09:00:20.000Z",
+      ended_at: state === "done" ? "2026-11-25T09:14:00.000Z" : null,
+      progress: { current: null, done: [] },
+    });
+    const reposWith = (state: "running" | "done") =>
+      json(200, {
+        repos: [
+          {
+            asset: { kind: "repo", ref: "https://github.com/acme/web" },
+            installation_id: 42,
+            listed_at: "2026-11-25T09:00:00.000Z",
+            last_scan: scan(state),
+          },
+        ],
+      });
+    // The Scan runs until Setup's second read of the Repos; the start read answers it once the Scan has ended.
+    let scanEnded = false;
+    let repoReads = 0;
+    openWithFirstDay("admin", "/setup", {
+      firstDayStart: () =>
+        started(scanEnded ? SCANNED : { githubConnected: true, reposChosen: true })(),
+      githubApp: () => json(200, { slug: "warden-reader", client_id: "Iv23li-client" }),
+      installations: () => json(200, { installations: [] }),
+      repos: () => {
+        repoReads += 1;
+        scanEnded = repoReads > 1;
+        return reposWith(scanEnded ? "done" : "running");
+      },
+      writeApp: () => json(200, { slug: "warden-writer", client_id: "Iv23li-writer" }),
+      writeGrant: () => json(200, { installations: [] }),
+      catalogues: () => json(200, { catalogues: [] }),
+      hook: () =>
+        json(200, {
+          token: null,
+          previous_valid_until: null,
+          privacy_tier: "details",
+          managed_settings: { hooks: {} },
+        }),
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    });
+    render(<App />);
+
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(NEW_TEAM));
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    await vi.waitFor(() =>
+      expect(headerLinks().map(([label]) => label)).toEqual(["Findings", "People", "Setup", "Me"]),
+    );
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
   });
 });
 

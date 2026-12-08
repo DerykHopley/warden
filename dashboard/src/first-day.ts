@@ -1,7 +1,7 @@
-// An Admin's first day on Me, by module (#945): each of Guard, Patch and Vouch's steps, and which are done, read from
-// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Your modules shows
-// them on Me once the first day is hidden. While it shows, the header adds Products and Findings as the Admin starts
-// them.
+// An Admin's modules on Me (#945): each of Guard, Patch and Vouch's steps, and which are done, read from the Team's
+// data the way a Level is. Every step is a link; none is required or waits on another. Your modules shows them on Me
+// once the first day is hidden. While it shows, the header's start comes from here too (`readHeaderStart`), and the
+// first-day path (first-day-path.ts) says which pages the header shows.
 import type { FirstDayStartBody, Module } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
 import { fetchInstallations, fetchRepos, GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
@@ -32,7 +32,7 @@ export type TeamStart = {
  */
 export type HeaderStart = FirstDayStartBody;
 
-/** The header's start for a read that was refused or answered in a shape it doesn't know: nothing started. */
+/** Nothing started: where Me's path opens when the start read was refused (`useFirstDayStart`'s `forPath`). */
 export const HEADER_NOTHING_STARTED: HeaderStart = {
   productAdded: false,
   scanRun: false,
@@ -182,23 +182,18 @@ export async function readTeamStart(getToken: GetToken): Promise<TeamStart | Ses
   };
 }
 
-/**
- * The header's start, from the one small read that answers it: every page load reads it while an Admin's first day
- * shows, so it never asks Clerk or reads the whole Overview. A refused read counts as not started.
- */
-export async function readHeaderStart(getToken: GetToken): Promise<HeaderStart | SessionEnded> {
-  const start = await fetchFirstDayStart(getToken);
-  if (sessionEnded(start)) return SESSION_ENDED;
-  return start.kind === "first-day-start" ? start.body : HEADER_NOTHING_STARTED;
-}
+/** A start read that was refused, gave no answer, or answered in a shape it doesn't know. */
+type StartRefused = { kind: "not-answering" };
 
 /**
- * Whether the header shows the page at `path` while an Admin's first day shows: Products once a Product exists,
- * Findings once a Scan has run or the Team has a Finding, every other page always. Before the Team's start is read
- * (`null`), neither.
+ * The header's start, from the one small read that answers it: every page load reads it while an Admin's first day
+ * shows, so it never asks Clerk or reads the whole Overview. A refused read answers `not-answering`, never nothing
+ * started: the header then shows every page (#1360), and Me's path opens at step 1 (`useFirstDayStart`'s `forPath`).
  */
-export function shownOnFirstDay(path: string, start: HeaderStart | null): boolean {
-  if (path === "/products") return start?.productAdded === true;
-  if (path === "/findings") return start?.scanRun === true || start?.hasFinding === true;
-  return true;
+export async function readHeaderStart(
+  getToken: GetToken,
+): Promise<HeaderStart | SessionEnded | StartRefused> {
+  const start = await fetchFirstDayStart(getToken);
+  if (sessionEnded(start)) return SESSION_ENDED;
+  return start.kind === "first-day-start" ? start.body : { kind: "not-answering" };
 }

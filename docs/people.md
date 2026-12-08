@@ -64,9 +64,9 @@ the Team has none (where they can use it on their laptop as they add it), "Give 
 where its card offers "Use on my laptop") once it has one, then "Connect your laptop", Done once
 their laptop is logged in. "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
-typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
-Products once a Product exists and Findings once a Scan has run or the Team has a Finding (an agent hook's too), and Me's Ask Warden panel opens only for a Finding
-pressed in Your sessions. "Hide this" shows
+typed and no model is called. While an Admin's first day shows, the header shows only the pages their first-day path
+has reached: Setup and Me for a new Team, then Findings and People once a Scan has run, and all six once the path is
+done (spec #1275, story 5); Me's Ask Warden panel opens only for a Finding pressed in Your sessions. "Hide this" shows
 every page; "Show your first day again" brings the first day back where it was.
 
 **Who passes, in order:**

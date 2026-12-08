@@ -25,8 +25,6 @@ export type Routes = {
   firstDay?: () => Answer;
   /** PUT /api/me/first-day, with the parsed body. */
   setFirstDay?: (body: unknown) => Answer;
-  /** PUT /api/me/first-day/place, with the parsed body: an Admin's place in their first day (#945). */
-  saveFirstDayPlace?: (body: unknown) => Answer;
   /** GET /api/me/first-day/start: each check every Role's first day needs (`FirstDayStartBody`, #945, #1336). */
   firstDayStart?: () => Answer;
   /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
@@ -155,9 +153,6 @@ export function serve(routes: Routes) {
       return routes.firstDay();
     if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {
       return routes.setFirstDay(sentBody(init));
-    }
-    if (url === "/api/me/first-day/place" && method === "PUT" && routes.saveFirstDayPlace) {
-      return routes.saveFirstDayPlace(sentBody(init));
     }
     if (url === "/api/me/first-day/start" && method === "GET" && routes.firstDayStart) {
       return routes.firstDayStart();
