@@ -1,4 +1,10 @@
-import { ClerkFailed, OrganizationSwitcher, useOrganization, useUser } from "@clerk/react";
+import {
+  ClerkFailed,
+  OrganizationSwitcher,
+  useClerk,
+  useOrganization,
+  useUser,
+} from "@clerk/react";
 import type { Level, Role } from "@warden/contracts";
 import {
   useCallback,
@@ -32,7 +38,7 @@ import {
   withoutTrailingSlash,
 } from "./return-path.ts";
 import { ROLE_WORDS } from "./roles.ts";
-import { useWardenAuth } from "./session-task.ts";
+import { useWardenAuth, waitsOnClerkTask } from "./session-task.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
 import {
   EmailSignInPage,
@@ -41,10 +47,12 @@ import {
   SSO_CALLBACK_PATH,
   SSOCallbackPage,
 } from "./SignedOutOverview.tsx";
+import { SignedOutLanding, showsSignedOutLanding } from "./SignedOutLanding.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
   const { isLoaded, isSignedIn, sessionId, signOut } = useWardenAuth();
+  const { session } = useClerk();
   // The session the server turned down. Kept after Clerk signs the person out, so the sign-in page says why,
   // and forgotten once a different session signs in.
   const [endedSession, setEndedSession] = useState<string | null>(null);
@@ -60,7 +68,9 @@ export function App() {
   if (!isLoaded) return <WaitingForClerk />;
   // The signed-out pages don't mount while Clerk still holds the session it is ending.
   if (isSignedIn && sessionId === endedSession) return <Notice text="Signing you out…" />;
-  if (!isSignedIn) return <SignedOut sessionEnded={endedSession !== null} />;
+  if (!isSignedIn) {
+    return <SignedOut sessionEnded={endedSession !== null} clerkTask={waitsOnClerkTask(session)} />;
+  }
   return <AppShell onSessionEnded={onSessionEnded} onSignOut={() => void signOut()} />;
 }
 
@@ -118,24 +128,29 @@ function ClerkLoadFailed() {
 
 /**
  * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
- * own address or an invitation's link; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in
- * strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up
- * must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened at, worked
- * out then for the same reason.
+ * own address or an invitation's link; the landing page at `/` itself (#1284), only while Clerk holds no session: not
+ * once a session just ended, whose notice is sign-in's, nor for a session waiting on a task Clerk finishes itself
+ * (`clerkTask`, #937), whose sign-in finishes it; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's
+ * sign-in strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render
+ * mid-sign-up must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened
+ * at, worked out then for the same reason.
  */
-function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
+function SignedOut({ sessionEnded, clerkTask }: { sessionEnded: boolean; clerkTask: boolean }) {
   const [shown] = useState(() =>
     currentPath() === SSO_CALLBACK_PATH
       ? "callback"
       : opensEmailForm(location.search)
         ? "email"
-        : "overview",
+        : !sessionEnded && !clerkTask && showsSignedOutLanding(currentPath(), location.search)
+          ? "landing"
+          : "overview",
   );
   const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
   if (shown === "callback") return <SSOCallbackPage />;
   if (shown === "email") {
     return <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} />;
   }
+  if (shown === "landing") return <SignedOutLanding />;
   return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;
 }
 

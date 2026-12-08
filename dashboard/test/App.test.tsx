@@ -92,13 +92,42 @@ describe("while Clerk loads", () => {
     clerk.status = "ready";
     rerender(<App />);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
 
+/** The landing page's headline, which only a signed-out visit to `/` shows (#1284). */
+const landingHeadline = () =>
+  screen.queryByRole("heading", { level: 1, name: "Secure agents. Secure business." });
+
+describe("signed out at / (#1284)", () => {
+  it("shows the landing page, not the signed-out overview, and asks the server nothing", () => {
+    render(<App />);
+    expect(landingHeadline()).toBeInTheDocument();
+    for (const name of CARD_NAMES) {
+      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+    }
+    expect(discordButton()).not.toBeInTheDocument();
+    expect(clerk.signInProps).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("at /?sign-in=choose, where its Sign in goes, shows the signed-out overview, whose sign-ins come back to /", () => {
+    window.history.replaceState(null, "", "/?sign-in=choose");
+    render(<App />);
+    expect(landingHeadline()).not.toBeInTheDocument();
+    expect(cardNames()).toEqual(CARD_NAMES);
+    expect(discordButton()).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+      "href",
+      "/?sign-in=email",
+    );
+  });
+});
+
 describe("signed out (spec #845, stories 1 and 2)", () => {
-  it.each(["/", "/findings"])(
+  it.each(["/?sign-in=choose", "/findings", "/me"])(
     "at %s, shows the signed-out overview: the four cards in order and the Discord button, not Clerk's sign-in",
     (path) => {
       window.history.replaceState(null, "", path);
@@ -112,6 +141,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   );
 
   it("the email form at /?sign-in=email: the h1 and Clerk's sign-in-or-up, with no cards", () => {
+    window.history.replaceState(null, "", "/?sign-in=choose");
     render(<App />);
     expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
       "href",
@@ -131,7 +161,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   // The return path (#892): the email link and the email form come back to the address the signed-out page opened.
   it.each([
     ["/setup/github?installation_id=1", "/setup/github?installation_id=1&sign-in=email"],
-    ["/", "/?sign-in=email"],
+    ["/?sign-in=choose", "/?sign-in=email"],
   ])("at %s, Sign in with email links to %s", (address, href) => {
     window.history.replaceState(null, "", address);
     render(<App />);
@@ -236,6 +266,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     ).toBeInTheDocument();
   });
 
+  // At `/`: Clerk still holds the session, so it gets the sign-in that finishes its task, never the landing page (#1284).
   it.each(["setup-mfa", "reset-password"] as const)(
     "on the %s task, is signed out, even with an active Team, and asks the server nothing",
     (task) => {
@@ -309,7 +340,7 @@ describe("App", () => {
 
     signOut();
     rerender(<App />);
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
   });
 
