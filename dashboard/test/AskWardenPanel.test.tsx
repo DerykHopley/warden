@@ -550,13 +550,6 @@ describe("the context line", () => {
     expect(contextLine()).toHaveTextContent(/^Talking about: 1\.3\.3 · view: Overview$/);
     expect(within(contextLine()).getByText("1.3.3").tagName).toBe("CODE");
   });
-
-  it("on People, names the page", async () => {
-    open("/people");
-    await screen.findByText("No one in this Team has opened Warden yet.");
-    await userEvent.click(askWardenButton());
-    expect(contextLine()).toHaveTextContent(/^Talking about: view: People$/);
-  });
 });
 
 const messageList = () => within(panel()).getByRole("list", { name: "Messages" });

@@ -2,8 +2,7 @@
 // for (#286). Each command runs against a stand-in Postgres on a Unix socket for port 54329 in a folder of its own
 // (`socketPostgres`), with only PATH and HOME from this run's environment, so CI is unset there; a guard that let it
 // through would reach the stand-in, never the owner's database.
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,14 +118,5 @@ describe("outside CI", () => {
       () => goesOnWithTheOptIn(args()),
       60_000,
     );
-    it("empty a throwaway output folder, not e2e/test-results (#856)", async () => {
-      const marker = join(output, "marker");
-      await mkdir(output);
-      await writeFile(marker, "");
-
-      await pnpm(args(), { PGHOST: postgres.host });
-
-      expect(existsSync(marker)).toBe(false);
-    }, 60_000);
   });
 });

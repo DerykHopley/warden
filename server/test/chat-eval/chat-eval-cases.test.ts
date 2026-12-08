@@ -18,12 +18,8 @@ const countBy = <T>(cases: readonly T[], key: (c: T) => string) =>
   }, {});
 
 describe("the case set", () => {
-  it("holds 25 cases: 19 dev and 6 held-out", () => {
-    expect(CASES).toHaveLength(25);
+  it("holds 8 Guard repo, 3 Guard session, 6 Patch CVE, 4 Scan or Pack and 4 injection cases: 19 dev and 6 held-out", () => {
     expect(countBy(CASES, (c) => c.split)).toEqual({ dev: 19, "held-out": 6 });
-  });
-
-  it("holds 8 Guard repo, 3 Guard session, 6 Patch CVE, 4 Scan or Pack and 4 injection cases", () => {
     expect(countBy(CASES, (c) => c.stratum)).toEqual({
       "guard-repo": 8,
       "guard-session": 3,

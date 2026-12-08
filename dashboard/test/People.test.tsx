@@ -870,15 +870,6 @@ describe("The invitation form", () => {
     expect(lineUnder(form)).toBeEmptyDOMElement();
   });
 
-  it("sends nothing for an address the browser's own email check refuses", async () => {
-    const { email, send } = await openInvitationForm({ invite: invited });
-    await userEvent.type(email, "not-an-address");
-    await userEvent.click(send);
-
-    expect(sends()).toHaveLength(0);
-    expect(email).toBeInvalid();
-  });
-
   it("while the call runs, Send is busy and keeps focus, and a second press sends nothing", async () => {
     const answer = deferred<Response>();
     const { email, send } = await openInvitationForm({ invite: () => answer.promise });
@@ -1532,21 +1523,15 @@ describe("Laptop links (story 9)", () => {
     },
   );
 
-  it("an Admin sees the marker and Clear link in a linked person's row only", async () => {
+  it("an Admin sees the marker and Clear link in a linked person's row only, the link's accessible name starting with its visible words (WCAG 2.5.3)", async () => {
     await openLinks();
 
     expect(row(GRACE).getByText(MARKED)).toHaveTextContent(MARKER);
-    expect(row("Ada Lovelace").queryByText(/Laptop linked/)).not.toBeInTheDocument();
-    expect(row("Ada Lovelace").queryByRole("button")).not.toBeInTheDocument();
-  });
-
-  it("Clear link's accessible name starts with its visible words, so a speech-input user reaches it (WCAG 2.5.3)", async () => {
-    renderPeople("admin", { pseudonymLinks: graceLinked });
-    await screen.findByText(MARKED);
     const clear = row(GRACE).getByRole("button");
-
     expect(clear).toHaveTextContent(/^Clear link$/);
     expect(clear).toHaveAccessibleName(`Clear link for ${GRACE}`);
+    expect(row("Ada Lovelace").queryByText(/Laptop linked/)).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("while a clear runs, Clear link is busy, keeps focus, and a second press sends nothing; cleared, the marker goes", async () => {

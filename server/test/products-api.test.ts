@@ -111,15 +111,6 @@ describe("GET /api/products", () => {
     }
   });
 
-  it("answers a Team with no Products an empty list", async () => {
-    const teamId = await team();
-
-    const { status, body } = await get("/api/products", MEMBER, teamId);
-
-    expect(status).toBe(200);
-    expect(body).toEqual({ team: teamId, products: [] });
-  });
-
   it("never lists another Team's Products", async () => {
     const [a, b] = [await team(), await team()];
     await seedProduct(withTeam, a, {

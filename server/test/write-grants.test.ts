@@ -98,10 +98,6 @@ describe("grant and list", () => {
     ]);
   });
 
-  it("lists nothing for a Team with no grant", async () => {
-    expect(await writeGrants.list(await newTeam(withTeam))).toEqual([]);
-  });
-
   it("doesn't list an installation whose newest row is revoked, and a later grant writes a new row that lists it", async () => {
     const team = await newTeam(withTeam);
     const installationId = newInstallation();

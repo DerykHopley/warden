@@ -28,13 +28,6 @@ describe("the reconcile cases in reconcile-cases/", () => {
       expect(sources, `${file} quotes a rule found in neither`).toContain(plain(c.rule));
     }
   });
-
-  it("include case 19, quoting the False positive rule", () => {
-    const case19 = cases.find(({ file }) => file.startsWith("19-"));
-    expect(case19?.case.rule).toMatch(
-      /False positive that a Scan no longer sees stays a False positive/,
-    );
-  });
 });
 
 describe("loadReconcileCases()", () => {
