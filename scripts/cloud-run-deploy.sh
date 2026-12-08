@@ -3,7 +3,7 @@
 # Cloud Run job, deploy a revision with the whole configuration set afresh, and wait for its /api/health to answer
 # 200. Each mode first checks that its Scan Job is there, and gives that Job the image: a preview after the migration,
 # before its revision; a release after the health gate. A release then moves all of the service's traffic to the
-# revision, and gives the daily Job the image. README.md's "Owner previews" and "Releasing" say when each runs and what
+# revision, and gives the daily Job the image. docs/owner-previews.md and docs/releasing.md say when each runs and what
 # it shows.
 #
 # Usage: scripts/cloud-run-deploy.sh <image> preview <name>
@@ -32,8 +32,8 @@
 #        non-empty value): set, the Scan Job and the revision also get the Judge's OpenRouter and Langfuse keys (#482,
 #        #1135: Ask Warden calls OpenRouter from the service); unset or empty, as until those three secrets exist,
 #        neither gets them, a Judge run stops naming OPENROUTER_API_KEY, and Ask Warden answers 503. A preview shares
-#        the live keys. Set it only once gcp-setup.sh has let the run accounts read them (README.md, "Setting up
-#        Google Cloud"): Cloud Run checks that as it deploys. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
+#        the live keys. Set it only once gcp-setup.sh has let the run accounts read them (docs/google-cloud.md):
+#        Cloud Run checks that as it deploys. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
 #        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it, a positive whole number;
 #        optional, but both or neither, and each in the form the server reads, checked before anything changes): set,
 #        they reach the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch
@@ -115,7 +115,7 @@ readonly GITHUB_APP_PRIVATE_KEY=warden-github-app-private-key
 # The write app's (#334), which opens Fix PRs: optional, and a preview shares the live one (#224).
 readonly GITHUB_WRITE_APP_CLIENT_SECRET=warden-github-write-app-client-secret
 readonly GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key
-# The migration job's one execution: the migrations, then Patch's CVE snapshot (README.md's "CVE data"). A failure in
+# The migration job's one execution: the migrations, then Patch's CVE snapshot (docs/cve-data.md). A failure in
 # either fails the job, so no revision is deployed. gcloud splits --args at commas, so this holds none.
 readonly MIGRATE_COMMAND="node server/src/migrate.ts && node server/src/modules/patch/cve-snapshot.ts"
 
@@ -294,7 +294,7 @@ main() {
 
   # The service's URLs and serving revision, read before the deploy: the revision's CLERK_AUTHORIZED_PARTIES must
   # name the URLs it's reached at. The tagged URL to open is the deterministic one, from the project number in the
-  # service's deterministic URL (https://<service>-<project-number>.<region>.run.app): the one the README tells the
+  # service's deterministic URL (https://<service>-<project-number>.<region>.run.app): the one docs/owner-previews.md tells the
   # owner to register on the GitHub app. status.url is usually that one, but its hash form is a URL too.
   local described service=() tagged=() url open_url=
   described=$(describe_service "$SERVICE") || fail "couldn't read $SERVICE's URLs"
@@ -360,7 +360,7 @@ main() {
     fail "updating the Scan Job $SCAN_JOB failed, so no traffic moved to $SERVICE-$SUFFIX. Dispatch the release again"
   move_traffic "$described"
   update_daily_job "$IMAGE" ||
-    fail "traffic moved to $SERVICE-$SUFFIX, but updating the daily Job $DAILY_JOB failed; it still runs the previous image. Dispatch the release again, or set it by hand (README.md, Releasing)"
+    fail "traffic moved to $SERVICE-$SUFFIX, but updating the daily Job $DAILY_JOB failed; it still runs the previous image. Dispatch the release again, or set it by hand (docs/releasing.md)"
   say "Released \`$SERVICE-$SUFFIX\`: it has 100% of traffic at ${service[0]}, and $DAILY_JOB and $SCAN_JOB run its image."
 }
 

@@ -609,13 +609,11 @@ describe("eval:report: story 17, the report from the run list and its saved resu
     expect(readFileSync(report, "utf8")).toBe(render(FULL_FILES, runList(), runsFile));
   });
 
-  it("is linked from the README's eval section, and the committed report exists", () => {
-    const readme = readFileSync(join(REPO_DIR, "README.md"), "utf8");
-    const start = readme.indexOf("\n## The Judge's eval\n");
-    const evalSection = readme.slice(start, readme.indexOf("\n## ", start + 1));
+  it("is linked from docs/eval/README.md, the eval's own doc beside it, and the committed report exists", () => {
+    const evalDoc = readFileSync(join(REPO_DIR, "docs/eval/README.md"), "utf8");
 
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(evalSection).toMatch(/\[[^\]]+\]\(docs\/eval\/report\.md\)/);
+    expect(evalDoc).toMatch(/^# The Judge's eval\n/);
+    expect(evalDoc).toMatch(/\[[^\]]+\]\(report\.md\)/);
     expect(existsSync(join(REPO_DIR, "docs/eval/report.md"))).toBe(true);
   });
 });

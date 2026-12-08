@@ -1,6 +1,6 @@
 name: Rollback
 
-# A rollback (README.md, "Releasing"), by hand from main only: scripts/cloud-run-rollback.sh checks the revision on a
+# A rollback (docs/releasing.md), by hand from main only: scripts/cloud-run-rollback.sh checks the revision on a
 # rollback tag first, then moves all of warden's traffic to it, gives the daily Job its image and configuration, and
 # checks /api/health. The database keeps its newer schema.
 on:
@@ -39,7 +39,7 @@ jobs:
           for name in GCP_PROJECT_ID GCP_DEPLOY_SA GCP_WIF_PROVIDER CLOUD_SQL_CONNECTION; do
             [ -n "${!name}" ] || missing+=("$name")
           done
-          echo "::notice title=Rollback skipped::Set the repository variables ${missing[*]} to roll back (README.md, Setting up Google Cloud)."
+          echo "::notice title=Rollback skipped::Set the repository variables ${missing[*]} to roll back (docs/google-cloud.md)."
 
   rollback:
     name: Roll back
@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 10
     # Its own lock, so a waiting rollback and a waiting release never cancel each other (GitHub keeps one waiting job
     # per group). It runs beside a release instead: the script re-reads the serving revision just before it moves the
-    # traffic, and stops if a release moved it (README.md, "Releasing").
+    # traffic, and stops if a release moved it (docs/releasing.md).
     concurrency:
       group: rollback
       cancel-in-progress: false

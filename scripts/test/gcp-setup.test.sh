@@ -744,7 +744,7 @@ real_run no-write-app no-write-app
 [[ $code == 0 ]] || fail "a run without the write app's secrets failed: $out"
 pass "a run without the write app's secrets ends"
 assert_line "it says Fix PRs stay off until both are made, then to run it again" \
-  "# Fix PRs stay off: the write app's secrets warden-github-write-app-client-secret and warden-github-write-app-private-key don't exist. Make both (README.md, \"Granting write access\"), then run this script again" \
+  "# Fix PRs stay off: the write app's secrets warden-github-write-app-client-secret and warden-github-write-app-private-key don't exist. Make both (docs/connecting-github.md, \"Granting write access\"), then run this script again" \
   "$out"
 for secret in $write_secrets; do
   assert_no_line "without the write app: no grant on $secret" "add-iam-policy-binding $secret " "$calls"

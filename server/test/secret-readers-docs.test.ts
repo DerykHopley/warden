@@ -1,8 +1,8 @@
-// #337: the threat model's G4 and the README's `warden-run` row name every account that reads the read-only GitHub
-// app's secrets, as `scripts/gcp-setup.sh` grants them. Previews share the live read-only app (#275), so its client
-// secret has two readers and its private key four. #1135: the same for the Judge's three secrets, which the two Scan
-// Jobs' accounts and, for Ask Warden, the two services' accounts read: TB4 names their readers, and the README's
-// service rows name each one their account is granted.
+// #337: the threat model's G4 and docs/google-cloud.md's `warden-run` row name every account that reads the read-only
+// GitHub app's secrets, as `scripts/gcp-setup.sh` grants them. Previews share the live read-only app (#275), so its
+// client secret has two readers and its private key four. #1135: the same for the Judge's three secrets, which the two
+// Scan Jobs' accounts and, for Ask Warden, the two services' accounts read: TB4 names their readers, and
+// docs/google-cloud.md's service rows name each one their account is granted.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ const read = (path: string) =>
   readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8");
 const setup = read("scripts/gcp-setup.sh");
 const threatModel = read("docs/threat-model.md");
-const readme = read("README.md");
+const googleCloud = read("docs/google-cloud.md");
 
 /** Each `local <name>_sa="<account>@…"` in the setup script: the variable's name to its account. */
 const accounts = new Map(
@@ -75,8 +75,8 @@ describe("the read-only GitHub app's secret readers", () => {
     },
   );
 
-  it("the README's warden-run row names every account that reads the client secret", () => {
-    const wardenRun = row(readme, "`warden-run`");
+  it("docs/google-cloud.md's warden-run row names every account that reads the client secret", () => {
+    const wardenRun = row(googleCloud, "`warden-run`");
     for (const reader of readersOf("warden-github-app-client-secret")) {
       expect(wardenRun).toContain(`\`${reader}\``);
     }
@@ -99,13 +99,13 @@ describe("the Judge's secret readers (#1135)", () => {
   });
 
   it.each(["warden-run", "warden-preview-run"])(
-    "the README's %s row names each Judge secret the setup script grants that account",
+    "docs/google-cloud.md's %s row names each Judge secret the setup script grants that account",
     (account) => {
       const granted = JUDGE_SECRETS.filter((secret) => readersOf(secret).includes(account));
       expect(granted, `the setup script grants ${account} none of the Judge's secrets`).not.toEqual(
         [],
       );
-      const accountRow = row(readme, `\`${account}\``);
+      const accountRow = row(googleCloud, `\`${account}\``);
       for (const secret of granted) expect(accountRow).toContain(`\`${secret}\``);
     },
   );

@@ -3,7 +3,7 @@
 What changed on the laptop in each release of Guard Local, newest first. Each release has a heading
 `## <version> (<YYYY-MM-DD>)`, the day it was published; what has landed since the last release sits under
 `## <version> (unreleased)` until then. The release workflow's first job (`scripts/tag-version.sh`) refuses a
-`guard-local-v<version>` tag whose heading here isn't dated (README, "Releasing Guard Local").
+`guard-local-v<version>` tag whose heading here isn't dated (docs/releasing-guard-local.md).
 
 ## 0.3.0 (unreleased)
 
