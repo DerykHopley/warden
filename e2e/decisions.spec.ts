@@ -412,7 +412,9 @@ test.describe("at 390px", () => {
   });
 });
 
-for (const width of [390, 1024, 1600]) {
+// One width per layout mode: under 640px the panel fills the screen; from 640px it floats at its own width, the same
+// at 1600px as at 1024px (#1345).
+for (const width of [390, 1024]) {
   test(`with the Accept form open at ${width}px, nothing scrolls sideways`, async ({
     page,
     signIn,
