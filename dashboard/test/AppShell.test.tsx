@@ -585,7 +585,12 @@ describe("the header while an Admin's first day shows (#945)", () => {
       await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
     }
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
-    if (!shown) expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+    // Hidden, the header reads no start: only an Admin's Your modules on Me reads it, once, with the Overview (#1391).
+    if (!shown) {
+      const modulesReads = role === "admin" ? 1 : 0;
+      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(modulesReads));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(modulesReads);
+    }
   });
 
   it.each([

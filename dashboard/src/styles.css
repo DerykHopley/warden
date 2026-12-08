@@ -210,6 +210,7 @@ h1[data-focus]:focus-visible,
 .module-steps a:focus-visible,
 .path-button:focus-visible,
 .path-means summary:focus-visible,
+.set-up-next a:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .email-form-home a:focus-visible,
@@ -3619,6 +3620,50 @@ button.path-step[aria-current="step"] {
 
 .path-end {
   margin-top: 12px;
+}
+
+/* You're set up (story 12, #1391): a card under the step card once the path is done, with what's next by Role. Each
+   Next item is a link in the accent colour, a 45px target as the step's button is (#1305), with its one muted line
+   under it. */
+.path-set-up {
+  max-width: none;
+  min-width: 0;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+.first-day .path-set-up h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+}
+
+.path-set-up > p,
+.set-up-next li > p {
+  margin: 0;
+}
+
+.set-up-next {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.set-up-next li + li {
+  margin-top: 8px;
+}
+
+.set-up-next a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  color: var(--accent);
+  border-radius: var(--radius);
+  font-weight: 500;
+}
+
+.set-up-next .path-means {
+  margin: 0;
 }
 
 /* A Module's step on Your modules (#945): a link in the accent colour. */

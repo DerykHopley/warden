@@ -7,12 +7,12 @@
 // Guard's card in an Admin's Your modules has a 5th step, their own laptop (#1214): Emmy, Maple's Admin, holds
 // `MAPLE_LAPTOPS` (the global setup's `seedMapleLaptopProfile`), so hers is "Connect your laptop", Done once she logs a
 // laptop in; Linus, Bluebird's Admin, has none in a Team with none, so his is "Add a Laptop profile"; Ada has none in
-// a Team with Grace's, so hers is "Give yourself a Laptop profile", which wraps at 390px, for the ring round the whole
+// a Team with Grace's, so hers is "Use a Laptop profile on your laptop", which wraps at 390px, for the ring round the whole
 // step (#1225) and for a click on the bottom of its box (#1264). The refused reads are your-modules.test.ts's and
 // Me.test.tsx's. Each Admin's first day is hidden (the global setup), so Me shows Your modules, and a module shows only
 // once one of its steps is Done from the Team's data (#1358).
 import type { Locator, Page } from "@playwright/test";
-import type { FirstDayBody, MeBody, ReadInstallationsBody } from "@warden/contracts";
+import type { FirstDayBody, FirstDayStartBody, MeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
@@ -98,34 +98,28 @@ const laptopItem = (page: Page, words: string) =>
     .filter({ has: page.getByRole("link", { name: words, exact: true }) });
 
 /**
- * Answers the page's read of the Team's GitHub installations with one, so Guard's first step is Done and its card shows
- * on Me: Bluebird has done none of Guard's steps (unless a Setup test linked one), and Linus has no Device to start it.
+ * Answers the first-day start read with GitHub connected, the rest as the server says, so Guard's first step is Done
+ * and its card shows on Me: Bluebird has done none of Guard's steps (unless a Setup test linked one), and Linus has no
+ * Device to start it.
  */
 const connectGitHub = (page: Page) =>
-  page.route("**/api/github/installations", async (route) => {
+  page.route("**/api/me/first-day/start", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayStartBody;
     await route.fulfill({
-      json: {
-        installations: [{ installation_id: 4343, linked_at: "2026-11-01T09:00:00.000Z" }],
-      } satisfies ReadInstallationsBody,
+      response,
+      json: { ...body, githubConnected: true } satisfies FirstDayStartBody,
     });
   });
 
 /**
- * The reads Your modules waits on, each answered in full: the Team's start (`readTeamStart`'s six) and, for Guard's
- * laptop step, the Admin's own laptop (the Team's Devices, for an Admin with a Laptop profile). Start it before Me
- * opens. Until they answer, no card shows, so a card's absence proves nothing.
+ * The reads Your modules waits on, each answered in full: the Team's start (the first-day start read and the Overview,
+ * #1391) and, for Guard's laptop step, the Admin's own laptop (the Team's Devices, for an Admin with a Laptop profile).
+ * Start it before Me opens. Until they answer, no card shows, so a card's absence proves nothing.
  */
 function yourModulesReads(page: Page) {
-  const paths = [
-    "/api/github/installations",
-    "/api/repos",
-    "/api/overview",
-    "/api/products",
-    "/api/team/members",
-    "/api/team/invitations",
-    "/api/team/devices",
-  ];
+  const paths = ["/api/me/first-day/start", "/api/overview", "/api/team/devices"];
   return Promise.all(
     paths.map(async (path) => {
       const response = await page.waitForResponse(
@@ -202,15 +196,15 @@ const ringAround = (item: Locator) =>
     };
   });
 
-test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop profile at 390px, and the ring goes round the whole step, (optional) included (#1225)", async ({
+test("Ada, Acme's Admin with no Laptop profile, tabs to Use a Laptop profile on your laptop at 390px, and the ring goes round the whole step, (optional) included (#1225)", async ({
   page,
   signIn,
 }) => {
   await signIn(ADA, ACME);
   await page.goto("/me");
 
-  const item = laptopItem(page, "Give yourself a Laptop profile");
-  await expect(item).toHaveText(/^Give yourself a Laptop profile \(optional\)$/);
+  const item = laptopItem(page, "Use a Laptop profile on your laptop");
+  await expect(item).toHaveText(/^Use a Laptop profile on your laptop \(optional\)$/);
   await expect(stepLink(item)).toHaveAttribute("href", "/setup#setup-laptop-profiles");
   await expectFloor(page, item);
 
@@ -254,13 +248,13 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
   expect((await ringAround(item)).ring.bottom, "the ring's bottom").toBeLessThanOrEqual(stripTop);
 });
 
-test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop profile and lands on Setup's Laptop profiles, where Acme laptops offers Use on my laptop (#1248)", async ({
+test("Ada, Acme's Admin with no Laptop profile, presses Use a Laptop profile on your laptop and lands on Setup's Laptop profiles, where Acme laptops offers Use on my laptop (#1248)", async ({
   page,
   signIn,
 }) => {
   await signIn(ADA, ACME);
 
-  const link = stepLink(laptopItem(page, "Give yourself a Laptop profile"));
+  const link = stepLink(laptopItem(page, "Use a Laptop profile on your laptop"));
   for (const width of WIDTHS) {
     await page.goto("/me");
     // A short window, so Setup's Laptop profiles section starts below it unless the page lands there.
@@ -276,7 +270,7 @@ test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop p
   }
 });
 
-test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Give yourself a Laptop profile link's box and lands on Setup's Laptop profiles", async ({
+test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Use a Laptop profile on your laptop link's box and lands on Setup's Laptop profiles", async ({
   page,
   signIn,
 }) => {
@@ -284,7 +278,7 @@ test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Give 
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/me");
 
-  const item = laptopItem(page, "Give yourself a Laptop profile");
+  const item = laptopItem(page, "Use a Laptop profile on your laptop");
   const link = stepLink(item);
   await expect(link).toHaveAttribute("href", "/setup#setup-laptop-profiles");
   // In the window's middle, clear of the closed Ask Warden strip across its bottom.

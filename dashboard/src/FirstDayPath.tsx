@@ -1,9 +1,11 @@
 // Every Role's first day on Me as a numbered path (spec #1275: an Admin's, slice 6a, #1358; a Member's and a Lead's,
 // slice 7a, #1378), in place of the chat: the column of steps, and the card of the step it shows, with why it matters,
 // what the person gets and its one link, or the step's own action in its place (a Member's step 2, Me's link form or
-// Connect step). Which steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
+// Connect step); once every required step is done, a You're set up card under it says what's next, by Role (story 12,
+// #1391). Which steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
 // the words round each step are here. Looking at another step is never stored: a reload opens at `opensAt` again, or
 // at the step an address on Me names (`/me#connect-laptop`), as a move to that address does while the path shows.
+import type { Role } from "@warden/contracts";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -12,7 +14,10 @@ import {
   type PathStep,
   type PathStepId,
 } from "./first-day-path.ts";
+import { WRITE_ANCHOR } from "./github-setup.ts";
 import { ME_PAGE } from "./landing.ts";
+import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
+import { CATALOGUES_ANCHOR } from "./vouch.ts";
 
 /**
  * The words round one step: why it matters, what the person gets, its button (none for a step whose action is in its
@@ -132,7 +137,86 @@ const TRUST: [string, string][] = [
   ],
 ];
 
+/** One thing to do next once the path is done: its link, the line under it, and what it means, if it says. */
+type NextItem = { title: string; href: string; line: string; means?: string };
+
+/** An Admin's Next, you could… (story 12, #1391), in the spec's order. */
+const NEXT_ADMIN: NextItem[] = [
+  {
+    title: "Let Warden open Fix PRs",
+    href: `/setup#${WRITE_ANCHOR}`,
+    line: "Give Warden write access, and it opens a pull request for the Findings it can fix.",
+    means:
+      "A separate app with write access. It only opens a branch and a pull request for a Finding it can fix. Nothing reaches your default branch until you merge it.",
+  },
+  {
+    title: "Turn on the agent hook",
+    href: "/setup#setup-hook",
+    line: "See what your coding agents do, and catch risky sessions.",
+  },
+  {
+    title: "Install Guard Local",
+    href: `/setup#${LAPTOP_PROFILES_ANCHOR}`,
+    line: "Check each tool call your agents make on your Team's laptops, before it runs.",
+  },
+  {
+    title: "Patch: add a Product",
+    href: "/products",
+    line: "Know when software you ship has a known vulnerability.",
+  },
+  {
+    title: "Vouch: turn on a Catalogue",
+    href: `/setup#${CATALOGUES_ANCHOR}`,
+    line: "See how ready you are for an audit, like TISAX or ISO 27001.",
+  },
+];
+
+/** A Lead's Next, you could…: the Overview alone. */
+const NEXT_LEAD: NextItem[] = [
+  {
+    title: "See the Overview",
+    href: "/overview",
+    line: "Where your Team is, and whether you're ready for an audit.",
+  },
+];
+
+/** A Member's card has no list: this one line. */
+const MEMBER_SET_UP = "Your Team's Findings and your sessions are here whenever you need them.";
+
+/** The card under the step card once every required step is done (story 12, #1391): what's next, by Role. */
+function SetUpCard({ role }: { role: Role }) {
+  const id = useId();
+  const next = role === "admin" ? NEXT_ADMIN : role === "lead" ? NEXT_LEAD : null;
+  return (
+    <section className="card path-set-up" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`}>You're set up</h3>
+      {next === null ? (
+        <p>{MEMBER_SET_UP}</p>
+      ) : (
+        <>
+          <p id={`${id}-next`}>Next, you could…</p>
+          <ul className="set-up-next" aria-labelledby={`${id}-next`}>
+            {next.map((item) => (
+              <li key={item.href}>
+                <a href={item.href}>{item.title}</a>
+                <p className="muted">{item.line}</p>
+                {item.means !== undefined && (
+                  <details className="path-means">
+                    <summary>What does this mean?</summary>
+                    <p>{item.means}</p>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function FirstDayPath({
+  role,
   path,
   headingRef,
   busy,
@@ -140,6 +224,8 @@ export function FirstDayPath({
   onHide,
   parts = {},
 }: {
+  /** Whose path: once it's done, You're set up says what's next for this Role. */
+  role: Role;
   path: Path;
   /** "Your first day": focusable from code only, so Show your first day again brings focus back here. */
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -351,6 +437,7 @@ export function FirstDayPath({
               </div>
             )}
           </section>
+          {path.done && <SetUpCard role={role} />}
           <div className="path-end">
             {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
             <button

@@ -47,14 +47,14 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
-const ADMIN = { userId: "user_1", role: "admin", joinedAt: "2026-11-24T09:00:00Z" };
-
 /** GET /api/team/laptop-profiles for a Team with none. */
 const NO_LAPTOP_PROFILES = { profiles: [], assignments: [], standingAcceptances: [] };
 
-/** The reads of an Admin's Team start (#945), for a Team that has started nothing: the module cards' facts. */
+/**
+ * An Admin's reads for a Team that has started nothing: the Repos, for the path's Scan step (#1390); the Overview, with
+ * the first-day start read below, for Your modules' facts (#1391).
+ */
 const NOTHING_STARTED_ROUTES: Routes = {
-  installations: () => json(200, { installations: [] }),
   repos: () => json(200, { repos: [] }),
   overview: () =>
     json(
@@ -65,9 +65,6 @@ const NOTHING_STARTED_ROUTES: Routes = {
         last_scan_at_by_module: { guard: null, patch: null, vouch: null },
       }),
     ),
-  products: () => json(200, { team: "org_a", products: [] }),
-  members: () => json(200, { members: [ADMIN], notOpened: [] }),
-  invitations: () => json(200, { invitations: [] }),
   // Guard's laptop step (#1214): the Team's Laptop profiles for an Admin without one, the Team's Devices for one with.
   laptopProfiles: () => json(200, NO_LAPTOP_PROFILES),
   devices: () => json(200, { devices: [] }),
@@ -305,8 +302,6 @@ describe("MePage", () => {
 });
 
 describe("an Admin's first day path (#1358)", () => {
-  const INSTALLED = () =>
-    json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
   const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
   /** Each card in Your modules: its name, its one line and its state. */
   const moduleCards = () =>
@@ -752,7 +747,7 @@ describe("an Admin's first day path (#1358)", () => {
 
   it("shows Your modules once the first day is hidden, from the Team's start, under Show your first day again", async () => {
     renderMe("admin", {
-      installations: INSTALLED,
+      firstDayStart: startOf({ githubConnected: true }),
       setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await firstDay();
@@ -770,12 +765,99 @@ describe("an Admin's first day path (#1358)", () => {
   });
 
   it("signs out when a read of the Team's start for Your modules answers the session ended", async () => {
+    // The Overview: the shell's own start read answers, so only Your modules' read can sign out here.
     const props = renderMe("admin", {
       firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
-      members: () => json(401, { error: "signed out" }),
+      overview: () => json(401, { error: "signed out" }),
     });
 
     await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  // #1391: Your modules' facts come from the first-day start read and the Overview, never the Team's whole lists.
+  const LISTS = [
+    "/api/github/installations",
+    "/api/repos",
+    "/api/products",
+    "/api/team/members",
+    "/api/team/invitations",
+  ];
+  /** How many times each of the Team's lists was read, in LISTS' order. */
+  const listReads = () => LISTS.map((path) => callsTo(path).length);
+
+  it("reads Your modules' facts from the first-day start read and the Overview alone, none of the Team's lists", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true, productAdded: true }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(moduleCards().map(([name, , state]) => [name, state])).toEqual([
+      ["Guard", "2 of 5 done"],
+      ["Patch", "1 of 2 done"],
+    ]);
+    expect(listReads()).toEqual([0, 0, 0, 0, 0]);
+    expect(callsTo("/api/overview")).toHaveLength(1);
+  });
+
+  it("reads none of the Team's lists for Your modules under a done path, the Repos only once, for the Scan step", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(listReads()).toEqual([0, 1, 0, 0, 0]);
+  });
+
+  it("leaves the agent hook, Scan and Catalogue steps not Done when the Overview is refused, the rest as the start read says", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true, productAdded: true }),
+      overview: () => json(500, { error: "boom" }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+
+    // Vouch has no step Done, so its card doesn't show.
+    expect(moduleCards().map(([name]) => name)).toEqual(["Guard", "Patch"]);
+    expect(moduleSteps("Guard").slice(0, 4)).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos Done", "/setup#setup-repos"],
+      ["See the first Scan's Findings", "/findings?module=guard"],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook"],
+    ]);
+    expect(moduleSteps("Patch")).toEqual([
+      ["Add a Product Done", "/products"],
+      ["See its vulnerability Findings", "/findings?module=patch"],
+    ]);
+  });
+
+  it("shows Your modules under You're set up once the path is done, the first day still showing", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+    });
+    const section = await firstDay();
+    const block = await screen.findByRole("region", { name: "Your modules" });
+
+    expect(section).toBeVisible();
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "2 of 5 done"],
+    ]);
+    expect(before(within(section).getByRole("region", { name: "You're set up" }), block)).toBe(
+      true,
+    );
+    expect(before(block, await yourSessions())).toBe(true);
   });
 
   it("tells an Admin with no link that no sessions are linked to them, without sending them to link", async () => {
@@ -886,7 +968,7 @@ describe("an Admin's first day path (#1358)", () => {
   describe("Guard's laptop step (#1214)", () => {
     const CONNECTED: Routes = {
       firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
-      installations: INSTALLED,
+      firstDayStart: startOf({ githubConnected: true }),
     };
     const WITH_PROFILE: Routes = {
       ...CONNECTED,
@@ -982,7 +1064,7 @@ describe("an Admin's first day path (#1358)", () => {
         "the Team's Laptop profiles, without one",
         CONNECTED,
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
-        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Use a Laptop profile on your laptop (optional)", "/setup#setup-laptop-profiles"],
       ],
     ])(
       "shows Your modules while %s are still being read, and fills in the laptop step once they answer",
@@ -1049,14 +1131,14 @@ describe("an Admin's first day path (#1358)", () => {
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
-        "answers one: Give yourself a Laptop profile, on Setup",
+        "answers one: Use a Laptop profile on your laptop, on Setup",
         () =>
           json(200, {
             profiles: [PROFILE],
             assignments: [{ userId: "user_2", laptopProfileId: PROFILE.id }],
             standingAcceptances: [],
           }),
-        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Use a Laptop profile on your laptop (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
         "is refused (403): Add a Laptop profile, on Setup",
@@ -1606,6 +1688,131 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
       expect(scrolled.mock.contexts.at(-1)).toBe(stepCard());
     });
   });
+});
+
+// Spec #1275, story 12 (#1391): once the path is done, a card under the step card says what's next, by Role. The
+// Admin's whole card, at three widths, is e2e/me.spec.ts's.
+describe("You're set up (#1391)", () => {
+  const ADMIN_DONE = startOf({
+    githubConnected: true,
+    reposChosen: true,
+    scanRun: true,
+    invited: true,
+  });
+  const setUp = () => screen.queryByRole("region", { name: "You're set up" });
+  /** Each Next item in the card: its link's words and href, and the muted line after it. */
+  const nextItems = (card: HTMLElement) =>
+    within(within(card).getByRole("list", { name: "Next, you could…" }))
+      .getAllByRole("listitem")
+      .map((item) => {
+        const [link] = within(item).getAllByRole("link");
+        return [
+          link!.textContent,
+          link!.getAttribute("href"),
+          item.querySelector(".muted")?.textContent,
+        ];
+      });
+  /** Whether `a` comes before `b` in the page. */
+  const before = (a: HTMLElement, b: HTMLElement) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it("gives an Admin whose four steps are Done the five Next items under the step card, the Fix PRs item's What does this mean? closed", async () => {
+    renderMe("admin", { firstDayStart: ADMIN_DONE });
+    const section = await firstDay();
+    const card = within(section).getByRole("region", { name: "You're set up" });
+
+    expect(within(card).getByRole("heading", { level: 3 })).toHaveTextContent("You're set up");
+    expect(nextItems(card)).toEqual([
+      [
+        "Let Warden open Fix PRs",
+        "/setup#setup-write",
+        "Give Warden write access, and it opens a pull request for the Findings it can fix.",
+      ],
+      [
+        "Turn on the agent hook",
+        "/setup#setup-hook",
+        "See what your coding agents do, and catch risky sessions.",
+      ],
+      [
+        "Install Guard Local",
+        "/setup#setup-laptop-profiles",
+        "Check each tool call your agents make on your Team's laptops, before it runs.",
+      ],
+      [
+        "Patch: add a Product",
+        "/products",
+        "Know when software you ship has a known vulnerability.",
+      ],
+      [
+        "Vouch: turn on a Catalogue",
+        "/setup#setup-catalogues",
+        "See how ready you are for an audit, like TISAX or ISO 27001.",
+      ],
+    ]);
+    const means = within(card).getByText("What does this mean?").closest("details")!;
+    expect(means).not.toHaveAttribute("open");
+    expect(means).toHaveClass("path-means");
+    expect(
+      within(means).getByText(
+        "A separate app with write access. It only opens a branch and a pull request for a Finding it can fix. Nothing reaches your default branch until you merge it.",
+      ),
+    ).not.toBeVisible();
+    // The step card stays as it is, and the card sits under it, above I know my way around.
+    expect(stepCard()).toHaveAccessibleName("Invite your Team");
+    expect(before(stepCard(), card)).toBe(true);
+    expect(before(card, hidePath())).toBe(true);
+  });
+
+  // A Lead's and a Member's path is done once the Team has run a Scan (renderMe's start): step 2 is optional.
+  it("gives a Lead whose path is done See the Overview alone", async () => {
+    renderMe("lead");
+    const card = await screen.findByRole("region", { name: "You're set up" });
+
+    expect(nextItems(card)).toEqual([
+      [
+        "See the Overview",
+        "/overview",
+        "Where your Team is, and whether you're ready for an audit.",
+      ],
+    ]);
+  });
+
+  it("gives a Member whose path is done its one line, with no list", async () => {
+    renderMe("member");
+    const card = await screen.findByRole("region", { name: "You're set up" });
+
+    expect(
+      within(card).getByText(
+        "Your Team's Findings and your sessions are here whenever you need them.",
+      ),
+    ).toBeVisible();
+    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Role, Routes]>([
+    [
+      "an Admin with steps left",
+      "admin",
+      { firstDayStart: startOf({ githubConnected: true, reposChosen: true, scanRun: true }) },
+    ],
+    ["a Lead before the Team's first Scan", "lead", { firstDayStart: startOf({}) }],
+    ["a Member before the Team's first Scan", "member", { firstDayStart: startOf({}) }],
+    [
+      "a Member linked before the Team's first Scan",
+      "member",
+      { pseudonymLink: () => json(200, { link: LINK }), firstDayStart: startOf({}) },
+    ],
+  ])(
+    "shows no You're set up for %s, whose path has a required step left",
+    async (_, role, routes) => {
+      renderMe(role, routes);
+      await firstDay();
+      await yourSessions();
+
+      expect(setUp()).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("the link step", () => {

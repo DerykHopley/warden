@@ -3,7 +3,8 @@
 // start as the shell read it (`firstDayStart`); the place they look at is never saved. A Member's and a Lead's step 2
 // holds the link step, which ties their laptop user name to their pseudonym (or the Connect step, with a Laptop
 // profile), and what Warden collects about them, at the Team's Privacy tier. They hide the path, and bring it back.
-// Once an Admin's is hidden, their started modules (Your modules) show under Show your first day again.
+// Once a path is done, a You're set up card under its step card says what's next (#1391). Once an Admin's path is done
+// or hidden, their started modules (Your modules) show under it, or under Show your first day again.
 // Then Your sessions: their own Agent sessions, each Finding on them opening the detail card. It never names another
 // person. Each read and write is sent only once /api/me confirms the Team the page was opened in, with the token that
 // answer was asked with (#603).
@@ -34,7 +35,6 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { fetchTeamDevices } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
-import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
 import { firstDayPath } from "./first-day-path.ts";
 import { FirstDayPath } from "./FirstDayPath.tsx";
 import { GuardLocalCommands } from "./GuardLocalCommands.tsx";
@@ -58,7 +58,13 @@ import { ScanProgressPanel } from "./ScanProgressPanel.tsx";
 import { scanUnderWay, useScanShown } from "./scan-shown.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
-import { yourModules, type OwnLaptop } from "./your-modules.ts";
+import {
+  modulesStart,
+  readModulesStart,
+  yourModules,
+  type OwnLaptop,
+  type TeamStart,
+} from "./your-modules.ts";
 import { YourModules } from "./YourModules.tsx";
 
 /** A hide or a show the server didn't take. */
@@ -178,12 +184,12 @@ async function readOwnLaptop(
 }
 
 /**
- * What an Admin's Team has started, for Your modules (#945), read only while `reading`; null until the first read
- * answers, so no answer is taken against a start not yet read. While a new read is under way, the last start read for
- * the same Team stays, so Your modules doesn't drop its Done. A refused read counts as nothing started: every step
- * still shows, as a link.
+ * What an Admin's Team has started, for Your modules (#945, #1391): the first-day start read and the Overview, read
+ * only while `reading`; null until the first read answers, so no answer is taken against a start not yet read. While a
+ * new read is under way, the last start read for the same Team stays, so Your modules doesn't drop its Done. A refused
+ * read counts as nothing started: every step still shows, as a link.
  */
-function useTeamStart(
+function useModulesStart(
   getToken: GetToken,
   team: string | null,
   reading: boolean,
@@ -193,7 +199,7 @@ function useTeamStart(
     (): Promise<StartRead> =>
       reading
         ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readTeamStart(inTeam);
+            const start = await readModulesStart(inTeam);
             return "kind" in start ? start : { kind: "start" as const, start };
           })
         : Promise.resolve({ kind: "off" }),
@@ -207,7 +213,7 @@ function useTeamStart(
   }
   if (answered !== null) return answered;
   if (last?.team === team) return last.start;
-  return result === "loading" ? null : NOTHING_STARTED;
+  return result === "loading" ? null : modulesStart(null, null);
 }
 
 /**
@@ -428,9 +434,14 @@ export function MePage({
     { getToken, me, onSessionEnded },
     { reading: adminPath, onEnded: onScanEnded },
   );
-  // Your modules shows only once an Admin's first day is hidden, so its six reads wait until then (#1358).
-  const modulesShown = admin && shown.firstDay.dismissed;
-  const start = useTeamStart(getToken, me.team, modulesShown, onSessionEnded);
+  const path =
+    firstDayShown && pathStart !== null
+      ? firstDayPath(me.role ?? "member", pathStart, shown.link !== null)
+      : null;
+  // Your modules shows once an Admin's first day is hidden, or under You're set up once their path is done (#1358,
+  // #1391), so its two reads wait until then.
+  const modulesShown = admin && (shown.firstDay.dismissed || path?.done === true);
+  const start = useModulesStart(getToken, me.team, modulesShown, onSessionEnded);
   // Read apart from the start: Guard's laptop step fills in once it answers, and nothing else waits on it (#1214). Read
   // while the path shows too: Your sessions' line follows it (#1224).
   const ownLaptop = useOwnLaptop(
@@ -457,14 +468,15 @@ export function MePage({
     (shown.link === null || !shown.link.verified) &&
     (shown.link !== null || !shown.hasLaptopProfile);
   // Opened at `#connect-laptop`, its target comes into view once everything above it has shown: the page's read, the
-  // start (the path's while the first day shows, or an Admin's Your modules once it's hidden), and Your sessions. Not
+  // start (the path's while the first day shows, and an Admin's Your modules while it shows), and Your sessions. Not
   // the laptop read: it changes only the words of a step that's already there. The target is a Member's or a Lead's
   // step 2 card while their path shows (#1378), and an Admin's Connect step under Your sessions (#1214).
   const [sessionsAnswered, setSessionsAnswered] = useState(false);
   const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
   useLandOnAnchor(
     shown !== null &&
-      (firstDayShown ? pathStart !== null : me.role !== "admin" || start !== null) &&
+      (!firstDayShown || pathStart !== null) &&
+      (!modulesShown || start !== null) &&
       sessionsAnswered,
     findConnectHeading,
   );
@@ -485,11 +497,12 @@ export function MePage({
       )}
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
-      {shown !== null && firstDayShown && pathStart !== null && (
+      {shown !== null && path !== null && pathStart !== null && (
         // A Team of its own: the path opens at that Team's step, whatever step the last Team's showed.
         <FirstDayPath
           key={me.team ?? ""}
-          path={firstDayPath(me.role ?? "member", pathStart, shown.link !== null)}
+          role={me.role ?? "member"}
+          path={path}
           headingRef={headingRef}
           busy={busy}
           line={line}
@@ -556,7 +569,8 @@ export function MePage({
           )}
         </div>
       )}
-      {/* With the first day hidden, an Admin's started modules show, under Show your first day again (#945, #1358). */}
+      {/* An Admin's started modules: under Show your first day again once it's hidden (#945, #1358), or under the path's
+          You're set up once it's done (#1391). */}
       {modules.length > 0 && <YourModules cards={modules} />}
       {shown !== null && (
         // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
