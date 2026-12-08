@@ -521,6 +521,14 @@ describe("the header while an Admin's first day shows (#945)", () => {
       { firstDayStart: started({ ...SCANNED, invited: true }) },
       EVERY,
     ],
+    // #1376: a Team already in use (here, a Product) isn't trimmed, though its path is at step 1.
+    [
+      "an Admin whose Team has a Product",
+      "admin",
+      true,
+      { firstDayStart: started({ productAdded: true }) },
+      EVERY,
+    ],
     ["a Lead whose first day shows", "lead", true, {}, EVERY],
     ["a Member whose first day shows", "member", true, {}, EVERY],
   ] as const)("shows %s the pages their path has reached", async (_, role, shown, more, pages) => {
@@ -847,6 +855,30 @@ describe("the header while an Admin's first day shows (#945)", () => {
     await vi.waitFor(() =>
       expect(headerLinks().map(([label]) => label)).toEqual(["Findings", "People", "Setup", "Me"]),
     );
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+  });
+
+  it("shows every page without a reload once a Product is saved in a Team that had none (#1376, refreshStart)", async () => {
+    const DOCS_BOT = { id: "prod_docs", name: "Docs bot", repo_urls: [], dependencies: [] };
+    let saved = false;
+    openWithFirstDay("admin", "/products", {
+      firstDayStart: () => started({ productAdded: saved })(),
+      products: () => json(200, { team: "org_a", products: saved ? [DOCS_BOT] : [] }),
+      frameworks: () => json(200, { frameworks: [] }),
+      saveProduct: () => {
+        saved = true;
+        return json(201, DOCS_BOT);
+      },
+    });
+    render(<App />);
+
+    expect(await screen.findByText("No Products yet.")).toBeVisible();
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(NEW_TEAM));
+    await userEvent.click(screen.getByRole("button", { name: "Add a Product" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Docs bot");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(EVERY));
     expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
   });
 });

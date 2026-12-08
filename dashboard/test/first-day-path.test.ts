@@ -350,6 +350,24 @@ describe("adminHeaderShows", () => {
       start({ hasFinding: true }),
       ["/findings", "/setup", "/me"],
     ],
+    // A solo Admin who has scanned is mid-path by design: a Scan or a Finding alone doesn't make the Team established.
+    [
+      "an Admin who connected GitHub, chose Repos and scanned, with no one invited",
+      start({ githubConnected: true, reposChosen: true, scanRun: true, hasFinding: true }),
+      ["/findings", "/people", "/setup", "/me"],
+    ],
+    // #1376: an established Team (a Product, or a second person) isn't trimmed, whatever step the path is at.
+    ["an Admin whose Team has a Product and nothing else", start({ productAdded: true }), PAGES],
+    [
+      "an Admin whose Team has a second person, GitHub connected and Repos chosen, but no Scan",
+      start({ githubConnected: true, reposChosen: true, invited: true }),
+      PAGES,
+    ],
+    [
+      "an Admin whose Team has Scans, Findings and a second person, but no GitHub installation",
+      start({ scanRun: true, hasFinding: true, invited: true }),
+      PAGES,
+    ],
   ])("%s", (_who, read, shown) => {
     expect(PAGES.filter((page) => adminHeaderShows(page, read))).toEqual(shown);
   });
