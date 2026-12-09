@@ -2962,8 +2962,17 @@ describe("readChatResults: the committed results files", () => {
     expect(lineKey({ ...committed!, mode: "agent" })).not.toBe(lineKey(committed!));
   });
 
-  // A cost by key's parts are at most the line's cost: Warden's own check across the fields, past the schema's types.
-  it("refuses a cost by key holding parts that are more than the line cost, naming the field (#1174 review)", () => {
+  // A cost by key is written only when both keys paid, so a line holding one is refused rather than booked, in part,
+  // to the grader's key by the report. Its parts are at most the line's cost: Warden's own check across the fields.
+  it.each([
+    ["the first key's part alone", { first: 0.001 }, "answer_cost_by_key.backup "],
+    ["a part of 0", { first: 0, backup: 0.001 }, "answer_cost_by_key.first "],
+    [
+      "parts that are more than the line cost",
+      { first: 0.002, backup: 0.002 },
+      "answer_cost_by_key ",
+    ],
+  ])("refuses a cost by key holding %s, naming the field (#1174 review)", (_row, byKey, field) => {
     const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
     const file = resultsPath();
     const line = {
@@ -2972,12 +2981,10 @@ describe("readChatResults: the committed results files", () => {
       anthropic_key: "backup",
       mode: "agent",
       cost_usd: 0.003,
-      answer_cost_by_key: { first: 0.002, backup: 0.002 },
+      answer_cost_by_key: byKey,
     };
     writeFileSync(file, `${JSON.stringify(line)}\n`);
 
-    expect(() => readChatResults(file)).toThrow(
-      `${file} line 1 isn't a result: answer_cost_by_key `,
-    );
+    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
   });
 });

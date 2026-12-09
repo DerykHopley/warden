@@ -5,6 +5,7 @@ import {
   FirstDayBody,
   FirstDayChangeBody,
   LinkedPerson,
+  MeBody,
   PendingClaim,
   PseudonymClaimBody,
   PseudonymLinkBody,
@@ -134,6 +135,20 @@ describe("PseudonymLinksBody (People spec #561, story 9; Guard Local spec #562, 
 
   it("refuses a body with no claims", () => {
     expectRefused(PseudonymLinksBody, { links: [linked] }, "claims");
+  });
+});
+
+describe("MeBody (#945)", () => {
+  // An answer without firstDayShown would read as never shown, so the first day would greet the person again.
+  it("refuses no firstDayShown", () => {
+    const me = {
+      userId: "user_a",
+      team: "org_a",
+      role: "member",
+      level: "quick",
+      firstVisit: false,
+    };
+    expectRefused(MeBody, me, "firstDayShown");
   });
 });
 
