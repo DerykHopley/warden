@@ -1,0 +1,164 @@
+<!doctype html>
+<!-- The signed-out landing page at `/`, hand-copied from main's SignedOutLanding.tsx (its markup, copy and totals),
+     with its links made inert, so the restyle's two looks can be tried on it too. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="landing">
+        <header class="landing-bar">
+          <span class="landing-mark"
+            ><svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z" />
+              <path d="m9 12 2 2 4-4" /></svg
+            >Warden</span
+          >
+          <div class="landing-account landing-account-narrow">
+            <a class="landing-button" href="findings.html">Sign in</a
+            ><a class="landing-button" href="findings.html">Sign up</a>
+          </div>
+          <nav class="landing-modules" aria-label="Warden">
+            <a href="#guard">Guard</a><a href="#patch">Patch</a><a href="#vouch">Vouch</a>
+          </nav>
+          <div class="landing-account landing-account-wide">
+            <a class="landing-button" href="findings.html">Sign in</a
+            ><a class="landing-button" href="findings.html">Sign up</a>
+          </div>
+        </header>
+        <main>
+          <section class="landing-hero">
+            <div>
+              <p class="landing-pill"><b>New</b> Patch now opens Fix PRs</p>
+              <h1 class="landing-headline">
+                Secure agents. <span class="landing-headline-second">Secure business.</span>
+              </h1>
+              <p class="landing-lede">
+                Warden scans your Repos and Agent sessions for risky configuration, leaked secrets
+                and vulnerable Dependencies, then turns Findings into audit-ready evidence.
+              </p>
+              <p class="landing-actions">
+                <a class="landing-button primary" href="findings.html">Scan your repos</a
+                ><a class="landing-button" href="#guard">See how it works</a>
+              </p>
+            </div>
+            <section class="landing-example" aria-label="Example Findings">
+              <h2>Findings</h2>
+              <p class="landing-example-sub">3 open · Level: Standard</p>
+              <ul>
+                <li>
+                  <span class="sev-pill sev-critical">Critical</span
+                  ><span class="landing-example-title">Secret in agent config</span
+                  ><code>guard/secret-in-agent-settings</code>
+                </li>
+                <li>
+                  <span class="sev-pill sev-high">High</span
+                  ><span class="landing-example-title">Permission skip in CLAUDE.md</span
+                  ><code>guard/permission-skip</code>
+                </li>
+                <li>
+                  <span class="sev-pill sev-medium">Medium</span
+                  ><span class="landing-example-title">lodash 4.17.20 · CVE-2021-23337</span
+                  ><code>patch/known-vulnerability</code>
+                </li>
+              </ul>
+              <p class="landing-example-fixed">✓ Fix PR merged for 12 Findings this week</p>
+            </section>
+          </section>
+          <section class="landing-totals" aria-label="Warden so far">
+            <dl>
+              <div>
+                <dt>Teams</dt>
+                <dd>8</dd>
+              </div>
+              <div>
+                <dt>Repos scanned</dt>
+                <dd>48</dd>
+              </div>
+              <div>
+                <dt>Scans run</dt>
+                <dd>26</dd>
+              </div>
+              <div>
+                <dt>Findings raised</dt>
+                <dd>74</dd>
+              </div>
+            </dl>
+            <p class="landing-totals-line">Live totals, December 2026 · in beta</p>
+          </section>
+          <section id="guard" class="landing-module" aria-labelledby="guard-heading">
+            <div>
+              <h2 id="guard-heading">Guard: how your software is made</h2>
+              <p class="landing-module-summary">
+                Guard watches the AI coding agents your team works with.
+              </p>
+            </div>
+            <ul>
+              <li>
+                Scans each Repo for risky agent configuration, such as permission skips and secrets
+                in agent settings.
+              </li>
+              <li>
+                Records Claude Code sessions through an agent hook, with developers pseudonymised.
+              </li>
+              <li>Spot-checks sessions with the Judge and raises what it finds as Findings.</li>
+            </ul>
+          </section>
+          <section id="patch" class="landing-module" aria-labelledby="patch-heading">
+            <div>
+              <h2 id="patch-heading">Patch: what you ship</h2>
+              <p class="landing-module-summary">
+                Patch matches your Products' Dependencies against known vulnerabilities.
+              </p>
+            </div>
+            <ul>
+              <li>
+                Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.
+              </li>
+              <li>
+                Ranks each Finding by severity, and flags vulnerabilities known to be exploited.
+              </li>
+              <li>Opens a Fix PR that upgrades the Dependency.</li>
+            </ul>
+          </section>
+          <section id="vouch" class="landing-module" aria-labelledby="vouch-heading">
+            <div>
+              <h2 id="vouch-heading">Vouch: proof for the audit</h2>
+              <p class="landing-module-summary">
+                Vouch turns Findings into evidence, Control by Control.
+              </p>
+            </div>
+            <ul>
+              <li>Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.</li>
+              <li>
+                Gives each Control a Verdict with its reason, for a Lead to confirm or override.
+              </li>
+              <li>Answers one question on the Overview: are we ready for the audit?</li>
+            </ul>
+          </section>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

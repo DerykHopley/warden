@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700&family=Instrument+Serif:ital@0;1&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700&family=Instrument+Serif:ital@0;1&display=swap");
 
 /* The restyle prototype: today's Warden layout (app.css, built from main), with this sheet on top.
    After the owner's reference (an HR dashboard, 2026-12-09): a cool grey canvas, white cards with a hairline border,
@@ -791,4 +791,194 @@ h1,
 .panel-header button.panel-tool:hover {
   color: var(--fg);
   background: var(--chip);
+}
+
+/* ---------- Two looks to compare (owner, 2026-12-09): data-look="home" or "app", both in the warm palette ----------
+   home: the signed-out landing page's own feel carried into the app: a book serif for headings and figures, small
+   uppercase monospace labels, hairline rules instead of shadows, tighter corners.
+   app: the restyle so far (a grotesk display face, soft cards, ink buttons) carried onto the landing page.
+   The landing page is home.html; its rules below only touch .landing, so they never reach the app's pages. */
+
+/* The home look, everywhere. It sets the heading face itself, so the headings switch is hidden under it. */
+:root[data-look="home"] {
+  --font-display: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+  --font-head: var(--font-display);
+  --display-weight: 500;
+  --display-track: -0.015em;
+  --radius: 6px;
+  --shadow: none;
+}
+:root[data-look="home"] button,
+:root[data-look="home"] .filter-tabs,
+:root[data-look="home"] .filter-tab,
+:root[data-look="home"] .card,
+:root[data-look="home"] .finding-card,
+:root[data-look="home"] .detail-card,
+:root[data-look="home"] .ask-warden,
+:root[data-look="home"] .start-here .finding-card,
+:root[data-look="home"] .team {
+  border-radius: 6px;
+}
+:root[data-look="home"] .filter-tab[aria-pressed="true"],
+:root[data-look="home"] .detail-card,
+:root[data-look="home"] .ask-warden {
+  box-shadow: none;
+}
+/* Labels in small uppercase monospace, as the landing's GUARD · PATCH · VOUCH and its totals. */
+:root[data-look="home"] .page-links a,
+:root[data-look="home"] .page-links::before,
+:root[data-look="home"] .switcher::before,
+:root[data-look="home"] th,
+:root[data-look="home"] .start-here h2::before,
+:root[data-look="home"] .field-label,
+:root[data-look="home"] .journey-level + * {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+:root[data-look="home"] .page-links a[aria-current="page"] {
+  font-weight: 500;
+}
+:root[data-look="home"] .start-here h2::before {
+  content: "Fix these first";
+  padding: 0;
+  background: none;
+  color: var(--gold);
+}
+/* Section headings sit on a hairline rule, as the landing's module sections do. */
+:root[data-look="home"] .start-here,
+:root[data-look="home"] .all-findings,
+:root[data-look="home"] .audit {
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
+
+/* ---------- The landing page in the app look ---------- */
+:root[data-look="app"] .landing-mark {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+:root[data-look="app"] .landing-mark svg {
+  box-sizing: content-box;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+:root[data-look="app"] .landing-modules,
+:root[data-look="app"] .landing-modules a {
+  border: 0;
+}
+:root[data-look="app"] .landing-modules {
+  gap: 4px;
+}
+:root[data-look="app"] .landing-modules a {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root[data-look="app"] .landing-modules a:hover {
+  background: var(--chip);
+}
+:root[data-look="app"] .landing-button {
+  border-radius: 8px;
+  background: var(--surface);
+  font-weight: 600;
+}
+:root[data-look="app"] .landing-button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+:root[data-look="app"] .landing-pill {
+  border: 0;
+  padding: 0;
+  color: var(--gold);
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+:root[data-look="app"] .landing-pill b {
+  background: var(--gold);
+  color: var(--surface);
+  border-radius: 6px;
+  font-weight: 700;
+}
+:root[data-look="app"] .landing-headline {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+:root[data-look="app"] .landing-example {
+  border-radius: 16px;
+  box-shadow: 0 18px 48px rgba(40, 30, 15, 0.12);
+}
+:root[data-look="app"] .landing-example h2,
+:root[data-look="app"] .landing-module h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+:root[data-look="app"] .landing-example li {
+  border-radius: 10px;
+  background: var(--bg);
+}
+/* The totals become the page's contrast block: four dark cards with big figures, as Start here's cards. */
+:root[data-look="app"] .landing-totals dl {
+  gap: 12px;
+  border: 0;
+}
+:root[data-look="app"] .landing-totals dl > div {
+  border: 1px solid var(--panel-line) !important;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--panel-fg);
+  text-align: left;
+  padding: 22px 22px 24px;
+}
+:root[data-look="app"] .landing-totals dt {
+  color: var(--panel-muted);
+  font-family: var(--font-body);
+  font-weight: 600;
+}
+:root[data-look="app"] .landing-totals dd {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 3rem;
+  letter-spacing: -0.03em;
+}
+:root[data-look="app"] .landing-totals-line {
+  font-family: var(--font-body);
+}
+:root[data-look="app"] .landing-module {
+  border-bottom: 0;
+}
+:root[data-look="app"] .landing-module ul {
+  list-style: none;
+  padding: 0;
+}
+:root[data-look="app"] .landing-module li {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+/* ---------- The landing page in the home look: as it is today, in the warm palette ---------- */
+:root[data-look="home"] .landing-headline,
+:root[data-look="home"] .landing-mark,
+:root[data-look="home"] .landing-totals dd {
+  font-family: var(--font-display);
+  font-weight: 500;
+}
+:root[data-look="home"] .landing-button.primary {
+  color: var(--accent-fg);
 }
