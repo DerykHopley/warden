@@ -707,9 +707,29 @@ html {
   overflow-wrap: anywhere;
 }
 
+/* Under a 640px column (a phone, or beside a wide Ask Warden panel: 140px at 1100px with it 680px wide, #1492) the
+   `.people` tables fit the column: the Findings table's narrow padding, any long word wraps, and the Role picker and
+   the link buttons in a cell shrink to it rather than pushing the table under the panel. */
 @container app-column (max-width: 639px) {
   .people .joined {
     display: none;
+  }
+
+  .people th,
+  .people td {
+    padding: 12px 10px;
+    overflow-wrap: anywhere;
+  }
+
+  /* A percentage width, not only max-width: Chrome sizes a select's least width from its widest option otherwise. It
+     is still never wider than its options, so on a phone it looks as it did. */
+  .people .role-cell > .role-picker {
+    width: 100%;
+    max-width: max-content;
+  }
+
+  .people button {
+    max-width: 100%;
   }
 }
 
