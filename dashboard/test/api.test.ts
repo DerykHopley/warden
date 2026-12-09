@@ -164,7 +164,7 @@ describe("askAboutTeam", () => {
     expect(ask).toHaveBeenCalledTimes(4);
   });
 
-  it("asks once more after an abort during its wait, then answers not answering; aborted before, asks once", async () => {
+  it("after an abort during the wait, answers not answering at once, asking no more; aborted before, asks once", async () => {
     vi.useFakeTimers();
     const ask = asks({ kind: "read", team: "org_left" });
     const stopped = asking();
@@ -174,16 +174,21 @@ describe("askAboutTeam", () => {
     });
     expect(ask).toHaveBeenCalledOnce();
 
-    // Aborted while it waits: the wait ignores the signal, so one more ask goes out after the abort, its last
-    // (3, not the 4 with no abort). It should stop at 2: #1410.
+    // Aborted while it waits, after its second ask: the wait stops there, so it answers before its 250 ms run out
+    // (advancing 0 ms only lets the answer settle), and no ask goes out after the abort, even once the timers run out
+    // (#1410).
     ask.mockClear();
     const stop = asking();
     const answer = askAboutTeam(ask, aboutTeam, "org_a", stop.signal);
+    let answered: unknown = "still waiting";
+    void answer.then((settled) => (answered = settled));
     await vi.advanceTimersByTimeAsync(250);
+    expect(ask).toHaveBeenCalledTimes(2);
     stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered).toEqual({ kind: "not-answering" });
     await vi.runAllTimersAsync();
-    expect(await answer).toEqual({ kind: "not-answering" });
-    expect(ask).toHaveBeenCalledTimes(3);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("takes an answer about no Team for a session with none", async () => {

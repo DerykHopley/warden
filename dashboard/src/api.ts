@@ -87,7 +87,7 @@ const TEAM_MISMATCH_DELAY_MS = 250;
  * Asks `ask` until its answer is about `team`. Clerk can still hand out a token for the Organization just left, so an
  * answer about another Team is asked again a few times, then counts as not answering: one Team's data never shows
  * beside another's. `aboutTeam` reads an answer's Team; undefined means the answer isn't about one (a refusal), and
- * it's returned as it is. An aborted `signal` stops the asking.
+ * it's returned as it is. An aborted `signal` stops the asking, during the wait between asks too.
  */
 export async function askAboutTeam<T extends { kind: string }>(
   ask: () => Promise<T>,
@@ -100,8 +100,22 @@ export async function askAboutTeam<T extends { kind: string }>(
     const answeredAbout = aboutTeam(answer);
     if (answeredAbout === undefined || answeredAbout === team) return answer;
     if (tries > TEAM_MISMATCH_RETRIES || signal.aborted) return { kind: "not-answering" };
-    await new Promise((resolve) => setTimeout(resolve, TEAM_MISMATCH_DELAY_MS));
+    await waitOrAbort(TEAM_MISMATCH_DELAY_MS, signal);
+    if (signal.aborted) return { kind: "not-answering" };
   }
+}
+
+/** Waits `ms`, or less when `signal` is aborted during the wait: an abort ends it there (#1410). */
+function waitOrAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 /**
