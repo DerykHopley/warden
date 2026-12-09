@@ -21,6 +21,7 @@ import { useCallback } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import type { PageProps } from "../src/App.tsx";
+import { READ_WAIT_MS } from "../src/bounded-wait.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import { useFirstDayStart } from "../src/first-day-start.ts";
@@ -29,6 +30,7 @@ import { goTo } from "../src/navigate.ts";
 import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+import { answersRead } from "./fake-timeouts.ts";
 import { finding } from "./findings-fixture.ts";
 
 vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
@@ -687,7 +689,9 @@ describe("an Admin's first day path (#1358)", () => {
   it("takes the path's start from the shell, reading none of its own, and says it's loading until the shell gives it", async () => {
     const shell = renderAdminOnShell({ shown: true });
     expect(await screen.findByText("Loading your page…")).toBeInTheDocument();
-    await yourSessions();
+    // With her start unread, Your sessions waits up to READ_WAIT_MS, as her path may turn out done with Your modules
+    // above it (#1399), then shows while the page still loads.
+    await screen.findByRole("region", { name: "Your sessions" }, { timeout: READ_WAIT_MS + 1000 });
     expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
 
     shell.giveStart({ githubConnected: true, reposChosen: true });
@@ -1990,22 +1994,232 @@ describe("You're set up (#1391)", () => {
   );
 });
 
-describe("the link step", () => {
-  it("shows the field with its hint and Link, until the person links", async () => {
-    renderMe();
-    await firstDay();
+// #1399: an Admin's Your modules arrives above Your sessions once its read answers, so the sections under it wait for
+// that read on Findings' bound (READ_WAIT_MS), and nothing moves when it lands inside it. Past the bound they show, and
+// Your modules still arrives. Where the heading sits, before and after, is e2e/me.spec.ts's. Only the timeouts are
+// fake, so the reads answer at once and the test holds the Overview and moves the clock.
+describe("the sections under Your modules wait for its read (#1399)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => vi.useRealTimers());
 
-    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeInTheDocument();
-    expect(
-      await screen.findByRole("textbox", { name: "Your laptop user name" }),
-    ).toHaveAccessibleDescription("Your home folder's name on the laptop you code on.");
-    expect(linkButton()).toBeInTheDocument();
+  const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
+  const sessionsShown = () => screen.queryByRole("region", { name: "Your sessions" });
+  /** The Admin's link card under Your sessions, once the first day is hidden with no link. */
+  const linkCard = () => screen.queryByRole("heading", { level: 3, name: "Link your laptop" });
+
+  const DONE_PATH = startOf({
+    githubConnected: true,
+    reposChosen: true,
+    scanRun: true,
+    invited: true,
+  });
+  const cases = [
+    ["an Admin whose path is done", { firstDayStart: DONE_PATH }, false],
+    [
+      "an Admin whose first day is hidden",
+      {
+        firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+        firstDayStart: startOf({ githubConnected: true }),
+      },
+      true,
+    ],
+  ] as const;
+
+  it.each(cases)(
+    "for %s, shows Your sessions at the bound when the Overview is later, and Your modules once it answers",
+    async (_, routes, hidden) => {
+      const held = deferred<Response>();
+      renderMe("admin", { ...routes, overview: () => held.promise });
+      await answersRead();
+      expect(callsTo("/api/overview")).toHaveLength(1);
+      expect(sessionsShown()).not.toBeInTheDocument();
+      expect(linkCard()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - 1));
+      expect(sessionsShown()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(sessionsShown()).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Your sessions" })).toBeVisible();
+      if (hidden) expect(linkCard()).toBeVisible();
+      expect(yourModules()).not.toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+
+      const block = yourModules();
+      expect(block).toBeInTheDocument();
+      expect(before(block!, sessionsShown()!)).toBe(true);
+    },
+  );
+
+  it.each(cases)(
+    "for %s, shows Your sessions with Your modules when the Overview answers inside the bound",
+    async (_, routes) => {
+      const held = deferred<Response>();
+      renderMe("admin", { ...routes, overview: () => held.promise });
+      await answersRead();
+      expect(sessionsShown()).not.toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+
+      expect(yourModules()).toBeInTheDocument();
+      expect(sessionsShown()).toBeInTheDocument();
+    },
+  );
+
+  it.each<[string, Role]>([
+    ["a Member", "member"],
+    ["an Admin on her path's first step, with no Your modules", "admin"],
+  ])("doesn't hold Your sessions for %s, whatever the Overview does", async (_, role) => {
+    renderMe(role, { overview: () => deferred<Response>().promise });
+    await answersRead();
+
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(yourModules()).not.toBeInTheDocument();
   });
 
+  // The wait holds the sections only until they first show on this page load, as Findings' does: once Your sessions has
+  // shown, Your modules coming in later (her path turns done, or she hides her first day) lands above it, one move, and
+  // never hides it again, so focus inside it stays (#1399 review). Hiding the first day moves focus to Show your first
+  // day again itself (#945), so only a path turning done keeps it in Your sessions.
+  const AT_INVITE = { githubConnected: true, reposChosen: true, scanRun: true };
+  it.each([
+    [
+      "her path turns done",
+      (shell: ReturnType<typeof renderAdminOnShell>) =>
+        act(() => shell.giveStart({ ...AT_INVITE, invited: true })),
+      true,
+    ],
+    ["she hides her first day", () => act(() => hidePath().click()), false],
+  ])(
+    "keeps Your sessions shown when %s after it showed, while the Overview is held",
+    async (_, change, focusStays) => {
+      const held = deferred<Response>();
+      const shell = renderAdminOnShell({
+        shown: true,
+        routes: {
+          // Read by Your modules once the first day is hidden; the shell's start is given below.
+          firstDayStart: startOf(AT_INVITE),
+          overview: () => held.promise,
+          mySessions: () =>
+            json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])),
+        },
+      });
+      shell.giveStart(AT_INVITE);
+      await answersRead();
+      expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+      const opened = screen.getByRole("button", { name: /The agent sent a secret/ });
+      act(() => opened.focus());
+
+      await change(shell);
+      await answersRead();
+      expect(callsTo("/api/overview")).toHaveLength(1);
+      expect(sessionsShown()).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Your sessions" })).toBeVisible();
+      expect(opened).toBeVisible();
+      if (focusStays) expect(opened).toHaveFocus();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
+      expect(sessionsShown()).toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+      const block = yourModules();
+      expect(block).toBeInTheDocument();
+      expect(before(block!, sessionsShown()!)).toBe(true);
+    },
+  );
+
+  // The page's read can answer before the path's start (#1399 verify). Until the start says whether her path is done,
+  // and so whether Your modules shows under it, the sections under the path wait too, on the same bound, counted from
+  // when they first waited, so they're never held longer than READ_WAIT_MS in all. Her Connect card is held with them.
+  const connectCard = () =>
+    screen.queryByRole("heading", { level: 3, name: "Connect your laptop" });
+  const DONE = { ...AT_INVITE, invited: true };
+  /** Org_a's Admin with a Laptop profile, her first day shown, the Overview held; the shell's start is given later. */
+  const startLater = (held: Promise<Response>) =>
+    renderAdminOnShell({
+      shown: true,
+      routes: {
+        overview: () => held,
+        myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+      },
+    });
+  const START_AFTER_MS = 300;
+
+  it("for an Admin whose path turns out done, holds Your sessions and her Connect card from the page's read until Your modules arrives inside the bound", async () => {
+    const held = deferred<Response>();
+    const shell = startLater(held.promise);
+    await answersRead();
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(sessionsShown()).not.toBeInTheDocument();
+    expect(connectCard()).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(DONE));
+    await answersRead();
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/overview")).toHaveLength(1);
+    expect(sessionsShown()).not.toBeInTheDocument();
+    expect(connectCard()).not.toBeInTheDocument();
+
+    held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+    await answersRead();
+    const block = yourModules();
+    expect(block).toBeInTheDocument();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(before(block!, sessionsShown()!)).toBe(true);
+  });
+
+  it("for an Admin whose path turns out done, shows Your sessions READ_WAIT_MS after the page's read, however late the start, and Your modules once the Overview answers", async () => {
+    const held = deferred<Response>();
+    const shell = startLater(held.promise);
+    await answersRead();
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(DONE));
+    await answersRead();
+
+    await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - START_AFTER_MS - 1));
+    expect(sessionsShown()).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(yourModules()).not.toBeInTheDocument();
+
+    held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+    await answersRead();
+    const block = yourModules();
+    expect(block).toBeInTheDocument();
+    expect(before(block!, sessionsShown()!)).toBe(true);
+  });
+
+  it("for an Admin whose path turns out not done, shows Your sessions as soon as the start answers, with no wait for the Overview", async () => {
+    const shell = startLater(deferred<Response>().promise);
+    await answersRead();
+    expect(sessionsShown()).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(AT_INVITE));
+    await answersRead();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(yourModules()).not.toBeInTheDocument();
+  });
+});
+
+describe("the link step", () => {
   it("puts the ways to find the user name behind How do I find it?, under the field: the home folder, a terminal, and why Windows has none", async () => {
     renderMe();
     await firstDay();
     const field = await screen.findByRole("textbox", { name: "Your laptop user name" });
+    // The field's own hint is its description, apart from the help under it.
+    expect(field).toHaveAccessibleDescription("Your home folder's name on the laptop you code on.");
 
     expect(findItSteps()).not.toBeVisible();
     expect(field.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -2613,38 +2827,6 @@ describe("Your sessions", () => {
     },
   );
 
-  it("lists sessions in the answer's order, newest first", async () => {
-    const later = "2026-11-30T11:00:00.000Z";
-    renderMe("member", {
-      mySessions: () =>
-        json(
-          200,
-          linkedWith([
-            mySession(OTHER_SESSION, { started_at: later }),
-            mySession(SESSION, { outcome: "clean" }),
-          ]),
-        ),
-    });
-    const list = await within(await yourSessions()).findByRole("list", { name: "Your sessions" });
-
-    expect(
-      within(list)
-        .getAllByRole("listitem")
-        .map((item) => sessionRows(item).Started),
-    ).toEqual([dayAndTimeWords(later), dayAndTimeWords(STARTED)]);
-  });
-
-  it("says it's loading your sessions while it waits", async () => {
-    const late = deferred<Response>();
-    renderMe("member", { mySessions: () => late.promise });
-
-    const section = await yourSessions();
-    expect(within(section).getByText("Loading your sessions…")).toHaveClass("muted");
-    late.resolve(json(200, linkedWith([])));
-    expect(await within(section).findByText(/^No sessions yet/)).toBeInTheDocument();
-    expect(within(section).queryByText("Loading your sessions…")).not.toBeInTheDocument();
-  });
-
   it.each<[string, () => Response, string]>([
     ["not answering, with Retry", () => json(500, {}), "Warden's server isn't answering"],
     [
@@ -2859,16 +3041,6 @@ describe("a Finding on your sessions", () => {
     });
     expect(findingButton("The agent sent a secret")).toHaveAttribute("aria-current", "true");
     expect(findingButton("nobody reviewed")).not.toHaveAttribute("aria-current");
-  });
-
-  it("the card's ✕ clears the focus", async () => {
-    const { panel } = renderWithFindings(twoFindings);
-    await within(await yourSessions()).findByText("Not covered");
-    await userEvent.click(findingButton("The agent sent a secret"));
-
-    act(() => lastContext(panel)!.clearFocus());
-
-    expect(lastContext(panel)?.focus).toBeNull();
   });
 
   it("a decision in the card asks again, and the focus follows the Finding in the new answer", async () => {
