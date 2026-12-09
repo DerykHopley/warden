@@ -1,12 +1,22 @@
 // Setup's Judge's model section (spec #225, slice 6b, story 10): an Admin sees which model judges the Team's sessions,
 // names the Team's own OpenAI-compatible model (a URL and a model name), or puts the Team back on OpenRouter. The
-// server checks the URL against its URL rule and says why it refuses one; the section shows those words as they come.
+// server checks the URL against its URL rule and says why it refuses one; its 400 shows as one plain sentence under
+// URL or Model name, as the Laptop profile form's does (#1232), or the line under Save.
 import { type JudgeModelBody, type JudgeModelChange } from "@warden/contracts";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
-import { fetchJudgeModel, setJudgeModel } from "./judge-model.ts";
+import { firstWithSentence, type Sentences } from "./field-refusal.ts";
+import { FieldProblem, problemAttributes } from "./FieldProblem.tsx";
+import { useFormFocus } from "./form-focus.ts";
+import {
+  fetchJudgeModel,
+  JUDGE_MODEL_FIELDS,
+  judgeModelRefusal,
+  setJudgeModel,
+  type JudgeModelField,
+} from "./judge-model.ts";
 import { askInTeam } from "./products.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import { CallRefused, TeamRefused, useTeamRead } from "./warden-call.tsx";
@@ -66,6 +76,30 @@ function JudgeModelSetting({
   // to <body>, #585), and this stops its second press; the other waits, disabled.
   const changeCall = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // The server's 400, a sentence under each field it named (#1232); a field's goes once it's edited.
+  const [problems, setProblems] = useState<Sentences<JudgeModelField>>({});
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const { focusOn, handToSave } = useFormFocus(sectionRef);
+  const ids = useId();
+  const idOf = (field: JudgeModelField) => `${ids}-${field}`;
+  /**
+   * A field's control's own attributes: its id, what it's focused by, and its sentence when it has one. It waits,
+   * disabled, while a change runs, as the other Setup forms' busy fieldsets do, so a sentence says what was sent and its
+   * focus never lands in a field being typed in.
+   */
+  const controlOf = (field: JudgeModelField) => ({
+    id: idOf(field),
+    "data-focus": `judge-${field}`,
+    disabled: changing !== null,
+    ...problemAttributes(idOf(field), problems[field]),
+  });
+  /** `field` as typed, its sentence gone. */
+  const edited = (field: JudgeModelField) =>
+    setProblems((old) => {
+      const kept = { ...old };
+      delete kept[field];
+      return kept;
+    });
   // Use OpenRouter goes once the setting reads OpenRouter, so focus on it would drop to <body>: it goes to the line
   // that took its place (#695).
   const {
@@ -82,11 +116,20 @@ function JudgeModelSetting({
     setResult(() => ({ kind: "model", body }));
   }
 
-  async function change(what: Changing, localModel: JudgeModelChange["local_model"]) {
+  /**
+   * PUTs `localModel`. `handBack` (a save's, from `handToSave`) gives focus back to the field Enter was pressed in when
+   * the change is refused.
+   */
+  async function change(
+    what: Changing,
+    localModel: JudgeModelChange["local_model"],
+    handBack: () => void = () => {},
+  ) {
     if (changeCall.current) return;
     changeCall.current = true;
     setChanging(what);
     setRefusal(null);
+    setProblems({});
     const result = await setJudgeModel(getToken, me.team, localModel);
     if (result.kind !== "set" && result.kind !== "session-ended") {
       // Another Admin may have changed it since it was read, or this PUT may have landed with its answer lost: read it
@@ -100,6 +143,15 @@ function JudgeModelSetting({
       showSetting(result.body);
       return;
     }
+    handBack();
+    if (result.kind === "invalid") {
+      const { fields, general } = judgeModelRefusal(result.words);
+      const first = firstWithSentence(JUDGE_MODEL_FIELDS, fields);
+      if (first !== undefined) focusOn(`judge-${first}`);
+      setProblems(fields);
+      setRefusal(general);
+      return;
+    }
     if (result.kind === "forbidden") refreshMe();
     const words = refusalWords(result, ONLY_ADMIN);
     if (words === null) return onSessionEnded();
@@ -108,9 +160,12 @@ function JudgeModelSetting({
 
   function onSave(event: FormEvent) {
     event.preventDefault();
+    if (changeCall.current) return;
+    // The fields wait, disabled, while the save runs, so Enter in one hands its focus to Save.
+    const handBack = handToSave(event);
     // Trimmed, as a paste can leave a space that the server would keep and every Judge call would then fail on; the
     // server's URL rule and model-name check say what else is wrong, in their own words.
-    void change("save", { url: url.trim(), model: model.trim() });
+    void change("save", { url: url.trim(), model: model.trim() }, handBack);
   }
 
   if (call.result === "loading") {
@@ -128,7 +183,7 @@ function JudgeModelSetting({
   const own = call.result.body.local_model;
 
   return (
-    <div className="judge-model">
+    <div ref={sectionRef} className="judge-model">
       {own === null ? (
         // Takes focus after Use OpenRouter, but stays out of the Tab order.
         <p ref={defaultLine} className="judge-model-default" tabIndex={-1}>
@@ -165,28 +220,42 @@ function JudgeModelSetting({
       )}
       {/* Named apart from its section, so a screen reader's landmarks tell the two apart. */}
       <form className="judge-model-form" aria-label="The Team's own model" onSubmit={onSave}>
-        <label className="field">
-          <span className="field-label">URL</span>
+        <div className="field">
+          <label className="field-label" htmlFor={idOf("url")}>
+            URL
+          </label>
           <input
+            {...controlOf("url")}
             type="text"
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
             placeholder="https://models.example.com/v1"
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              edited("url");
+            }}
           />
-        </label>
-        <label className="field">
-          <span className="field-label">Model name</span>
+          <FieldProblem controlId={idOf("url")} sentence={problems.url} />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={idOf("model")}>
+            Model name
+          </label>
           <input
+            {...controlOf("model")}
             type="text"
             autoComplete="off"
             spellCheck={false}
             value={model}
-            onChange={(event) => setModel(event.target.value)}
+            onChange={(event) => {
+              setModel(event.target.value);
+              edited("model");
+            }}
           />
-        </label>
+          <FieldProblem controlId={idOf("model")} sentence={problems.model} />
+        </div>
         <p className="muted">
           An OpenAI-compatible base URL over https, whose host is on the public internet.
         </p>

@@ -12,7 +12,7 @@ import {
 } from "@warden/contracts";
 import { useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_ANSWERING, TEAM_NOT_OPENED } from "../src/api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { ATTEMPT_KEY, WRITE_ATTEMPT_KEY } from "../src/github-setup.ts";
 import { goTo } from "../src/navigate.ts";
@@ -2216,6 +2216,57 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(picker()).toHaveValue("details");
     expect(picker()).toBeEnabled();
     expect(block()).toEqual(hookBlock("details"));
+  });
+
+  // #1232: the hook has no typed field, so a 400's parts, field-shaped or not, are only its line, never its words.
+  it.each([
+    ["naming a field", 'privacy_tier: isn\'t "metadata", "details" or "content"'],
+    ["with no <path>: shape", "Something went wrong"],
+  ])(
+    "on a 400 for the tier %s, says Warden refused it, never in the server's words",
+    async (_case, words) => {
+      renderSetup("admin", { setPrivacyTier: () => json(400, { error: words }) });
+      await hook().findByText("No hook token yet.");
+
+      await userEvent.selectOptions(picker(), "content");
+
+      expect((await hook().findByRole("alert")).textContent).toBe(
+        "Warden refused this Privacy tier. Reload the page and try again.",
+      );
+      expect(hook().queryByText(words)).toBeNull();
+      expect(screen.queryByText(/privacy_tier/)).toBeNull();
+      expect(picker()).toHaveValue("details");
+    },
+  );
+
+  it.each([
+    ["issuing", { issueHookToken: () => json(429, {}, { "Retry-After": "30" }) }],
+    ["the tier", { setPrivacyTier: () => json(429, {}, { "Retry-After": "30" }) }],
+  ] as const)("on a 429 for %s, says when to try again", async (what, routes) => {
+    renderSetup("admin", routes);
+    await hook().findByText("No hook token yet.");
+
+    if (what === "issuing") {
+      await userEvent.click(hook().getByRole("button", { name: "Issue a hook token" }));
+    } else {
+      await userEvent.selectOptions(picker(), "metadata");
+    }
+
+    expect((await hook().findByRole("alert")).textContent).toBe(tryAgainIn(30));
+  });
+
+  it("on a 400 for issuing, says Warden refused it under Rotate, never in the server's words", async () => {
+    renderSetup("admin", {
+      issueHookToken: () => json(400, { error: "body: isn't a JSON object" }),
+    });
+
+    await userEvent.click(await hook().findByRole("button", { name: "Issue a hook token" }));
+
+    expect((await hook().findByRole("alert")).textContent).toBe(
+      "Warden refused to issue a hook token. Reload the page and try again.",
+    );
+    expect(screen.queryByText(/isn't a JSON object/)).toBeNull();
+    expect(hook().queryByText(ONCE)).toBeNull();
   });
 
   it("on a refused POST, shows no token and an alert, leaves the settings, and issues again on the next click", async () => {

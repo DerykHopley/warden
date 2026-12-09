@@ -10,6 +10,8 @@ import {
 import { useId, type FormEvent } from "react";
 import { dayWords } from "./date-words.ts";
 import { dateInputValue, earliestUntil, startOfDay } from "./decisions.ts";
+import { readRefusal, type Sentences } from "./field-refusal.ts";
+import { FieldProblem, problemAttributes } from "./FieldProblem.tsx";
 import { onEscape } from "./form-focus.ts";
 
 export const SET_ACCEPTANCE = "Set a Standing acceptance";
@@ -79,6 +81,97 @@ export const acceptanceBody = (draft: AcceptanceDraft): StandingAcceptanceSetBod
   reviewAt: startOfDay(draft.day),
 });
 
+/** A field of the Set form a sentence can sit by, in the form's order, by the body's name for it. */
+export type AcceptanceField = "ruleId" | "deviceKind" | "reason" | "reviewAt";
+export const ACCEPTANCE_FIELDS: readonly AcceptanceField[] = [
+  "ruleId",
+  "deviceKind",
+  "reason",
+  "reviewAt",
+];
+
+/** One sentence for each field the server's 400 named. */
+export type AcceptanceSentences = Sentences<AcceptanceField>;
+
+/** What takes focus for a field's sentence: the field itself. */
+export const ACCEPTANCE_FOCUS: Record<AcceptanceField, string> = {
+  ruleId: "acceptance-rule",
+  deviceKind: "acceptance-devices",
+  reason: "acceptance-reason",
+  reviewAt: "acceptance-review",
+};
+
+/** The line under Set for a 400 part that names no field on screen: the server's own words never show. */
+export const REFUSED_ACCEPTANCE =
+  "Warden refused this Standing acceptance. Check each field and try again.";
+/** The longest reason the contract's `DecisionReason` takes. */
+const REASON_MAX = 2000;
+const PICK_DAY = "Pick a review date.";
+const ADD_REASON = "Add a reason.";
+
+/** A 400 part's sentence, by its path and its words: a field on screen takes one whatever the words. */
+function acceptanceSentences(path: string, said: string): [AcceptanceField, string][] {
+  switch (path) {
+    case "ruleId":
+      return [["ruleId", "Warden doesn't take this Rule. Reload the page and pick one again."]];
+    case "deviceKind":
+      return [["deviceKind", "Warden doesn't take these Devices. Reload the page and pick again."]];
+    case "reason":
+      if (said === "is empty" || said === "is only whitespace") return [["reason", ADD_REASON]];
+      if (said.startsWith("is over ")) {
+        return [
+          ["reason", `A reason can be at most ${REASON_MAX.toLocaleString("en")} characters.`],
+        ];
+      }
+      if (said.includes("NUL")) {
+        return [
+          ["reason", "The reason holds a NUL character, which Warden can't store. Take it out."],
+        ];
+      }
+      return [["reason", "Warden doesn't take this reason. Check it and try again."]];
+    case "reviewAt":
+      if (said === "is over a year from now") {
+        return [["reviewAt", "Pick a review date at most a year from today."]];
+      }
+      if (said === "isn't later than now") return [["reviewAt", "Pick a review date after today."]];
+      return [["reviewAt", PICK_DAY]];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The server's 400 for a set (`refusedBody`'s `<path>: <words>` parts, joined by `; `), read into a sentence by each
+ * field it names on screen. A part that names no field on screen (the body, a field the form doesn't show, a path under
+ * a field) is `general`'s line under Set instead.
+ */
+export const acceptanceRefusal = (words: string) =>
+  readRefusal(words, acceptanceSentences, REFUSED_ACCEPTANCE);
+
+/** The draft's name for each field's value: the review is held as the day picked. */
+const DRAFT_OF: Record<AcceptanceField, keyof AcceptanceDraft> = {
+  ruleId: "ruleId",
+  deviceKind: "deviceKind",
+  reason: "reason",
+  reviewAt: "day",
+};
+
+/** `problems` with the sentence gone from each field whose value differs between `before` and `after`. */
+export function withoutEdited(
+  problems: AcceptanceSentences,
+  before: AcceptanceDraft,
+  after: AcceptanceDraft,
+): AcceptanceSentences {
+  const kept: AcceptanceSentences = {};
+  for (const field of ACCEPTANCE_FIELDS) {
+    const sentence = problems[field];
+    if (sentence !== undefined && before[DRAFT_OF[field]] === after[DRAFT_OF[field]]) {
+      kept[field] = sentence;
+    }
+  }
+  return kept;
+}
+
 /** A profile's Standing acceptances under their heading, by Rule then kind, or the line that says it has none. */
 export function StandingAcceptanceList({ acceptances }: { acceptances: StandingAcceptance[] }) {
   const headingId = useId();
@@ -129,6 +222,8 @@ export function StandingAcceptanceForm(props: {
   profileName: string;
   draft: AcceptanceDraft;
   onDraft: (draft: AcceptanceDraft) => void;
+  /** The server's 400, a sentence under each field it named (#1232). */
+  problems: AcceptanceSentences;
   refusal: string | null;
   busy: boolean;
   /** The list is being read again: Set waits, busy, while the fields and Cancel stay open. */
@@ -136,10 +231,26 @@ export function StandingAcceptanceForm(props: {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
-  const { draft, busy } = props;
+  const { draft, busy, problems } = props;
   const setBusy = busy || props.waiting;
   const set = (change: Partial<AcceptanceDraft>) => props.onDraft({ ...draft, ...change });
   const noteId = useId();
+  const ids = useId();
+  const idOf = (field: AcceptanceField) => `${ids}-${field}`;
+  /** A field's control's own attributes: its id, what it's focused by, and its sentence when it has one. */
+  const controlOf = (field: AcceptanceField) => ({
+    id: idOf(field),
+    "data-focus": ACCEPTANCE_FOCUS[field],
+    ...problemAttributes(idOf(field), problems[field]),
+  });
+  const label = (field: AcceptanceField, words: string) => (
+    <label className="field-label" htmlFor={idOf(field)}>
+      {words}
+    </label>
+  );
+  const problem = (field: AcceptanceField) => (
+    <FieldProblem controlId={idOf(field)} sentence={problems[field]} />
+  );
   return (
     // noValidate: a day the browser lets through outside the field's bounds goes to the server, whose 400 names it.
     // Esc anywhere in the form cancels it (focus back on its opener); not while it sends.
@@ -157,10 +268,10 @@ export function StandingAcceptanceForm(props: {
     >
       {/* While a set runs, every control waits, so nothing typed then is lost or sent half-way. */}
       <fieldset className="laptop-profile-form-fields" disabled={busy}>
-        <label className="field">
-          <span className="field-label">Rule</span>
+        <div className="field">
+          {label("ruleId", "Rule")}
           <select
-            data-focus="acceptance-rule"
+            {...controlOf("ruleId")}
             value={draft.ruleId}
             onChange={(event) => set({ ruleId: event.target.value as StandingAcceptanceRule })}
           >
@@ -170,10 +281,12 @@ export function StandingAcceptanceForm(props: {
               </option>
             ))}
           </select>
-        </label>
-        <label className="field">
-          <span className="field-label">Devices</span>
+          {problem("ruleId")}
+        </div>
+        <div className="field">
+          {label("deviceKind", "Devices")}
           <select
+            {...controlOf("deviceKind")}
             value={draft.deviceKind}
             onChange={(event) => set({ deviceKind: event.target.value as DeviceKind })}
           >
@@ -183,27 +296,32 @@ export function StandingAcceptanceForm(props: {
               </option>
             ))}
           </select>
-        </label>
-        <label className="field">
-          <span className="field-label">Reason</span>
+          {problem("deviceKind")}
+        </div>
+        <div className="field">
+          {label("reason", "Reason")}
           {/* No maxLength: it would cut a pasted reason, spaces and all, before the trim; the server's 400 names one
               still too long once trimmed. */}
           <textarea
+            {...controlOf("reason")}
             rows={3}
             value={draft.reason}
             onChange={(event) => set({ reason: event.target.value })}
           />
-        </label>
-        <label className="field">
-          <span className="field-label">Review date</span>
+          {problem("reason")}
+        </div>
+        <div className="field">
+          {label("reviewAt", "Review date")}
           <input
+            {...controlOf("reviewAt")}
             type="date"
             min={earliestUntil()}
             max={latestReviewDay()}
             value={draft.day}
             onChange={(event) => set({ day: event.target.value })}
           />
-        </label>
+          {problem("reviewAt")}
+        </div>
       </fieldset>
       <p id={noteId} className="muted form-note">
         Findings under this Rule on these Devices open as Accepted until the review date. Setting
