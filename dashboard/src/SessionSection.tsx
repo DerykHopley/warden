@@ -1,9 +1,9 @@
 // The detail card's Session section (docs/design.md: Session section (Detail card)): an Agent session Finding's
 // session record, then its evidence. The record (the developer's pseudonym, and when the session started, ended and
 // was judged) is asked when the card opens, once /api/me says the session is in the Finding's Team; the evidence is
-// from the Finding alone, so it shows at once. The hash of every event the Judge read, how many it read and relied on,
-// then each event it relied on, in `seq` order: its place, time, name, tool and text. Every event's text is shown as
-// text, never as markup, with its line breaks kept.
+// from the Finding alone, so it shows at once. The hash of every event read (by the Judge, or by Warden itself for a
+// SafeAgents-flagged Finding), how many were read and cited, then each cited event, in `seq` order: its place, time,
+// name, tool and text. Every event's text is shown as text, never as markup, with its line breaks kept.
 import {
   SAFEAGENTS_FLAGGED_RULE,
   type RuleId,
