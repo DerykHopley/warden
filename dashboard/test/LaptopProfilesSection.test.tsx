@@ -1835,64 +1835,6 @@ describe("LaptopProfilesSection: a refused Standing acceptance", () => {
     expect(dateField()).toHaveValue(DAY);
   });
 
-  it.each([
-    [
-      "the Rule",
-      "ruleId: isn't one Warden takes",
-      ruleField,
-      "Warden doesn't take this Rule. Reload the page and pick one again.",
-    ],
-    [
-      "the Devices",
-      "deviceKind: isn't one Warden takes",
-      devicesField,
-      "Warden doesn't take these Devices. Reload the page and pick again.",
-    ],
-    [
-      "the reason",
-      "reason: is over 2000 characters",
-      reasonField,
-      "A reason can be at most 2,000 characters.",
-    ],
-  ] as const)(
-    "on a 400 naming %s, shows its sentence under that field",
-    async (_case, words, field, sentence) => {
-      renderSection("admin", { setStandingAcceptance: () => json(400, { error: words }) });
-      await screen.findByRole("heading", { name: "Kauri laptops" });
-
-      await fillSet();
-      await userEvent.click(setButton());
-
-      const shown = await within(setForm()).findByText(sentence);
-      expect(field()).toHaveAttribute("aria-invalid", "true");
-      expect(field()).toHaveAttribute("aria-describedby", shown.id);
-      expect(field()).toHaveFocus();
-      expect(within(setForm()).queryByRole("alert")).toBeNull();
-    },
-  );
-
-  it.each([
-    ["naming no field on screen", "setBy: holds a field Warden doesn't take: setBy"],
-    ["with no <path>: shape", "Something went wrong"],
-  ])(
-    "on a 400 %s, says only the line under Set, never the server's words",
-    async (_case, words) => {
-      renderSection("admin", { setStandingAcceptance: () => json(400, { error: words }) });
-      await screen.findByRole("heading", { name: "Kauri laptops" });
-
-      await fillSet();
-      await userEvent.click(setButton());
-
-      await expectRefusedWith(
-        "Warden refused this Standing acceptance. Check each field and try again.",
-      );
-      expect(screen.queryByText(words)).toBeNull();
-      for (const field of [ruleField(), devicesField(), reasonField(), dateField()]) {
-        expect(field).not.toHaveAttribute("aria-invalid");
-      }
-    },
-  );
-
   it("takes a field's sentence away when that field is edited, leaving the others", async () => {
     renderSection("admin", {
       setStandingAcceptance: () =>

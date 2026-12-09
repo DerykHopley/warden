@@ -59,6 +59,30 @@ function modelNameSentence(said: string): string {
 }
 
 /**
+ * The reasons the server's URL rule gives (`checkJudgeUrl` and `checkTarget` in judge-url.ts), each already a plain
+ * sentence about the URL that never names it: the URL's length, form, user name, query or fragment, its scheme, and
+ * its host, which may not resolve or be an address that isn't public ("its host is a private address").
+ */
+const URL_RULE_REASONS = new Set([
+  "it's over 2048 characters",
+  "it isn't a URL",
+  "it holds a user name or password",
+  "it holds a query",
+  "it holds a fragment",
+  "its scheme isn't https",
+  "its host doesn't resolve",
+]);
+const URL_RULE_ADDRESS = /^its host is an? [\w -]+ address$/;
+
+/** The sentence under URL for a refusal the URL rule didn't word, such as the schema's `isn't text`. */
+const URL_REFUSED = "Warden doesn't take this URL. Check it and try again.";
+
+/** URL's sentence: the URL rule's own reason as it comes, and a plain sentence for any other words. */
+function urlSentence(said: string): string {
+  return URL_RULE_REASONS.has(said) || URL_RULE_ADDRESS.test(said) ? said : URL_REFUSED;
+}
+
+/**
  * The server's 400 for a save (`refusedBody`'s `<path>: <words>` parts, joined by `; `), read into a sentence by URL or
  * Model name. The URL rule's reason ("its scheme isn't https") is already a plain sentence about the URL, so it shows as
  * it comes, without its code name. A part that names no field on screen is `general`'s line under Save instead.
@@ -67,7 +91,7 @@ export const judgeModelRefusal = (words: string) =>
   readRefusal<JudgeModelField>(
     words,
     (path, said) => {
-      if (path === "local_model.url") return [["url", said]];
+      if (path === "local_model.url") return [["url", urlSentence(said)]];
       if (path === "local_model.model") return [["model", modelNameSentence(said)]];
       return [];
     },

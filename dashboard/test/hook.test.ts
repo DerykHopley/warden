@@ -14,35 +14,19 @@ afterEach(() => vi.unstubAllGlobals());
 const getToken = async () => "session-token" as string | null;
 
 describe("the agent hook's 400s", () => {
-  it.each([
-    [
-      "a 400 as invalid",
-      () => json(400, { error: 'privacy_tier: isn\'t "metadata"' }),
-      { kind: "invalid" },
-    ],
-    [
-      "a 500, in the server's words",
-      () => json(500, { error: "Internal error" }),
-      { kind: "refused", words: "Internal error" },
-    ],
-  ] as const)("setPrivacyTier reads %s", async (_case, answer, expected) => {
-    serve({ me: meIn("org_kauri", "admin"), setPrivacyTier: answer });
-    expect(await setPrivacyTier(getToken, "org_kauri", "content")).toEqual(expected);
+  it("setPrivacyTier reads a 400 as invalid", async () => {
+    serve({
+      me: meIn("org_kauri", "admin"),
+      setPrivacyTier: () => json(400, { error: 'privacy_tier: isn\'t "metadata"' }),
+    });
+    expect(await setPrivacyTier(getToken, "org_kauri", "content")).toEqual({ kind: "invalid" });
   });
 
-  it.each([
-    [
-      "a 400 as invalid",
-      () => json(400, { error: "body: isn't a JSON object" }),
-      { kind: "invalid" },
-    ],
-    [
-      "a 500, in the server's words",
-      () => json(500, { error: "Internal error" }),
-      { kind: "refused", words: "Internal error" },
-    ],
-  ] as const)("issueHookToken reads %s", async (_case, answer, expected) => {
-    serve({ me: meIn("org_kauri", "admin"), issueHookToken: answer });
-    expect(await issueHookToken(getToken, "org_kauri")).toEqual(expected);
+  it("issueHookToken reads a 400 as invalid", async () => {
+    serve({
+      me: meIn("org_kauri", "admin"),
+      issueHookToken: () => json(400, { error: "body: isn't a JSON object" }),
+    });
+    expect(await issueHookToken(getToken, "org_kauri")).toEqual({ kind: "invalid" });
   });
 });

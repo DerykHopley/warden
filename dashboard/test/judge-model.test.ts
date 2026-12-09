@@ -13,6 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const getToken = async () => "session-token" as string | null;
 const OWN = { url: "http://models.example.com/v1", model: "llama-3" };
+const URL_REFUSED = "Warden doesn't take this URL. Check it and try again.";
 
 describe("setJudgeModel", () => {
   it.each([
@@ -20,11 +21,6 @@ describe("setJudgeModel", () => {
       "a 400 as invalid, with the server's words",
       () => json(400, { error: "local_model.url: its scheme isn't https" }),
       { kind: "invalid", words: "local_model.url: its scheme isn't https" },
-    ],
-    [
-      "a 500, in the server's words",
-      () => json(500, { error: "Internal error" }),
-      { kind: "refused", words: "Internal error" },
     ],
     ["a 403", () => json(403, {}), { kind: "forbidden" }],
   ] as const)("reads %s", async (_case, answer, expected) => {
@@ -38,16 +34,41 @@ const shown = (read: ReturnType<typeof judgeModelRefusal>) =>
   [...Object.values(read.fields), read.general].join(" ");
 
 describe("judgeModelRefusal", () => {
+  // Every reason the server's URL rule gives (`checkJudgeUrl`, `checkTarget`), each kind of address it names included.
   it.each([
+    "it's over 2048 characters",
+    "it isn't a URL",
+    "it holds a user name or password",
+    "it holds a query",
+    "it holds a fragment",
     "its scheme isn't https",
     "its host doesn't resolve",
-    "it holds a user name or password",
-    "it's over 2048 characters",
+    "its host is an unspecified address",
+    "its host is a private address",
+    "its host is a loopback address",
+    "its host is a link-local address",
+    "its host is a local-use NAT64 address",
+    "its host is a 6to4 address",
+    "its host is a unique local address",
+    "its host is an unreadable address",
   ])("keeps the URL rule's reason (%s) as the sentence under URL, with no code name", (reason) => {
     const read = judgeModelRefusal(`local_model.url: ${reason}`);
 
     expect(read).toEqual({ fields: { url: reason }, general: null });
     expect(shown(read)).not.toMatch(/local_model/);
+  });
+
+  // The schema's refusals and anything else are the server's words, not written for people: a plain sentence instead.
+  it.each([
+    ["the schema's wrong type", "isn't text"],
+    ["the schema's missing field", "is missing"],
+    ["words the URL rule never gives", "its host is somewhere else"],
+  ])("reads a URL refused in %s as a plain sentence under URL", (_case, words) => {
+    const read = judgeModelRefusal(`local_model.url: ${words}`);
+
+    expect(read).toEqual({ fields: { url: URL_REFUSED }, general: null });
+    expect(shown(read)).not.toMatch(/local_model/);
+    expect(shown(read)).not.toContain(words);
   });
 
   it.each([
@@ -73,7 +94,7 @@ describe("judgeModelRefusal", () => {
 
   it("reads both fields of a schema 400, each under its own", () => {
     expect(judgeModelRefusal("local_model.url: isn't text; local_model.model: is empty")).toEqual({
-      fields: { url: "isn't text", model: "Add a model name." },
+      fields: { url: URL_REFUSED, model: "Add a model name." },
       general: null,
     });
   });

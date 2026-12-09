@@ -79,13 +79,18 @@ function JudgeModelSetting({
   // The server's 400, a sentence under each field it named (#1232); a field's goes once it's edited.
   const [problems, setProblems] = useState<Sentences<JudgeModelField>>({});
   const sectionRef = useRef<HTMLDivElement>(null);
-  const { focusOn } = useFormFocus(sectionRef);
+  const { focusOn, handToSave } = useFormFocus(sectionRef);
   const ids = useId();
   const idOf = (field: JudgeModelField) => `${ids}-${field}`;
-  /** A field's control's own attributes: its id, what it's focused by, and its sentence when it has one. */
+  /**
+   * A field's control's own attributes: its id, what it's focused by, and its sentence when it has one. It waits,
+   * disabled, while a change runs, as the other Setup forms' busy fieldsets do, so a sentence says what was sent and its
+   * focus never lands in a field being typed in.
+   */
   const controlOf = (field: JudgeModelField) => ({
     id: idOf(field),
     "data-focus": `judge-${field}`,
+    disabled: changing !== null,
     ...problemAttributes(idOf(field), problems[field]),
   });
   /** `field` as typed, its sentence gone. */
@@ -111,7 +116,15 @@ function JudgeModelSetting({
     setResult(() => ({ kind: "model", body }));
   }
 
-  async function change(what: Changing, localModel: JudgeModelChange["local_model"]) {
+  /**
+   * PUTs `localModel`. `handBack` (a save's, from `handToSave`) gives focus back to the field Enter was pressed in when
+   * the change is refused.
+   */
+  async function change(
+    what: Changing,
+    localModel: JudgeModelChange["local_model"],
+    handBack: () => void = () => {},
+  ) {
     if (changeCall.current) return;
     changeCall.current = true;
     setChanging(what);
@@ -130,6 +143,7 @@ function JudgeModelSetting({
       showSetting(result.body);
       return;
     }
+    handBack();
     if (result.kind === "invalid") {
       const { fields, general } = judgeModelRefusal(result.words);
       const first = firstWithSentence(JUDGE_MODEL_FIELDS, fields);
@@ -146,9 +160,12 @@ function JudgeModelSetting({
 
   function onSave(event: FormEvent) {
     event.preventDefault();
+    if (changeCall.current) return;
+    // The fields wait, disabled, while the save runs, so Enter in one hands its focus to Save.
+    const handBack = handToSave(event);
     // Trimmed, as a paste can leave a space that the server would keep and every Judge call would then fail on; the
     // server's URL rule and model-name check say what else is wrong, in their own words.
-    void change("save", { url: url.trim(), model: model.trim() });
+    void change("save", { url: url.trim(), model: model.trim() }, handBack);
   }
 
   if (call.result === "loading") {

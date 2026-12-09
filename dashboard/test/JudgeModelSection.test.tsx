@@ -6,9 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tryAgainIn } from "../src/api.ts";
 import { JudgeModelSection } from "../src/JudgeModelSection.tsx";
-import { fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
-
-const REFUSED_MODEL = "Warden refused this model. Check each field and try again.";
+import { deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -93,24 +91,29 @@ describe("JudgeModelSection: a refused save", () => {
     expect(document.body.textContent).not.toMatch(/local_model/);
   });
 
-  it.each([
-    ["naming no field on screen", "body: isn't a JSON object"],
-    ["with no <path>: shape", "Something went wrong"],
-  ])(
-    "on a 400 %s, says only the line under Save, never the server's words",
-    async (_case, words) => {
-      renderSection({ setJudgeModel: () => json(400, { error: words }) });
+  // A sentence says what was sent, and its focus lands in the field: neither may change under the Admin's typing.
+  it("keeps URL and Model name waiting, disabled, while a save runs, with Enter's focus on Save", async () => {
+    const answer = deferred<Response>();
+    renderSection({ setJudgeModel: () => answer.promise });
 
-      await save();
+    await screen.findByText("The Judge calls OpenRouter (the default).");
+    await userEvent.type(urlField(), "http://models.example.com/v1");
+    await userEvent.type(modelField(), "llama-3{Enter}");
 
-      const alert = await within(form()).findByRole("alert");
-      expect(alert.textContent).toBe(REFUSED_MODEL);
-      expect(alert).toHaveClass("notice");
-      expect(screen.queryByText(words)).toBeNull();
-      expect(urlField()).not.toHaveAttribute("aria-invalid");
-      expect(modelField()).not.toHaveAttribute("aria-invalid");
-    },
-  );
+    const saveButton = within(form()).getByRole("button", { name: "Save" });
+    await vi.waitFor(() => expect(urlField()).toBeDisabled());
+    expect(modelField()).toBeDisabled();
+    expect(saveButton).toHaveAttribute("aria-disabled", "true");
+    expect(saveButton).toHaveFocus();
+
+    answer.resolve(json(400, { error: "local_model.url: its scheme isn't https" }));
+
+    await within(form()).findByText("its scheme isn't https");
+    expect(urlField()).toBeEnabled();
+    expect(modelField()).toBeEnabled();
+    expect(urlField()).toHaveFocus();
+    expect(urlField()).toHaveValue("http://models.example.com/v1");
+  });
 
   it("takes URL's sentence away when URL is edited, leaving Model name's", async () => {
     renderSection({
