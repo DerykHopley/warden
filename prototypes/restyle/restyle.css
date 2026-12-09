@@ -571,29 +571,14 @@ h1,
   font-size: 1.5rem;
 }
 
-/* Start here: the contrast panel. */
-.start-here {
-  background: var(--panel);
-  color: var(--panel-fg);
-  border-radius: 16px;
-  padding: 26px 28px 28px;
-  margin-top: 32px;
-}
-.start-here h2 {
-  margin: 0 0 20px;
-  font-size: 2.1rem;
-  color: var(--panel-fg);
-}
-:root[data-display="serif"] .start-here h2 {
-  font-size: 2.6rem;
-}
+/* Start here: the section stays on the page; only its cards are dark, each led by its big rank figure. */
 .start-here h2::before {
   content: "Fix these first";
   display: table;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   padding: 3px 12px;
   border-radius: 999px;
-  background: var(--panel-pill);
+  background: var(--panel);
   color: var(--panel-fg);
   font-family: var(--font-body);
   font-size: 0.8rem;
@@ -601,7 +586,7 @@ h1,
   letter-spacing: 0;
 }
 .start-here .finding-card {
-  background: var(--panel-card);
+  background: var(--panel);
   color: var(--panel-fg);
   border: 1px solid var(--panel-line);
   border-radius: 10px;
@@ -611,9 +596,9 @@ h1,
   border-color: var(--panel-muted);
 }
 .start-here .finding-card[aria-current="true"] {
-  background: var(--panel-card);
-  border-color: var(--panel-fg);
-  box-shadow: 0 0 0 1px var(--panel-fg);
+  background: var(--panel);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .start-here .card-summary,
 .start-here .card-asset,
