@@ -12,9 +12,9 @@
 // - The app pool is the PG* variables', with the server's role check on connect: a role that can get around
 //   row-level security exits 1, naming the role and why.
 // - The admin pool takes the same host, port and database, with the set's admin role as its user and
-//   WARDEN_ADMIN_PASSWORD as its password. With PGPASSWORD set and WARDEN_ADMIN_PASSWORD not, it exits 1 before
-//   connecting: `pg` would send the app's password as the admin's. With neither set (compose and CI use trust auth),
-//   it connects without one. Before listing, its `current_user` must be the set's admin role, without BYPASSRLS;
+//   WARDEN_ADMIN_PASSWORD as its password, where empty or whitespace only counts as unset (#1123). With PGPASSWORD
+//   set and WARDEN_ADMIN_PASSWORD not, it exits 1 before connecting: `pg` would send the app's password as the
+//   admin's. With neither set (compose and CI use trust auth), it connects without one. Before listing, its `current_user` must be the set's admin role, without BYPASSRLS;
 //   anything else exits 1.
 // - The database unreachable, or a login refused: exit 1 with the error, nothing changed.
 // - WARDEN_SCAN_JOB names the Cloud Run Job a Judge run starts as; without it, off Cloud Run a run starts as a child
@@ -24,6 +24,7 @@
 // own OPENROUTER_API_KEY and Judge variables, as the server's child runs get the server's. Exit 0 when every Team's
 // expiry and steps ran; 1 otherwise (a Patch Scan before `load-cves` has run fails, changing nothing).
 import type pg from "pg";
+import { setting } from "./config.ts";
 import {
   createPool,
   databaseRoleNames,
@@ -204,7 +205,8 @@ async function main(env: NodeJS.ProcessEnv, logger: Logger): Promise<number> {
     logger.error("daily expiry failed before connecting", { error });
     return 1;
   }
-  if (env.PGPASSWORD && !env.WARDEN_ADMIN_PASSWORD) {
+  const adminPassword = setting(env.WARDEN_ADMIN_PASSWORD);
+  if (env.PGPASSWORD && adminPassword === undefined) {
     logger.error(
       "daily expiry failed before connecting: PGPASSWORD is set but WARDEN_ADMIN_PASSWORD isn't. " +
         `Set it to ${names.admin}'s password (warden-db-admin-password); the app's isn't sent in its place`,
@@ -223,7 +225,7 @@ async function main(env: NodeJS.ProcessEnv, logger: Logger): Promise<number> {
   const admin = createPool(logger, {
     max: 1,
     user: names.admin,
-    password: env.WARDEN_ADMIN_PASSWORD || undefined,
+    password: adminPassword,
   });
   try {
     // Both connections, and both roles, are checked before anything is read.

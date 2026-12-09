@@ -11,7 +11,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
-import { isoDateTime } from "../src/findings/rows.ts";
 import { PATCH_RULE } from "../src/modules/patch/scan.ts";
 import { DEFAULT_PACK_RULE_IDS } from "../src/modules/guard/default-pack.ts";
 import type { ChatTrace } from "../src/langfuse.ts";
@@ -573,19 +572,13 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
 });
 
 describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
-  /** When Scan `id` of Team `team` started, as the tool writes it. */
+  /** When Scan `id` of Team `team` started, as the tool writes it: at full length, with its milliseconds (#1243). */
   const startOf = async (team: string, id: string) =>
-    isoDateTime(
-      (
-        await withTeam(team, (tx) =>
-          tx
-            .selectFrom("scans")
-            .select("started_at")
-            .where("id", "=", id)
-            .executeTakeFirstOrThrow(),
-        )
-      ).started_at,
-    );
+    (
+      await withTeam(team, (tx) =>
+        tx.selectFrom("scans").select("started_at").where("id", "=", id).executeTakeFirstOrThrow(),
+      )
+    ).started_at.toISOString();
 
   /** The line scan_coverage gives a covered Rule. */
   const covered = (rule: string, at: string, open: number) =>
@@ -756,8 +749,8 @@ describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
 
     const { result, sent } = await coverage(team, (await findingOn(team, first, BLANKET)).id);
 
-    expect(result).toContain(covered(SECRET, "2026-11-01T10:00:00Z", 0));
-    expect(result).toContain(covered(BLANKET, "2026-11-01T10:00:00Z", 1));
+    expect(result).toContain(covered(SECRET, "2026-11-01T10:00:00.000Z", 0));
+    expect(result).toContain(covered(BLANKET, "2026-11-01T10:00:00.000Z", 1));
     expect(result).not.toContain(READS_ENV);
     expect(result).not.toContain("2026-11-02");
     expect(sent).not.toContain(second);
@@ -794,8 +787,8 @@ describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
 
     const { result, sent } = await coverage(a, (await findingOn(a, ref, BLANKET)).id);
 
-    expect(result).toContain(covered(SECRET, "2026-11-03T10:00:00Z", 0));
-    expect(result).toContain(covered(BLANKET, "2026-11-03T10:00:00Z", 1));
+    expect(result).toContain(covered(SECRET, "2026-11-03T10:00:00.000Z", 0));
+    expect(result).toContain(covered(BLANKET, "2026-11-03T10:00:00.000Z", 1));
     expect(result).not.toContain(READS_ENV);
     expect(sent).not.toContain("2026-11-04");
     expect(sent).not.toContain(b);
@@ -841,7 +834,7 @@ describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
       "scan_coverage",
     ]);
 
-    expect(result).toContain(covered(SECRET, "2026-11-06T10:00:00Z", 1));
+    expect(result).toContain(covered(SECRET, "2026-11-06T10:00:00.000Z", 1));
     for (const id of Object.values(ids)) expect(sent).not.toContain(id);
   });
 });

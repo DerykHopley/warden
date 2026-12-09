@@ -118,6 +118,19 @@ describe("the daily Job's process", () => {
     expect(await everyStatus()).toEqual(UNTOUCHED);
   });
 
+  it("exits 1 before connecting when PGPASSWORD is set and WARDEN_ADMIN_PASSWORD is whitespace only, and changes nothing", async () => {
+    const { code, output } = await runJob({
+      PGPASSWORD: "the-app-password",
+      WARDEN_ADMIN_PASSWORD: " ",
+    });
+
+    expect(code, output).toBe(1);
+    expect(errorLine(output)?.message).toContain(
+      "PGPASSWORD is set but WARDEN_ADMIN_PASSWORD isn't",
+    );
+    expect(await everyStatus()).toEqual(UNTOUCHED);
+  });
+
   it("exits 1 naming the role and the reason when PGUSER can bypass row-level security, and changes nothing", async () => {
     const { code, output } = await runJob({ PGUSER: "warden_migrate" });
 

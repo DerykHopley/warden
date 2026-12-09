@@ -2,7 +2,7 @@
 // wins, on Cloud Run or off it. Without one, off Cloud Run the Job runs as a child process; on Cloud Run (an owner
 // preview) none is wired, so a Scan's start answers 503 there and a SessionEnd starts no Judge run.
 import { cloudRunJudgeJobStarter, cloudRunScanJobStarter } from "./cloud-run-scan-job-starter.ts";
-import type { Config } from "./config.ts";
+import { setting, type Config } from "./config.ts";
 import type { Fetch } from "./http-call.ts";
 import { localJudgeJobStarter, localScanJobStarter, type Spawn } from "./local-scan-job-starter.ts";
 import type { Logger } from "./log.ts";
@@ -52,8 +52,8 @@ export function judgeJobStarterFor(
 
 /**
  * The daily Job's Judge run starter (#499), for Guard's sweep of missed sessions. The Job loads no server config, so
- * the same choice is made from its own environment: WARDEN_SCAN_JOB names the Cloud Run Job (an empty value counts as
- * unset, as in `loadConfig`), and CLOUD_RUN_JOB, which Cloud Run sets in every Job's task, says it runs there. On
+ * the same choice is made from its own environment: WARDEN_SCAN_JOB names the Cloud Run Job (an empty or whitespace-only
+ * value counts as unset, as in `loadConfig`), and CLOUD_RUN_JOB, which Cloud Run sets in every Job's task, says it runs there. On
  * Cloud Run the Job keeps no model key: the run it starts reads its own. Off Cloud Run, the child it starts gets the
  * Job's own Judge variables, as the server's does, and each start waits for the child's exit, so a sweep of up to
  * JUDGE_SWEEP_LIMIT sessions per Team runs one child at a time.
@@ -63,7 +63,7 @@ export function dailyJudgeJobStarterFor(
   deps: StarterDeps,
 ): JudgeJobStarter | undefined {
   return starterFor(
-    { scanJob: env.WARDEN_SCAN_JOB || undefined, behindCloudRun: Boolean(env.CLOUD_RUN_JOB) },
+    { scanJob: setting(env.WARDEN_SCAN_JOB), behindCloudRun: Boolean(env.CLOUD_RUN_JOB) },
     deps,
     {
       cloudRun: cloudRunJudgeJobStarter,
