@@ -516,12 +516,21 @@ export function MePage({
     pathStart,
     onSessionEnded,
   );
+  // An Admin's first day shows and the path's start is unread: whether her path is done, so whether Your modules shows
+  // under it, isn't known yet. The page's read can answer first (#1399 verify), so the sections wait for that too.
+  const modulesUnknown = adminPath && pathStart === null;
+  // One wait for both, on the same bound, counted from when it first starts: the start, then Your modules' read, never
+  // hold the sections longer than READ_WAIT_MS in all. A Lead or a Member waits on neither.
+  const { waiting: sectionsWaiting } = useBoundedWait(
+    shown !== null && (modulesUnknown || modulesWaiting),
+    me.team,
+  );
   // Only until they first show on this page load, as Findings' wait (#1399 review): once Your sessions has shown, Your
   // modules coming in later (her path turns done, she hides her first day, a Team switch) lands above it, and it never
   // hides again, which would drop focus inside it to the page.
   const [sectionsShown, setSectionsShown] = useState(false);
-  if (shown !== null && !modulesWaiting && !sectionsShown) setSectionsShown(true);
-  const sectionsWait = modulesWaiting && !sectionsShown;
+  if (shown !== null && !sectionsWaiting && !sectionsShown) setSectionsShown(true);
+  const sectionsWait = sectionsWaiting && !sectionsShown;
   // Read apart from the start: Guard's laptop step fills in once it answers, and nothing else waits on it (#1214). Read
   // while the path shows too: Your sessions' line follows it (#1224).
   const ownLaptop = useOwnLaptop(

@@ -689,7 +689,9 @@ describe("an Admin's first day path (#1358)", () => {
   it("takes the path's start from the shell, reading none of its own, and says it's loading until the shell gives it", async () => {
     const shell = renderAdminOnShell({ shown: true });
     expect(await screen.findByText("Loading your page…")).toBeInTheDocument();
-    await yourSessions();
+    // With her start unread, Your sessions waits up to READ_WAIT_MS, as her path may turn out done with Your modules
+    // above it (#1399), then shows while the page still loads.
+    await screen.findByRole("region", { name: "Your sessions" }, { timeout: READ_WAIT_MS + 1000 });
     expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
 
     shell.giveStart({ githubConnected: true, reposChosen: true });
@@ -2132,6 +2134,83 @@ describe("the sections under Your modules wait for its read (#1399)", () => {
       expect(before(block!, sessionsShown()!)).toBe(true);
     },
   );
+
+  // The page's read can answer before the path's start (#1399 verify). Until the start says whether her path is done,
+  // and so whether Your modules shows under it, the sections under the path wait too, on the same bound, counted from
+  // when they first waited, so they're never held longer than READ_WAIT_MS in all. Her Connect card is held with them.
+  const connectCard = () =>
+    screen.queryByRole("heading", { level: 3, name: "Connect your laptop" });
+  const DONE = { ...AT_INVITE, invited: true };
+  /** Org_a's Admin with a Laptop profile, her first day shown, the Overview held; the shell's start is given later. */
+  const startLater = (held: Promise<Response>) =>
+    renderAdminOnShell({
+      shown: true,
+      routes: {
+        overview: () => held,
+        myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+      },
+    });
+  const START_AFTER_MS = 300;
+
+  it("for an Admin whose path turns out done, holds Your sessions and her Connect card from the page's read until Your modules arrives inside the bound", async () => {
+    const held = deferred<Response>();
+    const shell = startLater(held.promise);
+    await answersRead();
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(sessionsShown()).not.toBeInTheDocument();
+    expect(connectCard()).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(DONE));
+    await answersRead();
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/overview")).toHaveLength(1);
+    expect(sessionsShown()).not.toBeInTheDocument();
+    expect(connectCard()).not.toBeInTheDocument();
+
+    held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+    await answersRead();
+    const block = yourModules();
+    expect(block).toBeInTheDocument();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(before(block!, sessionsShown()!)).toBe(true);
+  });
+
+  it("for an Admin whose path turns out done, shows Your sessions READ_WAIT_MS after the page's read, however late the start, and Your modules once the Overview answers", async () => {
+    const held = deferred<Response>();
+    const shell = startLater(held.promise);
+    await answersRead();
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(DONE));
+    await answersRead();
+
+    await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - START_AFTER_MS - 1));
+    expect(sessionsShown()).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(yourModules()).not.toBeInTheDocument();
+
+    held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+    await answersRead();
+    const block = yourModules();
+    expect(block).toBeInTheDocument();
+    expect(before(block!, sessionsShown()!)).toBe(true);
+  });
+
+  it("for an Admin whose path turns out not done, shows Your sessions as soon as the start answers, with no wait for the Overview", async () => {
+    const shell = startLater(deferred<Response>().promise);
+    await answersRead();
+    expect(sessionsShown()).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS));
+    act(() => shell.giveStart(AT_INVITE));
+    await answersRead();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(connectCard()).toBeVisible();
+    expect(yourModules()).not.toBeInTheDocument();
+  });
 });
 
 describe("the link step", () => {

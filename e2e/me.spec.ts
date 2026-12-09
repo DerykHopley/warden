@@ -927,30 +927,25 @@ test("while the path's start read is held, Your sessions already sits in the ste
 // both cases share, is held OVERVIEW_DELAY_MS, well under the bound, then answered by the e2e server. Ada's path is
 // done (answered in the browser, as story 12's), or her stored first day is hidden (the global setup). Your sessions'
 // heading top is recorded in the page the moment it first shows under her path's card, or under Show your first day
-// again (`recordFirstTop`). The wait holds only until Your sessions first shows: when the page's read answers before
-// the path's start, Your sessions shows under "Loading your page…" (#1413), and the path and then Your modules each
-// land above it. So the page's read is let through only once the start has answered.
+// again (`recordFirstTop`). For the done path, the page's read answers before the path's start, the order that moved
+// it (#1399 verify): the start is held until the page has rendered its read (Your sessions is in the page, hidden or
+// not), so until then the page can't know her path is done and Your modules will show under it. Recorded from the
+// first DOM change, not under the path's card, so Your sessions showing under "Loading your page…" counts as a move.
 const OVERVIEW_DELAY_MS = 300;
 
 for (const { who, open, under } of [
   {
     who: "whose path is done",
     open: async (page: Page) => {
-      let started = () => {};
-      const startAnswered = new Promise<void>((resolve) => (started = resolve));
       await page.route("**/api/me/first-day/start", async (route) => {
+        await page.locator(".your-sessions").waitFor({ state: "attached" });
         await route.fulfill({
           json: { ...ADMIN_STEP_4, invited: true } satisfies FirstDayStartBody,
         });
-        started();
       });
       await showFirstDay(page);
-      await page.route("**/api/me/first-day", async (route) => {
-        await startAnswered;
-        await route.fallback();
-      });
     },
-    under: ".path-card",
+    under: undefined,
   },
   { who: "whose first day is hidden", open: async () => {}, under: ".first-day-again" },
 ]) {
