@@ -38,11 +38,15 @@ describe("RoleChangeBody", () => {
 
 describe("ConflictBody", () => {
   // The other codes fail tsc when dropped from the list: the server sends each, or the dashboard compares against it.
-  // These two would too, but they came after the test audit's list, which this cut follows.
-  it.each(["has_laptop_profile", "name_taken"])("accepts the code %s", (code) => {
-    const body = { error: "words", code };
-    expect(ConflictBody.parse(body)).toEqual(body);
-  });
+  // These would too, but #610's Check names already_linked and pseudonym_taken, and the last two came after the
+  // test audit's list, which this cut follows.
+  it.each(["already_linked", "pseudonym_taken", "has_laptop_profile", "name_taken"])(
+    "accepts the code %s",
+    (code) => {
+      const body = { error: "words", code };
+      expect(ConflictBody.parse(body)).toEqual(body);
+    },
+  );
 });
 
 describe("PseudonymClaimBody", () => {

@@ -2270,21 +2270,31 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
     // Changed expectation (#1172, decided on the ticket): #1170 answered a case again in the other mode onto the same
     // file, which the report then refuses; the run now refuses that file before any model call.
-    it("refuses an agent run on a file holding a one-call line, before any model call, and leaves the file as it was", async () => {
-      const file = resultsPath();
-      const first = fakePaid({ anthropic: anthropicReplies(), models });
-      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: first.fetch });
-      const saved = readFileSync(file, "utf8");
-      const second = fakePaid({ anthropic: anthropicReplies(), models });
+    it.each([
+      ["an agent run on a file holding a one-call line", ONE_CALL, AGENT, "one_call", "agent"],
+      ["a one-call run on a file holding an agent line", AGENT, ONE_CALL, "agent", "one_call"],
+    ])(
+      "refuses %s, before any model call, and leaves the file as it was",
+      async (_row, savedIn, runIn, found, asked) => {
+        const file = resultsPath();
+        const first = fakePaid({
+          anthropic: savedIn === AGENT ? agentReplies([saysFacts]) : anthropicReplies(),
+          models,
+        });
+        await run(settingsFrom(savedIn, file, [a!]), { fetch: first.fetch });
+        const saved = readFileSync(file, "utf8");
+        const second = fakePaid({ anthropic: anthropicReplies(), models });
 
-      await expect(run(settingsFrom(AGENT, file, [a!]), { fetch: second.fetch })).rejects.toThrow(
-        `${file} holds a line in one_call mode (case "${a!.name}"), but WARDEN_EVAL_CHAT_MODE asks for ` +
-          "agent: keep each mode's lines in a results file of their own, and point WARDEN_EVAL_RESULTS " +
-          "at a file for agent",
-      );
-      expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
-      expect(readFileSync(file, "utf8")).toBe(saved);
-    }, 120_000);
+        await expect(run(settingsFrom(runIn, file, [a!]), { fetch: second.fetch })).rejects.toThrow(
+          `${file} holds a line in ${found} mode (case "${a!.name}"), but WARDEN_EVAL_CHAT_MODE asks for ` +
+            `${asked}: keep each mode's lines in a results file of their own, and point WARDEN_EVAL_RESULTS ` +
+            `at a file for ${asked}`,
+        );
+        expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+        expect(readFileSync(file, "utf8")).toBe(saved);
+      },
+      120_000,
+    );
 
     /**
      * `record` with each status history entry's time masked: a history row's time is when the database wrote it
