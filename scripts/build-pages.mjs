@@ -269,12 +269,19 @@ const num = (v) => Number(v.toFixed(1));
 /** A precision or recall as a hover shows it: two decimals, or n/a when nothing was flagged (or expected). */
 const share = (v) => (v === null ? "n/a" : v.toFixed(2));
 
-/** `name` cut to fit `width`: whole `-` words dropped from its end (`from` "end") or its start, never below one. */
+/**
+ * `name` cut to fit `width`: whole `-` words dropped from its end (`from` "end") or its start, never below one, with
+ * an ellipsis where they went. Its hover names it in full.
+ */
 function fit(name, width, from) {
-  let words = name.split("-");
-  while (words.length > 1 && words.join("-").length * CHAR > width)
+  const all = name.split("-");
+  let words = all;
+  // A cut name carries an ellipsis where its words went, counted in its width.
+  const shown = (w) =>
+    w.length === all.length ? w.join("-") : from === "end" ? `${w.join("-")}…` : `…${w.join("-")}`;
+  while (words.length > 1 && shown(words).length * CHAR > width)
     words = from === "end" ? words.slice(0, -1) : words.slice(1);
-  return words.join("-");
+  return shown(words);
 }
 
 /**
@@ -445,12 +452,12 @@ function heatmap({ rules, rows }, metric) {
       const raw = metric === "precision" ? precision : recall;
       // Rounded as the label shows it, so a 0.996 is a 1 on --chip, never "1.00" on a shade.
       const v = raw === null ? null : Number(raw.toFixed(2));
-      const shade = v === null ? 0 : Math.min(88, Math.round(8 + (1 - v) * 2 * 80));
+      // 0.5 and below is the deepest shade, 64%: the most --s1 under which --fg text keeps 4.5:1 in both themes.
+      const shade = v === null ? 0 : Math.min(64, Math.round(8 + (1 - v) * 2 * 56));
       const fill =
         v === null || v >= 1
           ? "var(--chip)"
           : `color-mix(in oklab, var(--s1) ${shade}%, var(--surface))`;
-      const ink = v !== null && v < 1 && shade > 45 ? "var(--surface)" : "var(--fg)";
       const hover = [
         rule,
         `${row.run} · ${row.model}`,
@@ -461,7 +468,7 @@ function heatmap({ rules, rows }, metric) {
       parts.push(
         `<g class="rule-cell"><title>${escapeHtml(hover)}</title>` +
           `<rect x="${num(cx + 2)}" y="${y + 2}" width="${num(cw - 4)}" height="${rh - 4}" rx="4" fill="${fill}"/>` +
-          `<text x="${num(cx + cw / 2)}" y="${y + rh / 2 + 4}" text-anchor="middle" style="fill:${ink}">` +
+          `<text x="${num(cx + cw / 2)}" y="${y + rh / 2 + 4}" text-anchor="middle" style="fill:var(--fg)">` +
           `${v === null ? "–" : v >= 1 ? "1" : v.toFixed(2)}</text></g>`,
       );
     });
@@ -570,7 +577,7 @@ function caseGrid({ columns: runs, cases }) {
       if (outcome === null)
         return (
           `<g class="case-cell case-absent"><title>${hover}</title>` +
-          `<rect ${box} fill="transparent" stroke="var(--line)" stroke-dasharray="3 3"/></g>`
+          `<rect ${box} fill="transparent" stroke="var(--muted)" stroke-dasharray="3 3"/></g>`
         );
       const cell = CELLS[outcome];
       return (

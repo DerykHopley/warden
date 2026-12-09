@@ -420,6 +420,11 @@ check("the heatmap: a precision that rounds to 1 shows 1 on --chip, as an exact 
 check("the heatmap: a precision below 1 shows two places on a shade of --s1",
       cells[0][0] == "guard/r&lt;1&gt;&amp;" and cells[0][1].startswith("color-mix(in oklab, var(--s1)")
       and cells[0][2] == "0.50", cells)
+# design.md's 4.5:1 text floor: --fg on at most 64% of --s1 holds it in both themes (light 4.89:1, dark 4.61:1).
+shades = [int(m) for m in re.findall(r'var\(--s1\) (\d+)%', judge)]
+check("the heatmap: no shade past 64% of --s1", shades != [] and max(shades) <= 64, shades)
+inks = re.findall(r'<g class="rule-cell">.*?<text [^>]*style="fill:([^;"]*)', judge, re.S)
+check("the heatmap: every value in --fg", inks != [] and set(inks) == {"var(--fg)"}, inks)
 svg = chat[chat.find('<svg class="chart-svg cases"'):]
 svg = svg[:svg.find("</svg>")]
 headers = re.findall(r'font-weight="600">([^<]*)</text>', svg)
