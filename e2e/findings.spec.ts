@@ -395,6 +395,81 @@ test("the seeded Scan's line keeps Show the Rules by topic beside it in the narr
   }
 });
 
+/** Fails unless `button` sits under the Scan's line at the block's left edge (within 1px); returns its x. */
+async function expectUnderLine(block: Locator, button: Locator, where: string) {
+  const line = (await block.locator(".checked-line p").boundingBox())!;
+  const box = (await button.boundingBox())!;
+  const region = (await block.boundingBox())!;
+  expect(box.y, `the button under the line ${where}`).toBeGreaterThanOrEqual(line.y + line.height);
+  expect(
+    Math.abs(box.x - region.x),
+    `the button at the block's left edge ${where}`,
+  ).toBeLessThanOrEqual(1);
+  return box.x;
+}
+
+test("under 640px of column the Scan's line and its button stack, whichever label it wears and however short the line (#1472)", async ({
+  page,
+  signIn,
+}) => {
+  // null: the seeded Scan, as the server answers it; otherwise one Repo and one Rule, so the line is at its shortest.
+  let rules: ReturnType<typeof coverageRule>[] | null = null;
+  await page.route("**/api/guard/coverage", async (route) => {
+    if (!rules) return route.continue();
+    const response = await route.fetch();
+    const body = (await response.json()) as CoverageSummaryBody;
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        last_scan: {
+          id: "5d0c8a8e-6c39-4f7e-9f0b-8d1f4c3a2b10",
+          started_at: "2026-12-08T09:00:20.000Z",
+          repos: [REPO("robot-arm")],
+          rules,
+        },
+      } satisfies CoverageSummaryBody,
+    });
+  });
+  await signIn(GRACE);
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  const show = block.getByRole("button", { name: "Show the Rules by topic" });
+  const hide = block.getByRole("button", { name: "Hide the Rules" });
+  const line = block.locator(".checked-line p");
+
+  const cases = [
+    {
+      text: "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions.",
+      widths: [390, 600, 630],
+    },
+    { text: "Last Scan: 1 Repo, 1 Rule in secrets.", widths: [390, 600] },
+  ];
+  for (const { text, widths } of cases) {
+    if (text.includes("1 Rule in")) {
+      rules = [
+        coverageRule("secret-in-repo", "secrets", "A secret is committed to the repo", {
+          passed: ["robot-arm"],
+        }),
+      ];
+    }
+    for (const width of widths) {
+      const where = `at ${width}px, "${text}"`;
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/findings");
+      await expect(line).toHaveText(text);
+      const closedX = await expectUnderLine(block, show, where);
+      await expectBlockFits(page, block, where);
+      await show.click();
+      await expect(hide).toHaveAttribute("aria-expanded", "true");
+      const openX = await expectUnderLine(block, hide, `${where}, open`);
+      expect(Math.abs(openX - closedX), `Hide the Rules at Show's x ${where}`).toBeLessThanOrEqual(
+        1,
+      );
+      await expectBlockFits(page, block, `${where}, open`);
+    }
+  }
+});
+
 // #1297: the repos line under the summary answers inside the page's wait, so nothing below it moves when it arrives.
 // GET /api/repos is held REPOS_DELAY_MS, well under the wait (READ_WAIT_MS, 1 s), and answers one linked repo. Ada
 // reads Acme only: her Role is read as a Lead's, or her Team's list as empty, in the browser, so no seeded data changes.

@@ -431,7 +431,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
    the page links and New Team at every width, the table headers, the form field labels, the group legends over them,
    Start here's eyebrow and What Warden checked's cell names, in small uppercase Source Serif 4, never monospace. Only
    the case on screen changes: the markup's words and accessible names stay as written. Each rule below that names one
-   of these sets its colour, never its type, but for a group legend's weight (`.group-label`, #1461). */
+   of these sets its colour, never its type, but for a group legend's weight (`.group-label`, #1461). Its line is a
+   whole 17px (1.0625rem), not the body's 1.5 (0.72rem's 17.28px): a field label's line sits above the field's 44px
+   control, and a fractional line puts that control at a fractional y, where Firefox reads its box back as 44px less a
+   float's last bit, under the 44px target floor (#1476). */
 .side-label,
 .page-links a,
 .new-team,
@@ -443,6 +446,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .checked-totals dt {
   font-family: var(--font-body);
   font-size: 0.72rem;
+  line-height: 1.0625rem;
   font-weight: 500;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -1734,10 +1738,12 @@ html {
   color: var(--fg);
 }
 
+/* Under 640px of column the line and its button stack, the button at the block's left edge, whichever label it wears
+   and however short the line (#1472): a wrap on fit moved the shorter "Hide the Rules" up beside the line on a click. */
 .checked-line {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px 16px;
   padding-top: 12px;
@@ -1753,10 +1759,11 @@ html {
 
 /* From 640px of column the line and its button always share a row (#1469): the button keeps its width and one line of
    words at the row's right, and the line wraps its own words to make room, rather than the row wrapping the button
-   under it. Under 640px the button still wraps under the line. */
+   under it. */
 @container app-column (min-width: 640px) {
   .checked-line {
-    flex-wrap: nowrap;
+    flex-direction: row;
+    align-items: center;
   }
 
   .checked-line p {
