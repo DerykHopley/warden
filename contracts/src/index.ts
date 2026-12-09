@@ -121,14 +121,12 @@ export type InvitationsBody = z.infer<typeof InvitationsBody>;
  * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the
  * Organization has no Team row, as it wasn't created on Warden (`team_not_opened`, #859), the change would leave no
  * Admin, the address is already invited, the address is already in the Team's Clerk Organization (#634), the person
- * already linked another laptop user name, the pseudonym is linked to someone else in the Team, a Clerk Admin not
- * on the Team creators list asked to open a Team that has no row yet (#723), a person with a Laptop profile typed a
- * link, which only their login makes (Guard Local spec #562, story 7; #848), or another person linked a pending
- * claim's name while an Admin confirmed it (#848).
+ * already linked another laptop user name, the pseudonym is linked to someone else in the Team, a person with a
+ * Laptop profile typed a link, which only their login makes (Guard Local spec #562, story 7; #848), or another
+ * person linked a pending claim's name while an Admin confirmed it (#848).
  */
 export const ConflictCode = z.enum([
   "team_not_opened",
-  "not_a_team_creator",
   "last_admin",
   "already_invited",
   "already_member",

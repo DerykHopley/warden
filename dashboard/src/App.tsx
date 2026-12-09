@@ -339,11 +339,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         ? ME_PAGE
         : null;
   const page = pageAt(landing ?? path);
-  // The Name your Team page, for a person in a Team, or in an Organization with no Team row (/api/me's 409s), where a
+  // The Name your Team page, for a person in a Team, or in an Organization with no Team row (/api/me's 409), where a
   // Team of their own is still the way on; with no Team it shows at every path.
-  const outsideATeam =
-    me.result !== "loading" &&
-    (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
+  const outsideATeam = me.result !== "loading" && me.result.kind === "team-not-opened";
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
   // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path

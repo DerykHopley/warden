@@ -22,8 +22,6 @@ export type MeResult =
   | ({ kind: "signed-in" } & MeBody)
   /** 409: the person's Organization has no Team row, as it wasn't created on Warden (#859). */
   | { kind: "team-not-opened" }
-  /** 409 `not_a_team_creator`: they're the Team's Clerk Admin, but not on the server's Team creators list (#723). */
-  | { kind: "not-a-team-creator" }
   /**
    * 503: a first visit to the Team couldn't ask Clerk for the person's membership, or Clerk wouldn't settle their
    * Role; nothing was written, so asking again may open the Team. Warden's server did answer.
@@ -34,13 +32,8 @@ export type MeResult =
 export async function fetchMe(getToken: GetToken): Promise<MeResult> {
   const res = await callWarden(getToken, "/api/me");
   if (!(res instanceof Response)) return res;
-  if (res.status === 409) {
-    // Any other code, or none, is the Team not opened, as it always was.
-    const body = ConflictBody.safeParse(await res.json().catch(() => null));
-    if (body.success && body.data.code === "not_a_team_creator")
-      return { kind: "not-a-team-creator" };
-    return { kind: "team-not-opened" };
-  }
+  // Any 409, whatever its code, is the Team not opened.
+  if (res.status === 409) return { kind: "team-not-opened" };
   if (res.status === 503) return { kind: "clerk-unreachable" };
   const body = await parsed(res, MeBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "signed-in", ...body };
