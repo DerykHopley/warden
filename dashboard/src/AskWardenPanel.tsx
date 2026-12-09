@@ -39,6 +39,8 @@ import {
   PANEL_WIDTH,
   panelReducer,
   panelShownAs,
+  panelShownWidth,
+  panelWidthCap,
   PIN_FROM,
   startingPanel,
   type PagePanel,
@@ -124,9 +126,35 @@ function useWindowWidth(): number {
   return width;
 }
 
+/** The document's width now: the window's less a classic scroll bar; jsdom, which lays nothing out, says 0. */
+const readPageWidth = () => document.documentElement.clientWidth || window.innerWidth;
+
+/**
+ * The document's width (`readPageWidth`), the width the frame lays out in, kept current as the window resizes and as a
+ * classic scroll bar comes or goes with the page's length (the root's box resizes then, the window doesn't).
+ */
+function usePageWidth(): number {
+  const [width, setWidth] = useState(readPageWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(readPageWidth());
+    window.addEventListener("resize", onResize);
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
+    resizes?.observe(document.documentElement);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      resizes?.disconnect();
+    };
+  }, []);
+  return width;
+}
+
 export type PanelControls = {
-  /** What shows. */
+  /** What shows. Its width is the stored one; `shownWidth` is what the window has room for. */
   state: PanelState;
+  /** The width that shows at the window's width now (`panelShownWidth`): it follows the window as it resizes. */
+  shownWidth: number;
+  /** The widest the panel shows at the window's width now (`panelWidthCap`): the divider's most. */
+  widthCap: number;
   /** The person's choice of mode: it shows, and it's stored. */
   choose: (mode: PanelMode) => void;
   /** A mode that shows without being stored. */
@@ -189,7 +217,21 @@ export function usePanelState(): PanelControls {
   useEffect(() => {
     focusAfterUncover?.notice.current?.focus();
   }, [focusAfterUncover]);
-  return { state: shown, choose, show, resize, commit, openFloating, uncover };
+  const windowWidth = useWindowWidth();
+  const pageWidth = usePageWidth();
+  const shownWidth = panelShownWidth(shown, windowWidth, pageWidth);
+  const widthCap = panelWidthCap(shown.mode, windowWidth, pageWidth);
+  return {
+    state: shown,
+    shownWidth,
+    widthCap,
+    choose,
+    show,
+    resize,
+    commit,
+    openFloating,
+    uncover,
+  };
 }
 
 export type AskWardenChat = {
@@ -633,7 +675,12 @@ export function AskWardenPanel(props: {
       aria-labelledby="ask-warden-title"
     >
       {shownAs === "pinned" && (
-        <Divider width={panel.state.width} onResize={panel.resize} onCommit={panel.commit} />
+        <Divider
+          width={panel.shownWidth}
+          max={panel.widthCap}
+          onResize={panel.resize}
+          onCommit={panel.commit}
+        />
       )}
       <div className="panel-header">
         <h2 id="ask-warden-title">Ask Warden</h2>
@@ -802,14 +849,20 @@ export function ContextLine({ context }: { context: PanelContext }) {
 
 /**
  * The pinned panel's divider: a focusable separator. Dragging it resizes the panel, stored when the drag ends; ← widens
- * and → narrows it by 24px, each step stored. The width stays within 320 to 680px either way.
+ * and → narrows it by 24px from the width that shows, each step stored. Either way the width stays within 320px and
+ * `max`, the cap that keeps the page column 390px (#1503), so what's stored is what showed; a key that can't change
+ * the width (← at the cap, → at 320px) stores nothing, so a stored width wider than the cap stays for a wider window.
  */
 function Divider({
   width,
+  max,
   onResize,
   onCommit,
 }: {
+  /** The width that shows (`panelShownWidth`). */
   width: number;
+  /** The widest it shows at the window's width (`panelWidthCap`). */
+  max: number;
   onResize: (width: number) => void;
   onCommit: () => void;
 }) {
@@ -819,7 +872,9 @@ function Divider({
     const step = { ArrowLeft: PANEL_WIDTH.step, ArrowRight: -PANEL_WIDTH.step }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    onResize(width + step);
+    const next = Math.min(max, Math.max(PANEL_WIDTH.min, width + step));
+    if (next === width) return;
+    onResize(next);
     onCommit();
   }
 
@@ -836,7 +891,7 @@ function Divider({
       aria-label="Resize Ask Warden"
       aria-valuenow={width}
       aria-valuemin={PANEL_WIDTH.min}
-      aria-valuemax={PANEL_WIDTH.max}
+      aria-valuemax={max}
       tabIndex={0}
       className="panel-divider"
       data-dragging={dragging ? "true" : undefined}
@@ -848,8 +903,8 @@ function Divider({
         setDragging(true);
       }}
       onPointerMove={(event) => {
-        // The panel's right edge is the viewport's: its width is what lies right of the pointer.
-        if (dragging) onResize(document.documentElement.clientWidth - event.clientX);
+        // The panel's right edge is the viewport's: its width is what lies right of the pointer, at most the cap.
+        if (dragging) onResize(Math.min(max, document.documentElement.clientWidth - event.clientX));
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}

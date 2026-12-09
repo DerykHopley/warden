@@ -233,6 +233,28 @@ test("dragging the divider past either end stops at 680 or 320px, and stores the
   expect(await storedWidth()).toBe(320);
 });
 
+test("at 1100px, dragging the divider past the cap stops at the width that leaves a 390px page column, and stores what showed (#1503)", async ({
+  page,
+}) => {
+  await openAt(page, 1100);
+  await askWarden(page).click();
+  await panel(page).getByRole("button", { name: "Pin" }).click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
+  // The document's width less the 248px sidebar and a 390px column (462px without a scroll bar).
+  const cap = (await viewportRight(page)) - 248 - 390;
+  const grip = (await divider(page).boundingBox())!;
+  const y = grip.y + grip.height / 2;
+
+  await page.mouse.move(grip.x + grip.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(10, y, { steps: 5 });
+  expect(await panelWidth(page)).toBe(cap);
+  await page.mouse.up();
+
+  const stored = await page.evaluate(() => localStorage.getItem("warden.askWardenPanel"));
+  expect(stored).toBe(JSON.stringify({ mode: "pinned", width: cap }));
+});
+
 test("a person's choice survives a reload and wins over the width default: pinned at a width, at 1400px", async ({
   page,
 }) => {
