@@ -26,6 +26,7 @@ import { createLogger } from "../server/src/log.ts";
 import { createAgentSessions } from "../server/src/modules/guard/agent-sessions.ts";
 import { createWithTeam } from "../server/src/with-team.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import {
   ADA,
   e2eDatabase,
@@ -926,18 +927,28 @@ test("while the path's start read is held, Your sessions already sits in the ste
 // both cases share, is held OVERVIEW_DELAY_MS, well under the bound, then answered by the e2e server. Ada's path is
 // done (answered in the browser, as story 12's), or her stored first day is hidden (the global setup). Your sessions'
 // heading top is recorded in the page the moment it first shows under her path's card, or under Show your first day
-// again, so the check doesn't hang on how fast the test reads it. Before the path's start answers, Your sessions can
-// show under "Loading your page…" (#1413): the path landing above it then is a move of its own, not this one.
+// again (`recordFirstTop`). The wait holds only until Your sessions first shows: when the page's read answers before
+// the path's start, Your sessions shows under "Loading your page…" (#1413), and the path and then Your modules each
+// land above it. So the page's read is let through only once the start has answered.
 const OVERVIEW_DELAY_MS = 300;
 
 for (const { who, open, under } of [
   {
     who: "whose path is done",
     open: async (page: Page) => {
-      await page.route("**/api/me/first-day/start", (route) =>
-        route.fulfill({ json: { ...ADMIN_STEP_4, invited: true } satisfies FirstDayStartBody }),
-      );
+      let started = () => {};
+      const startAnswered = new Promise<void>((resolve) => (started = resolve));
+      await page.route("**/api/me/first-day/start", async (route) => {
+        await route.fulfill({
+          json: { ...ADMIN_STEP_4, invited: true } satisfies FirstDayStartBody,
+        });
+        started();
+      });
       await showFirstDay(page);
+      await page.route("**/api/me/first-day", async (route) => {
+        await startAnswered;
+        await route.fallback();
+      });
     },
     under: ".path-card",
   },
@@ -953,23 +964,7 @@ for (const { who, open, under } of [
       await new Promise((resolve) => setTimeout(resolve, OVERVIEW_DELAY_MS));
       await route.continue();
     });
-    await page.addInitScript((under) => {
-      const shown = window as Window & { firstTop?: number };
-      new MutationObserver((_, observer) => {
-        const heading = [...document.querySelectorAll("h2")].find(
-          (h) => h.textContent === "Your sessions",
-        );
-        if (heading === undefined || document.querySelector(under) === null) return;
-        if (!heading.checkVisibility()) return;
-        shown.firstTop = heading.getBoundingClientRect().top;
-        observer.disconnect();
-      }).observe(document, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["hidden"],
-      });
-    }, under);
+    await recordFirstTop(page, "Your sessions", under);
     await page.goto("/me");
 
     const modules = page.getByRole("region", { name: "Your modules" });
@@ -977,8 +972,6 @@ for (const { who, open, under } of [
     const { heading } = yourSessions(page);
     await expect(heading).toBeVisible();
 
-    const firstTop = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
-    expect(firstTop).toBeDefined();
-    expect(await heading.evaluate((h) => h.getBoundingClientRect().top)).toBe(firstTop);
+    await expectAtFirstTop(heading, { read: "GET /api/overview", ms: OVERVIEW_DELAY_MS });
   });
 }

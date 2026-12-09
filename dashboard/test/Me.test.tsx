@@ -30,6 +30,7 @@ import { goTo } from "../src/navigate.ts";
 import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+import { answersRead } from "./fake-timeouts.ts";
 import { finding } from "./findings-fixture.ts";
 
 vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
@@ -2001,11 +2002,6 @@ describe("the sections under Your modules wait for its read (#1399)", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  /** Lets the answers already given be read and rendered without moving the fake clock (`setImmediate` isn't faked). */
-  const answersRead = () =>
-    act(async () => {
-      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
-    });
   const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
   const sessionsShown = () => screen.queryByRole("region", { name: "Your sessions" });
   /** The Admin's link card under Your sessions, once the first day is hidden with no link. */
@@ -2084,6 +2080,58 @@ describe("the sections under Your modules wait for its read (#1399)", () => {
     expect(sessionsShown()).toBeInTheDocument();
     expect(yourModules()).not.toBeInTheDocument();
   });
+
+  // The wait holds the sections only until they first show on this page load, as Findings' does: once Your sessions has
+  // shown, Your modules coming in later (her path turns done, or she hides her first day) lands above it, one move, and
+  // never hides it again, so focus inside it stays (#1399 review). Hiding the first day moves focus to Show your first
+  // day again itself (#945), so only a path turning done keeps it in Your sessions.
+  const AT_INVITE = { githubConnected: true, reposChosen: true, scanRun: true };
+  it.each([
+    [
+      "her path turns done",
+      (shell: ReturnType<typeof renderAdminOnShell>) =>
+        act(() => shell.giveStart({ ...AT_INVITE, invited: true })),
+      true,
+    ],
+    ["she hides her first day", () => act(() => hidePath().click()), false],
+  ])(
+    "keeps Your sessions shown when %s after it showed, while the Overview is held",
+    async (_, change, focusStays) => {
+      const held = deferred<Response>();
+      const shell = renderAdminOnShell({
+        shown: true,
+        routes: {
+          // Read by Your modules once the first day is hidden; the shell's start is given below.
+          firstDayStart: startOf(AT_INVITE),
+          overview: () => held.promise,
+          mySessions: () =>
+            json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])),
+        },
+      });
+      shell.giveStart(AT_INVITE);
+      await answersRead();
+      expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+      const opened = screen.getByRole("button", { name: /The agent sent a secret/ });
+      act(() => opened.focus());
+
+      await change(shell);
+      await answersRead();
+      expect(callsTo("/api/overview")).toHaveLength(1);
+      expect(sessionsShown()).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Your sessions" })).toBeVisible();
+      expect(opened).toBeVisible();
+      if (focusStays) expect(opened).toHaveFocus();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
+      expect(sessionsShown()).toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+      const block = yourModules();
+      expect(block).toBeInTheDocument();
+      expect(before(block!, sessionsShown()!)).toBe(true);
+    },
+  );
 });
 
 describe("the link step", () => {

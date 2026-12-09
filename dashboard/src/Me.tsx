@@ -253,11 +253,14 @@ function useModulesStart(
   if (answered !== null && (last?.team !== team || last.start !== answered)) {
     setLast({ team, start: answered });
   }
+  // Not yet an answer to this read: loading, or, in the render that asks anew once Your modules shows, the last ask's
+  // while it was off. Read as an answer there, the page would note the sections under it shown before they wait.
+  const unanswered = result === "loading" || (result.kind === "off") !== (reading === "off");
   const start =
     answered ??
     (last?.team === team
       ? last.start
-      : result === "loading"
+      : unanswered
         ? null
         : modulesStart(reading === "path" ? pathStart : null, null));
   const { waiting } = useBoundedWait(reading !== "off" && start === null, ask);
@@ -513,6 +516,12 @@ export function MePage({
     pathStart,
     onSessionEnded,
   );
+  // Only until they first show on this page load, as Findings' wait (#1399 review): once Your sessions has shown, Your
+  // modules coming in later (her path turns done, she hides her first day, a Team switch) lands above it, and it never
+  // hides again, which would drop focus inside it to the page.
+  const [sectionsShown, setSectionsShown] = useState(false);
+  if (shown !== null && !modulesWaiting && !sectionsShown) setSectionsShown(true);
+  const sectionsWait = modulesWaiting && !sectionsShown;
   // Read apart from the start: Guard's laptop step fills in once it answers, and nothing else waits on it (#1214). Read
   // while the path shows too: Your sessions' line follows it (#1224).
   const ownLaptop = useOwnLaptop(
@@ -655,7 +664,7 @@ export function MePage({
         {/* Hidden, not left out, while they wait for Your modules (#1399): Your sessions is read meanwhile, and
             hiding the first day doesn't mount them anew. A plain block, so their margins and column are as without
             it. */}
-        <div hidden={modulesWaiting || undefined}>
+        <div hidden={sectionsWait || undefined}>
           {shown !== null && (
             // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
             <YourSessions

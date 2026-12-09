@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askAboutTeam } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { AssetRef } from "./AssetRef.tsx";
-import { READ_WAIT_MS, useBoundedCall } from "./bounded-wait.ts";
+import { useBoundedCall } from "./bounded-wait.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { deviceName, fetchTeamDevicesInTeam, type DevicesResult } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
@@ -60,13 +60,6 @@ const viewInAddress = () =>
   FindingsView.parse(Object.fromEntries(new URLSearchParams(location.search)));
 
 const here = () => location.pathname + location.search;
-
-/**
- * How long the page waits for What Warden checked's read (#1293), and for the repos its line under the summary reads
- * (#1297), after the Findings list answers, before it shows without them. An answer after that isn't shown on this page
- * load, so Start here and the table never move down. Each is a `useBoundedCall`, enabled once the list has answered.
- */
-export const COVERAGE_WAIT_MS = READ_WAIT_MS;
 
 /** A page whose line under the summary reads no repos: a Member with Findings, or no Team. Never asks Warden. */
 const REPOS_NOT_READ = { kind: "not-read" } as const;
@@ -111,7 +104,8 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
   // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
   // lands above Start here and the table once they're on screen, moving them under a click or a Tab. It's optional: the
-  // page waits for it at most COVERAGE_WAIT_MS after the list answers, then shows without it (#1293).
+  // page waits for it at most READ_WAIT_MS after the list answers, then shows without it (#1293). An answer after that
+  // isn't shown on this page load, so Start here and the table never move down; the repos line waits the same (#1297).
   const askCoverage = useCallback(
     (signal: AbortSignal) =>
       askAboutTeam(
