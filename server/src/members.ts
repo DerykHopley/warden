@@ -383,9 +383,10 @@ export type Members = {
    * does, before it answers: in its own transaction, never inside the caller's. When Clerk's whole list can't be read
    * for that step, or the step's transaction throws, it's skipped and logged, and the answer is still `left`.
    * `unreadable` (Clerk refuses or doesn't answer in time) is logged, naming the Team, and kept only
-   * `UNREADABLE_KEEP_SECONDS` from when it came. `fresh` (a code's approval): Clerk is asked now, whatever is kept, and
-   * the answer isn't kept, so neither an approval nor a Device's requests stand on the other's; a fresh answer from
-   * Clerk drops the person's kept one, so their Devices' next request asks again.
+   * `UNREADABLE_KEEP_SECONDS` from when it came. `fresh` (a code's approval, and every read of the Team's Devices, so
+   * a leaver is refused at their next read and someone back in the Team let in at once): Clerk is asked now, whatever
+   * is kept, and the answer isn't kept, so neither an approval or a Devices read nor a Device's requests stand on the
+   * other's; a fresh answer from Clerk drops the person's kept one, so their Devices' next request asks again.
    */
   stillInTeam(team: string, userId: string, ask?: { fresh: true }): Promise<StillInTeam>;
   /**

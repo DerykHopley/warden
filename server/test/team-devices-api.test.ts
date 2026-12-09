@@ -293,7 +293,48 @@ describe("who lists Devices", () => {
     },
   );
 
-  it("asks Clerk about the reader alone, at most once a minute, never for the Team's whole list (#1357)", async () => {
+  // A reader whose answer was already asked: Clerk is asked again at the next read, so a leaver is refused at once, as
+  // the members list refuses them, and nothing kept from a read while they were in the Team lets them through (#1357).
+  it.each([
+    ["a Lead", LEAD],
+    ["the last Admin", ADMIN],
+  ])(
+    "refuses %s at the first Devices read after they leave, though a read while in the Team came just before (#1357)",
+    async (_name, leaver) => {
+      const { app, clock, inClerk } = appWith();
+      const t = await team();
+      const { device_id } = await linked(suite, app, clock, t);
+      const before = await listAs(app, leaver, t);
+      expect(before.status).toBe(200);
+      expect(TeamDevicesBody.parse(before.body).devices.map((d) => d.id)).toEqual([device_id]);
+
+      inClerk.delete(leaver);
+      const answer = await listAs(app, leaver, t);
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ error: "Choose a Team first", code: "no_team" });
+      expect(answer.text).not.toContain(device_id);
+    },
+  );
+
+  // The last Admin keeps their Role row through the leave step (threat A8), so once back in Clerk's Organization they
+  // read the Devices again at once, with no refusal kept from before (#1357).
+  it("lets a person refused as having left read the Devices at once when they are back in the Team (#1357)", async () => {
+    const { app, clock, inClerk } = appWith();
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    inClerk.delete(ADMIN);
+    expect((await listAs(app, ADMIN, t)).status).toBe(403);
+    expect(await roleOf(t, ADMIN)).toBe("admin");
+
+    inClerk.add(ADMIN);
+    const answer = await listAs(app, ADMIN, t);
+
+    expect(answer.status).toBe(200);
+    expect(TeamDevicesBody.parse(answer.body).devices.map((d) => d.id)).toEqual([device_id]);
+  });
+
+  it("asks Clerk about the reader on every read, never for the Team's whole list (#1357)", async () => {
     const asked: string[] = [];
     const listsRead = { count: 0 };
     const { app, clock } = appWith({
@@ -319,7 +360,7 @@ describe("who lists Devices", () => {
       clock.at += 5_000;
     }
 
-    expect(asked).toEqual([LEAD]);
+    expect(asked).toEqual([LEAD, LEAD, LEAD]);
     expect(listsRead.count).toBe(0);
   });
 

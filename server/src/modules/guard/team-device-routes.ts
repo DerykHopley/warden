@@ -21,16 +21,18 @@ export function teamDeviceRoutes({
   members,
 }: {
   devices: Pick<Devices, "list" | "setKind">;
-  /** Whether the reader is still in the Team's Clerk Organization (#1357), as a Device request asks it (#1160). */
+  /** Whether the reader is still in the Team's Clerk Organization, asked fresh on every read (#1357). */
   members: Pick<Members, "stillInTeam">;
 }): MountRoutes {
   return (app, requireRole) => {
     // A session token can outlive its person's membership, and the leave step keeps the last Admin's Role row (threat
-    // A8), so requireRole alone lets them in. Clerk is asked about the reader alone, kept a minute as a Device's
-    // person's answer is: one who has left is answered as no Team, with no Device, and the leave step runs (#1357).
-    // While Clerk can't be read, they're let through, as `GET /api/team/members` lets them through.
+    // A8), so requireRole alone lets them in. Clerk is asked about the reader alone on every read, as the members list
+    // asks on every read, and nothing is kept: one who has left is answered as no Team at once, with no Device, and the
+    // leave step runs; one back in the Team is let in at once (#1357). While Clerk can't be read, they're let through,
+    // as `GET /api/team/members` lets them through.
     app.get(TEAM_DEVICES_PATH, requireRole("lead"), async (c) => {
-      if ((await members.stillInTeam(c.get("team"), c.get("session").userId)) === "left") {
+      const reader = c.get("session").userId;
+      if ((await members.stillInTeam(c.get("team"), reader, { fresh: true })) === "left") {
         return c.json(NO_TEAM, 403);
       }
       const listed = await devices.list(c.get("team"));
