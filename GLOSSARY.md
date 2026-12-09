@@ -90,8 +90,10 @@ Scan's result for that Asset and Rule is dropped. The rest of it still counts.
 _Avoid_: check, audit
 
 **Repo Scan**:
-A Scan of a Team's Repos, as opposed to a Device report's Scan (one with no Scan request that covered Device Assets
-only). What Warden checked, the Overview's latest Scan and the first day's start all answer the last Repo Scan.
+Any module's Scan of a Team's code, as opposed to a Device report's Scan (one with no Scan request that covered
+Device Assets only), which checks a laptop. A Product's Patch Scan is a Repo Scan too, whether a save or the CVE
+refresh ran it; a Spot run never is, as it isn't a Scan. What Warden checked, the Overview's latest Scan and the first
+day's start all answer the last Repo Scan.
 _Avoid_: repository scan, real scan
 
 **Spot run**:
