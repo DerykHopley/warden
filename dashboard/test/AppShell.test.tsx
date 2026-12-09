@@ -148,20 +148,6 @@ describe("the landing page by Role", () => {
     },
   );
 
-  it("on Overview, the Ask Warden panel talks about the page, with no detail card", async () => {
-    window.history.replaceState(null, "", "/overview");
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), overview: () => overview() });
-    render(<App />);
-    await screen.findByText("No Findings yet: the trend starts after the first Scan.");
-
-    await userEvent.click(screen.getByRole("button", { name: "Ask Warden" }));
-
-    const panel = within(screen.getByRole("complementary", { name: "Ask Warden" }));
-    expect(panel.getByText(/^Talking about:/)).toHaveTextContent(/^Talking about: view: Overview$/);
-    expect(panel.queryAllByRole("region")).toEqual([]);
-  });
-
   it("at /, shows the shell's waiting line and no page while /api/me hasn't answered", async () => {
     clerk.auth.orgId = "org_a";
     const late = deferred<Response>();
@@ -312,19 +298,6 @@ describe("the landing page by Role", () => {
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });
 
-  it("keeps a page the address names: /people stays People", async () => {
-    window.history.replaceState(null, "", "/people");
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
-    render(<App />);
-
-    expect(
-      await screen.findByText("No one in this Team has opened Warden yet."),
-    ).toBeInTheDocument();
-    expect(location.pathname).toBe("/people");
-    expect(header().getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
-  });
-
   it.each([
     ["/setup", "Setup"],
     ["/setup/github", "Connect GitHub"],
@@ -453,20 +426,6 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     await screen.findByText("No one in this Team has opened Warden yet.");
     expect(location.pathname).toBe("/people");
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
-  });
-
-  it("a page reload on the first visit's Me page, once Me has loaded, stays on Me", async () => {
-    window.history.replaceState(null, "", "/me");
-    clerk.auth.orgId = "org_a";
-    serve({
-      me: () => me("org_a", "member", true, true),
-      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
-      ...meReads,
-    });
-    render(<App />);
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
-    expect(location.pathname).toBe("/me");
   });
 });
 

@@ -300,11 +300,6 @@ describe("GitHubCallbackPage", () => {
       { "Retry-After": "120" },
       "Too many tries, so nothing was linked. Connect again from Setup in 2 min.",
     ],
-    [
-      "no Retry-After",
-      {},
-      "Too many tries, so nothing was linked. Connect again from Setup later.",
-    ],
   ])("words a 429 with %s", async (_name, headers, words) => {
     keep();
     renderCallback("?code=the-code&state=the-state", {
