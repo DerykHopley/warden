@@ -44,6 +44,7 @@ describe("fetchFirstDay", () => {
   it.each<[string, number, object, string]>([
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
     ["a body that doesn't parse as not answering", 200, { dismissed: "no" }, "not-answering"],
   ])("reads %s", async (_, status, body, kind) => {
     serve({ firstDay: () => json(status, body) });
@@ -52,9 +53,28 @@ describe("fetchFirstDay", () => {
 });
 
 describe("setFirstDayDismissed", () => {
+  it("puts { dismissed } with the session token, and reads the answer as saved", async () => {
+    serve({
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "metadata" }),
+    });
+
+    expect(await setFirstDayDismissed(getToken, true)).toEqual({
+      kind: "saved",
+      dismissed: true,
+      privacyTier: "metadata",
+    });
+    const [init] = callsTo("/api/me/first-day").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "PUT",
+      headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
+    });
+    expect(JSON.parse(String(init?.body))).toEqual({ dismissed: true });
+  });
+
   it.each<[string, number, object, string]>([
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
   ])("reads %s", async (_, status, body, kind) => {
     serve({ setFirstDay: () => json(status, body) });
     expect(await setFirstDayDismissed(getToken, false)).toEqual({ kind });
@@ -62,6 +82,11 @@ describe("setFirstDayDismissed", () => {
 });
 
 describe("fetchPseudonymLink", () => {
+  it.each([LINK, null])("reads a 200 as the person's link (%o)", async (link) => {
+    serve({ pseudonymLink: () => json(200, { link }) });
+    expect(await fetchPseudonymLink(getToken)).toEqual({ kind: "link", link });
+  });
+
   it.each<[string, number, object, string]>([
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
@@ -82,9 +107,37 @@ describe("claimPseudonym", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ userName: " ada " });
   });
 
+  it.each([
+    { error: "You've already linked another user name", code: "already_linked" },
+    { error: "Someone else in your Team has linked that user name", code: "pseudonym_taken" },
+  ])("reads a 409 $code as a conflict, in the server's words", async (body) => {
+    serve({ claimPseudonym: () => json(409, body) });
+    expect(await claimPseudonym(getToken, "ada")).toEqual({ kind: "conflict", error: body.error });
+  });
+
   it.each<[string, number, object, string]>([
+    [
+      "a 400 as refused",
+      400,
+      { error: "Send JSON with your laptop's user name as userName" },
+      "refused",
+    ],
+    [
+      "a 400 user_name_is_path as a path",
+      400,
+      { error: "Send only your user name", code: "user_name_is_path" },
+      "user-name-is-path",
+    ],
+    [
+      "a 400 user_name_is_shell as shell text",
+      400,
+      { error: "Send the user name your shell prints", code: "user_name_is_shell" },
+      "user-name-is-shell",
+    ],
+    ["a 503 as linking not set up", 503, { error: "Linking isn't set up here" }, "not-set-up"],
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 team_not_opened as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
   ])("reads %s", async (_, status, body, kind) => {
     serve({ claimPseudonym: () => json(status, body) });
     expect(await claimPseudonym(getToken, "ada")).toEqual({ kind });

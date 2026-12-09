@@ -427,6 +427,20 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     expect(location.pathname).toBe("/people");
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
   });
+
+  it("a page reload on the first visit's Me page, once Me has loaded, stays on Me", async () => {
+    window.history.replaceState(null, "", "/me");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member", true, true),
+      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
+      ...meReads,
+    });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
+    expect(location.pathname).toBe("/me");
+  });
 });
 
 describe("the header while an Admin's first day shows (#945)", () => {

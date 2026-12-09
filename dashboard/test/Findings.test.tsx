@@ -698,6 +698,18 @@ describe("the filter tabs", () => {
     expect(history.length).toBe(entries + 1);
     expect(address()).toBe("/findings?status=fixed");
   });
+
+  it("follows Back to the last view", async () => {
+    open();
+    await screen.findByRole("table");
+    await userEvent.click(tab("Severity", "High"));
+    await userEvent.click(tab("Severity", "Low"));
+
+    history.back();
+    await vi.waitFor(() => expect(address()).toBe("/findings?severity=high"));
+    await vi.waitFor(() => expect(tab("Severity", "High")).toHaveAttribute("aria-pressed", "true"));
+    expect(rows()).toHaveLength(3);
+  });
 });
 
 describe("a view in the URL", () => {
@@ -751,6 +763,16 @@ describe("selecting a Finding", () => {
     expect(address()).toBe(`/findings?finding=${ID.disk}`);
     // A real <button>, so Enter and Space on it are the browser's.
     expect(rowButton("The disk isn't encrypted").tagName).toBe("BUTTON");
+  });
+
+  it("keeps the selection when the page opens again at its URL (a reload or a shared link)", async () => {
+    open(`/findings?severity=critical&finding=${ID.lodash}`);
+    await screen.findByRole("table");
+    expect(current()).toEqual([
+      cardOf("lodash 4.17.20 has a known vulnerability"),
+      rowButton("lodash 4.17.20"),
+    ]);
+    expect(address()).toBe(`/findings?severity=critical&finding=${ID.lodash}`);
   });
 
   it("selects nothing for an id the Team's list doesn't have, and drops it from the URL", async () => {
@@ -891,8 +913,11 @@ describe("a Finding the Team no longer has (#452)", () => {
       await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
     }
 
-    it("at 1024px, with focus in the card, the notice closes the floating panel and takes focus", async () => {
-      await decideOnLodash(1024, "floating");
+    it.each<[number, string]>([
+      [390, "closes the full-screen panel and takes focus"],
+      [1024, "closes the floating panel and takes focus"],
+    ])("at %ipx, with focus in the card, the notice %s", async (width) => {
+      await decideOnLodash(width, "floating");
       const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
       await vi.waitFor(() => expect(askWarden()).toBeNull());
       await vi.waitFor(() => expect(document.activeElement).toBe(notice));

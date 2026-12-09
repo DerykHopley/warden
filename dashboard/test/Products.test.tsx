@@ -1458,6 +1458,7 @@ describe("ProductsPage's delete confirm", () => {
 
     expect((await refused).focused).toBe(remove);
     expect(await confirm().findByRole("alert")).toBeInTheDocument();
+    // Focus was on Delete in the alert's commit; this proves it stays there after it, so the Esc below lands on it.
     await vi.waitFor(() => expect(remove).toHaveFocus());
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: CONFIRM })).not.toBeInTheDocument();

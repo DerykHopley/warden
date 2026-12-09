@@ -2868,6 +2868,11 @@ describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
   const assessments = (read: () => Promise<unknown>) =>
     ({ read }) as unknown as Parameters<typeof assessedCve>[0];
 
+  it("reads the assessment's CVE id", async () => {
+    const read = () => Promise.resolve({ cve_id: "CVE-2023-36188" });
+    await expect(assessedCve(assessments(read), "team", "finding")).resolves.toBe("CVE-2023-36188");
+  });
+
   it.each([
     ["a CVE the snapshot doesn't hold", new CveNotInSnapshot("CVE-2099-0001")],
     ["a Finding with no CVE to assess", new PatchFindingNotFound("finding")],

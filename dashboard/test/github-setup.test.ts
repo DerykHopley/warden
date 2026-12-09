@@ -6,6 +6,7 @@ import {
   ATTEMPT_KEY,
   challengeOf,
   installationIdFrom,
+  installUrl,
   putBackAttempt,
   randomToken,
   READ_APP,
@@ -52,6 +53,12 @@ describe("installationIdFrom", () => {
   ])("reads %j as %j", (value, id) => {
     expect(installationIdFrom(value)).toBe(id);
   });
+});
+
+it("builds the install link from the slug", () => {
+  expect(installUrl("warden-reader")).toBe(
+    "https://github.com/apps/warden-reader/installations/new",
+  );
 });
 
 describe("startSignIn and takeAttempt", () => {
