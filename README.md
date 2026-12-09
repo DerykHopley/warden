@@ -12,6 +12,9 @@ Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before t
 beside every page, answers a person's questions about a Finding with a LangGraph agent that reads Warden's own records
 through tools; its eval ([report](docs/eval/chat-report.md)) checks one call against the agent on labelled questions.
 
+**Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Sign-in is through Clerk, and
+you join a Team there by Invitation, so without one you may not get past sign-in.
+
 One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
 Sign-in is Clerk; the database is Postgres 17. It must offer the pgvector extension, kept for a later search but not
 used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
@@ -68,6 +71,31 @@ pnpm dev
 ```
 
 Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what each step does.
+
+## How Warden was built
+
+The stack and the outside services:
+
+- **Server:** Hono on Node 24, in TypeScript.
+- **Dashboard:** React, built with Vite.
+- **Database:** Postgres 17, on Cloud SQL when live.
+- **Sign-in:** Clerk.
+- **Models:** OpenRouter, routed only to providers that keep no data (zero data retention).
+- **Ask Warden:** a LangGraph agent.
+- **Traces of Warden's model calls:** Langfuse Cloud, in the EU.
+- **Hosting:** Cloud Run, for the app and its Jobs.
+
+Warden was built by Claude Code agents. Each piece of work is a GitHub issue: a spec, or a ticket with its own
+acceptance criteria. An agent builds each ticket test-first, and a separate verifier agent checks it against the
+ticket; a small Fix relies on its tests and CI instead. A PR merges only through the merge gate (`scripts/merge-on-green.sh`), when every CI check on it is green.
+Each merge to `main` runs the full lane, every test in every browser, before it deploys
+([Releasing](docs/releasing.md)).
+
+Claude Code build sessions went through the SafeAgents proxy into a local Langfuse.
+
+The evidence: the [Judge's eval report](docs/eval/report.md), [Ask Warden's eval report](docs/eval/chat-report.md),
+the [architecture map](docs/architecture-map.html), the [cohort's feedback](docs/cohort-feedback.md) and the
+[architecture decisions](docs/adr/).
 
 ## Docs
 
