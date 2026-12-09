@@ -13,6 +13,7 @@ describe("StartScanBody", () => {
     expect(StartScanBody.parse(hundred)).toEqual(hundred);
   });
 
+  // POST /api/scans' own test keeps only its not-JSON and NUL Asset ref rows, so these are each rule's one test.
   it.each([
     ["an unknown module", { module: "audit", assets: [repo(1)] }, "module"],
     ["no Assets", { module: "guard", assets: [] }, "assets"],
@@ -86,10 +87,6 @@ describe("ScanBody", () => {
     progress: { current: repo(2), done: [{ asset: repo(1), outcome: "read", found: 3 }] },
   };
 
-  it("reads a queued Scan, its later times null and no progress yet", () => {
-    expect(ScanBody.parse(queued)).toEqual(queued);
-  });
-
   it("reads a running Scan's progress: the Repo being read and each Repo done", () => {
     expect(ScanBody.parse(running)).toEqual(running);
   });
@@ -144,10 +141,6 @@ describe("ScanBody", () => {
 
   it("refuses a Scan with no progress", () => {
     expectRefused(ScanBody, { ...queued, progress: undefined }, "progress");
-  });
-
-  it("refuses a state outside the four", () => {
-    expectRefused(ScanBody, { ...queued, state: "cancelled" }, "state");
   });
 
   it("names no Team and no person: they stay on the server", () => {

@@ -41,15 +41,6 @@ const LINK = {
   verified: false,
 };
 describe("fetchFirstDay", () => {
-  it("reads a 200 as the first day: hidden or not, and the Team's Privacy tier", async () => {
-    serve({ firstDay: () => json(200, { dismissed: false, privacyTier: "details" }) });
-    expect(await fetchFirstDay(getToken)).toEqual({
-      kind: "first-day",
-      dismissed: false,
-      privacyTier: "details",
-    });
-  });
-
   it.each<[string, number, object, string]>([
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],

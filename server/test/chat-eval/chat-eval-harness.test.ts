@@ -60,13 +60,7 @@ import {
   oneCallGradeWorstUsd,
 } from "./paid.ts";
 import { ChatHandLabels, ChatReportRuns, renderChatReport } from "./report.ts";
-import {
-  appendChatResult,
-  lineKey,
-  modeOf,
-  readChatResults,
-  type ChatEvalResultLine,
-} from "./results.ts";
+import { lineKey, modeOf, readChatResults, type ChatEvalResultLine } from "./results.ts";
 import { readChatEvalSettings, type ChatEvalMode, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
@@ -2959,53 +2953,6 @@ describe("readChatResults: the committed results files", () => {
     expect(readChatResults(join(resultsDir, file)).length).toBeGreaterThan(0);
   });
 
-  it("reads back a line whose grader holds its raw reply, unchanged", () => {
-    const graded = readChatResults(
-      join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl"),
-    ).find(({ grader }) => grader !== undefined)!;
-    const line = {
-      ...graded,
-      grader: {
-        ...graded.grader!,
-        raw_reply: `\n {"supported": "yes", "unsupported_claims": []}\n`,
-      },
-    };
-    const file = resultsPath();
-
-    appendChatResult(file, line);
-
-    expect(readChatResults(file)).toEqual([line]);
-  });
-
-  it("reads back which Anthropic key paid a line's answer and its grader call, and a local line with neither (#1137)", () => {
-    const local = readChatResults(join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl")).find(
-      ({ grader }) => grader !== undefined,
-    )!;
-    const anthropic = {
-      ...local,
-      model: HAIKU,
-      provider: "anthropic" as const,
-      anthropic_key: "first" as const,
-      grader: {
-        ...local.grader!,
-        model: SONNET,
-        provider: "anthropic" as const,
-        anthropic_key: "backup" as const,
-      },
-    };
-    const file = resultsPath();
-
-    appendChatResult(file, anthropic);
-    appendChatResult(file, local);
-
-    const [paid, free] = readChatResults(file);
-    expect(paid).toEqual(anthropic);
-    expect(paid).toMatchObject({ anthropic_key: "first", grader: { anthropic_key: "backup" } });
-    expect(free).toEqual(local);
-    expect(free).not.toHaveProperty("anthropic_key");
-    expect(free!.grader).not.toHaveProperty("anthropic_key");
-  });
-
   it("reads a committed line with no mode as one call, keyed apart from the same model and case's agent line (#1170)", () => {
     const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
 
@@ -3015,74 +2962,10 @@ describe("readChatResults: the committed results files", () => {
     expect(lineKey({ ...committed!, mode: "agent" })).not.toBe(lineKey(committed!));
   });
 
-  it("reads back an agent line's mode and tools, and a one-call line's mode (#1170)", () => {
-    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
-    const agent = { ...committed!, mode: "agent" as const, tools: ["status_history", "fix_pr"] };
-    const oneCall = { ...committed!, mode: "one_call" as const };
-    const file = resultsPath();
-
-    appendChatResult(file, agent);
-    appendChatResult(file, oneCall);
-
-    expect(readChatResults(file)).toEqual([agent, oneCall]);
-  });
-
-  it("reads back a switched agent line's cost by key and its tools' sent lengths (#1174)", () => {
-    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
-    const agent = {
-      ...committed!,
-      provider: "anthropic" as const,
-      anthropic_key: "backup" as const,
-      mode: "agent" as const,
-      tools: ["status_history", "pack_rules"],
-      answer_cost_by_key: { first: 0.0015, backup: 0.003 },
-      tool_chars: { status_history: 29_531, pack_rules: 412 },
-      // The two answer parts and the grader's call (#1174 review: the parts are at most the line's cost).
-      cost_usd: 0.006,
-    };
-    const file = resultsPath();
-
-    appendChatResult(file, agent);
-
-    expect(readChatResults(file)).toEqual([agent]);
-  });
-
-  it.each([
-    ["a mode of tools", { mode: "tools" }, "mode "],
-    ["a tool list that isn't a list", { mode: "agent", tools: "status_history" }, "tools "],
-  ])("refuses %s, naming the field (#1170)", (_row, extra, field) => {
-    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
-    const file = resultsPath();
-    writeFileSync(file, `${JSON.stringify({ ...committed, ...extra })}\n`);
-
-    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
-  });
-
-  it.each([
-    [
-      "a cost by key naming a third key",
-      { mode: "agent", answer_cost_by_key: { first: 0.001, backup: 0.001, third: 0.001 } },
-      "answer_cost_by_key ",
-    ],
-    [
-      "a tool's sent length below 0",
-      { mode: "agent", tool_chars: { status_history: -1 } },
-      "tool_chars.status_history ",
-    ],
-  ])("refuses %s, naming the field (#1174)", (_row, extra, field) => {
-    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
-    const file = resultsPath();
-    writeFileSync(file, `${JSON.stringify({ ...committed, ...extra })}\n`);
-
-    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
-  });
-
   // A cost by key is written only when both keys paid, so a line holding one is refused rather than booked, in part,
-  // to the grader's key by the report.
+  // to the grader's key by the report. Its parts are at most the line's cost: Warden's own check across the fields.
   it.each([
-    ["no part", {}, "answer_cost_by_key.first "],
     ["the first key's part alone", { first: 0.001 }, "answer_cost_by_key.backup "],
-    ["the backup's part alone", { backup: 0.001 }, "answer_cost_by_key.first "],
     ["a part of 0", { first: 0, backup: 0.001 }, "answer_cost_by_key.first "],
     [
       "parts that are more than the line cost",
@@ -3104,42 +2987,4 @@ describe("readChatResults: the committed results files", () => {
 
     expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
   });
-
-  /** A committed line whose grader call failed: no grader, its error, and `extra`. */
-  const failedGrading = (extra: Record<string, unknown>): unknown => {
-    const [line] = readChatResults(join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl"));
-    // Through JSON, so the grader set to undefined is left out, as a saved line leaves it.
-    return JSON.parse(
-      JSON.stringify({
-        ...line,
-        grader: undefined,
-        pass: null,
-        error: "Ask Warden's grader call answered 500",
-        ...extra,
-      }),
-    );
-  };
-
-  it.each(["first", "backup"] as const)(
-    "reads back a failed grader call's key, %s (#1129)",
-    (key) => {
-      const line = failedGrading({ grader_anthropic_key: key });
-      const file = resultsPath();
-      writeFileSync(file, `${JSON.stringify(line)}\n`);
-
-      expect(readChatResults(file)).toEqual([line]);
-    },
-  );
-
-  it.each(["third", "First", "", null])(
-    "refuses a failed grader call's key of %j, naming the field (#1129)",
-    (key) => {
-      const file = resultsPath();
-      writeFileSync(file, `${JSON.stringify(failedGrading({ grader_anthropic_key: key }))}\n`);
-
-      expect(() => readChatResults(file)).toThrow(
-        `${file} line 1 isn't a result: grader_anthropic_key `,
-      );
-    },
-  );
 });

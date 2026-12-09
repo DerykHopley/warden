@@ -226,22 +226,13 @@ describe("POST /api/scans: a Lead starts a Scan (story 2)", () => {
     expect(starter.calls).toEqual([]);
   });
 
-  it.each([
-    ["a body that isn't JSON", "{not json"],
-    ["an unknown module", { module: "audit", assets: [repo()] }],
-    ["no Assets", { module: "guard", assets: [] }],
-    ["101 Assets", { module: "guard", assets: Array.from({ length: 101 }, (_, i) => repo(i)) }],
-    ["a repeated Asset", { module: "guard", assets: [repo(1), repo(2), repo(1)] }],
-    [
-      "an Agent session",
-      { module: "guard", assets: [{ kind: "agent_session", ref: "session-1" }] },
-    ],
-  ])("refuses %s with 400, writing nothing", async (_name, body) => {
+  // StartScanBody's contracts test holds the body's other refusals.
+  it("refuses a body that isn't JSON with 400, writing nothing", async () => {
     const team = await newTeam();
     const starter = fakeStarter();
     const { app } = scanApp({ startScanJob: starter.start });
 
-    const res = await start(app, team, body);
+    const res = await start(app, team, "{not json");
 
     expect(res.status).toBe(400);
     expect(res.body.error).toEqual(expect.any(String));
@@ -458,6 +449,7 @@ describe("POST /api/scans: a Guard Scan names only the Team's Repo Assets (stori
   });
 
   // Postgres can't store a NUL, so Guard's check of the ref was a 500 (#304).
+  // Kept with the not-JSON row: the one server test that the route refuses a body StartScanBody refuses.
   it("refuses an Asset ref holding a NUL with 400 naming it, queuing nothing and starting nothing", async () => {
     const team = await newTeam();
     const starter = fakeStarter();
