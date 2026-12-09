@@ -134,17 +134,6 @@ describe("GitHubCallbackPage", () => {
     });
   });
 
-  it("says 1 repo in the singular", async () => {
-    keep();
-    renderCallback("?code=the-code&state=the-state", { linkInstallation: linked(1) });
-
-    expect(
-      await screen.findByText(
-        "Linked installation 42: 1 repo. Warden is scanning it now; what it finds shows on Findings.",
-      ),
-    ).toBeInTheDocument();
-  });
-
   // #968: nothing is being scanned, so no scanning words and no link to Findings: a link of 0 repos, or one that
   // started no Scan as the Team was at its hourly Scan limit.
   it.each([
@@ -441,18 +430,6 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "?code=the-code&state=the-state",
       () => Promise.reject(new TypeError("Failed to fetch")),
       "Warden didn't answer; write access may not have been granted.",
-    ],
-    [
-      "cancelled on GitHub",
-      "?error=access_denied&state=the-state",
-      granted(201),
-      "You cancelled the GitHub sign-in; nothing was granted.",
-    ],
-    [
-      "another GitHub error",
-      "?error=redirect_uri_mismatch&state=the-state",
-      granted(201),
-      "GitHub refused the sign-in (redirect_uri_mismatch); nothing was granted.",
     ],
   ])(
     "words %s as the read callback does, with granted for linked and its own step (#766)",

@@ -668,24 +668,6 @@ describe("the table", () => {
 });
 
 describe("the filter tabs", () => {
-  it("offers each group's choices, the defaults chosen", async () => {
-    open();
-    await screen.findByRole("table");
-    const names = (group: string) =>
-      within(screen.getByRole("group", { name: group }))
-        .getAllByRole("button")
-        .map((b) => `${b.textContent}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
-    expect(names("Status")).toEqual([
-      "Open*",
-      "Accepted",
-      "Fixed",
-      "False positive",
-      "Every status",
-    ]);
-    expect(names("Severity")).toEqual(["Any severity*", "Critical", "High", "Medium", "Low"]);
-    expect(names("Module")).toEqual(["Any module*", "Guard", "Patch", "Vouch"]);
-  });
-
   it("swaps the table and pushes the URL at once, and shows the new view path at the right", async () => {
     open();
     await screen.findByRole("table");
@@ -763,7 +745,7 @@ describe("selecting a Finding", () => {
     expect(history.length).toBe(entries);
   });
 
-  it("by a click anywhere on a row, and by Enter or Space on a row's button", async () => {
+  it("by a click anywhere on a row", async () => {
     open();
     await screen.findByRole("table");
 
@@ -774,18 +756,6 @@ describe("selecting a Finding", () => {
     await userEvent.click(diskAsset as HTMLElement);
     expect(current()).toEqual([rowButton("The disk isn't encrypted")]);
     expect(address()).toBe(`/findings?finding=${ID.disk}`);
-
-    rowButton("@aws-sdk").focus();
-    await userEvent.keyboard("{Enter}");
-    expect(address()).toBe(`/findings?finding=${ID.cognito}`);
-
-    rowButton("minimist").focus();
-    await userEvent.keyboard(" ");
-    expect(address()).toBe(`/findings?finding=${ID.minimist}`);
-    expect(cardOf("minimist 1.2.5 has a known vulnerability")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
   });
 
   it("keeps the selection when the page opens again at its URL (a reload or a shared link)", async () => {

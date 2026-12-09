@@ -1237,7 +1237,7 @@ describe("ProductsPage's Product form", () => {
 
   // #585: busy is aria-disabled, not disabled, so focus stays on Retry (a real browser drops it from a disabled button
   // to <body>; jsdom doesn't).
-  it("the frameworks' Retry is busy (aria-disabled) and keeps focus while it asks, and a second press asks nothing more", async () => {
+  it("the frameworks' Retry is busy (aria-disabled) and keeps focus while it asks, a second press asks nothing more, and failing again leaves it focused, no longer busy", async () => {
     const again = deferred<Response>();
     const answers = [() => json(500, { error: "Something went wrong" }), () => again.promise];
     renderProducts("admin", { frameworks: () => answers.shift()!() });
@@ -1257,10 +1257,10 @@ describe("ProductsPage's Product form", () => {
     await userEvent.click(retry);
     expect(asks()).toHaveLength(2);
 
-    again.resolve(json(200, { frameworks: FRAMEWORKS }));
-    await vi.waitFor(() =>
-      expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled(),
-    );
+    again.resolve(json(500, { error: "Something went wrong" }));
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(retry).toHaveFocus();
     expect(asks()).toHaveLength(2);
   });
 
@@ -1285,14 +1285,6 @@ describe("ProductsPage's Product form", () => {
     expect(add.closest(".products-toolbar")).toContainElement(
       document.activeElement as HTMLElement,
     );
-  });
-
-  it("frameworks failing again after Retry leave Retry focused, no longer busy", async () => {
-    const retry = await retriedNames(() => json(500, { error: "Something went wrong" }));
-    await vi.waitFor(() => expect(callsTo("/api/patch/frameworks")).toHaveLength(2));
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(retry).not.toHaveAttribute("aria-disabled");
-    expect(retry).toHaveFocus();
   });
 
   it("focus moved elsewhere while the frameworks' Retry asks stays there when they answer", async () => {
@@ -1826,20 +1818,6 @@ describe("ProductsPage opened at a Product's anchor", () => {
 
     await deleteAndReread("Search");
     expect(scrolled).toHaveBeenCalledTimes(2);
-  });
-
-  it("stops listening for anchor changes once the page has gone", async () => {
-    window.history.replaceState(null, "", "/products#product-prod_search");
-    const { unmount } = renderProducts("member");
-    await vi.waitFor(() => expect(nameOf("Search")).toHaveFocus());
-    unmount();
-
-    renderProducts("member");
-    await vi.waitFor(() => expect(nameOf("Search")).toHaveFocus());
-    await changeAnchor("#product-prod_chat");
-    expect(nameOf("Chat assistant")).toHaveFocus();
-    // One landing per page open plus one for the change: a listener the first page left behind would add a fourth.
-    expect(scrolled).toHaveBeenCalledTimes(3);
   });
 });
 

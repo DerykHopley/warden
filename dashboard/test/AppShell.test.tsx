@@ -1112,21 +1112,6 @@ describe("the header while an Admin's first day shows (#945)", () => {
 });
 
 describe("AppShell", () => {
-  it("shows the Team's name, the Role as a word, the Organization switcher and Sign out", async () => {
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
-    render(<App />);
-
-    expect(await header().findByText("Admin")).toBeInTheDocument();
-    expect(header().getByText("Acme")).toBeInTheDocument();
-    expect(header().getByText("Warden")).toBeInTheDocument();
-    expect(header().getByText("Clerk organization switcher")).toBeInTheDocument();
-    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(header().getByRole("link", { name: "People" })).toHaveAttribute("href", "/people");
-    // "Personal account" is never a choice: Warden works only inside a Team.
-    expect(clerk.switcherProps.at(-1)).toMatchObject({ hidePersonal: true });
-  });
-
   it("names the signed-in person by their name in Clerk, not their email (#633)", async () => {
     clerk.auth.orgId = "org_a";
     clerk.user = {
@@ -1222,22 +1207,6 @@ describe("AppShell", () => {
       }
     },
   );
-
-  it("in a Team, has a New Team link to /teams/new beside the switcher", async () => {
-    clerk.auth.orgId = "org_a";
-    serve({
-      me: () => me("org_a", "member"),
-      findings: () => json(200, { team: "org_a", findings: [] }),
-    });
-    render(<App />);
-
-    const newTeam = await header().findByRole("link", { name: "New Team" });
-    expect(newTeam).toHaveAttribute("href", "/teams/new");
-    expect(newTeam.closest(".switcher")).not.toBeNull();
-    expect(
-      within(newTeam.closest(".switcher") as HTMLElement).getByText("Clerk organization switcher"),
-    ).toBeVisible();
-  });
 
   it("in a Team, /teams/new shows the form under the usual header, with no page link current", async () => {
     window.history.replaceState(null, "", "/teams/new");

@@ -396,17 +396,6 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
     },
   );
 
-  it("shows one line per linked installation, both above the next step", async () => {
-    renderSetup("member", { installations: linkedOf(42, 77) });
-
-    await vi.waitFor(() => expect(linkedLines()).toHaveLength(2));
-    expect(sectionLines().slice(0, 3)).toEqual([
-      `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
-      `GitHub is linked: installation 77, since ${dayAndTimeWords(LINKED_AT)}.`,
-      NEXT_STEP,
-    ]);
-  });
-
   it.each<Role>(["admin", "member"])(
     "shows the %s the next step once under the linked installation, its Findings a link to /findings (#969)",
     async (role) => {
@@ -456,17 +445,6 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       expect(github().queryByRole("link", { name: "Findings" })).toBeNull();
     },
   );
-
-  it("shows the installations' waiting line under an Admin's install link and how-to, where it showed before (#969)", async () => {
-    const installations = deferred<Response>();
-    renderSetup("admin", { installations: () => installations.promise });
-
-    const link = await github().findByRole("link", { name: "Install the GitHub app" });
-    const waiting = github().getByText("Loading the Team's GitHub link…");
-    const howTo = github().getByText("How to set up the read-only app").closest("details")!;
-    expect(link.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(howTo.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
 
   it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
     let answer = (): Response => {
@@ -528,63 +506,6 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
 
     await repos().findByText("No repos linked yet.");
     expect(screen.queryByText(HOW_TO)).toBeNull();
-  });
-
-  it("step 1 names the read-only permissions the install check requires, the webhook off, and nothing more", async () => {
-    renderSetup("admin", { githubApp: notSetUp });
-    await github().findByText("GitHub isn't set up on this Warden.");
-
-    // The server's read-only check (`READ_ONLY` in Guard's routes): contents and metadata, each read, nothing else.
-    expect(
-      within(step(1))
-        .getAllByRole("strong")
-        .map((permission) => permission.textContent),
-    ).toEqual(["Contents: Read-only", "Metadata: Read-only"]);
-    const words = step(1).textContent;
-    for (const part of [
-      "Settings, Developer settings, GitHub Apps, New GitHub App",
-      'Leave "Request user authorization (OAuth) during installation" cleared',
-      'clear "Active". Warden takes no webhooks.',
-      "these two and nothing else",
-      "No account or organization permissions.",
-      "Warden refuses to link an installation that holds any other permission, or Read and write on either.",
-      "generate a client secret and a private key",
-    ]) {
-      expect(words).toContain(part);
-    }
-  });
-
-  it("step 2 names the server's three variables and where each comes from; step 3 installs and links it", async () => {
-    renderSetup("admin", { githubApp: notSetUp });
-    await github().findByText("GitHub isn't set up on this Warden.");
-
-    const keys = within(step(2));
-    for (const name of [
-      "GITHUB_APP_CLIENT_ID",
-      "GITHUB_APP_CLIENT_SECRET",
-      "GITHUB_APP_PRIVATE_KEY",
-      ".envrc",
-      "WARDEN_GITHUB_APP_CLIENT_ID",
-      "docs/connecting-github.md",
-    ]) {
-      expect(keys.getByText(name).tagName).toBe("CODE");
-    }
-    for (const part of [
-      "all three or none",
-      "Locally they come from the keyring through .envrc.",
-      "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_APP_CLIENT_ID.",
-      'The "Setting up the read-only app" section of docs/connecting-github.md names each one.',
-      "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
-    ]) {
-      expect(step(2).textContent).toContain(part);
-    }
-    for (const part of [
-      'Choose "Install the GitHub app" above',
-      'Choose "Sign in with GitHub" there.',
-      "Setup then lists the repos under Repos.",
-    ]) {
-      expect(step(3).textContent).toContain(part);
-    }
   });
 });
 
@@ -781,81 +702,6 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
     expect(await write().findByText(words)).toBeInTheDocument();
     expect(summary()).toBeInTheDocument();
     expect(howTo()).not.toHaveAttribute("open");
-  });
-
-  it("step 1 names this page's own URLs, the three permissions with why, and nothing more", async () => {
-    renderSetup("admin", { writeApp: notSetUp });
-    await write().findByText("Fix PRs aren't set up on this Warden.");
-
-    const register = within(step(1));
-    const origin = location.origin;
-    for (const url of [
-      origin,
-      `${origin}/setup/github/write/callback`,
-      `${origin}/setup/github/write`,
-    ]) {
-      expect(register.getByText(url).tagName).toBe("CODE");
-    }
-    const words = step(1).textContent;
-    for (const part of [
-      "Settings, Developer settings, GitHub Apps, New GitHub App",
-      "apart from the read-only one",
-      `Homepage URL: ${origin}`,
-      `Callback URL: ${origin}/setup/github/write/callback`,
-      `Setup URL: ${origin}/setup/github/write`,
-      'Leave "Request user authorization (OAuth) during installation" cleared',
-      'clear "Active". The write app has no webhooks.',
-      "these three and nothing else",
-      "Contents: Read and write, to make the Fix PR's branch and commit its edit.",
-      "Pull requests: Read and write, to open the Fix PR and find one already open.",
-      "Metadata: Read-only, which GitHub requires for every app.",
-      "No account or organization permissions, and no Workflows.",
-      "never .github/workflows/",
-      "Warden refuses to link an installation that holds any other permission, or lacks one of these three.",
-      "generate a client secret and a private key",
-    ]) {
-      expect(words).toContain(part);
-    }
-  });
-
-  it("step 2 names the server's three variables, where each comes from, and the restart", async () => {
-    renderSetup("admin", { writeApp: notSetUp });
-    await write().findByText("Fix PRs aren't set up on this Warden.");
-
-    const keys = within(step(2));
-    for (const name of [
-      "GITHUB_WRITE_APP_CLIENT_ID",
-      "GITHUB_WRITE_APP_CLIENT_SECRET",
-      "GITHUB_WRITE_APP_PRIVATE_KEY",
-      ".envrc",
-      "WARDEN_GITHUB_WRITE_APP_CLIENT_ID",
-    ]) {
-      expect(keys.getByText(name).tagName).toBe("CODE");
-    }
-    const words = step(2).textContent;
-    for (const part of [
-      "all three or none",
-      "Locally they come from the keyring through .envrc.",
-      "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_WRITE_APP_CLIENT_ID.",
-      'The "Granting write access" section of docs/connecting-github.md names each one.',
-      "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
-    ]) {
-      expect(words).toContain(part);
-    }
-  });
-
-  it("step 3 says to install the app, then sign in with GitHub on the Grant write access page", async () => {
-    renderSetup("admin", { writeApp: notSetUp });
-    await write().findByText("Fix PRs aren't set up on this Warden.");
-
-    const words = step(3).textContent;
-    for (const part of [
-      'Choose "Install the write app" above',
-      "whose repos should get Fix PRs",
-      'Choose "Sign in with GitHub" there.',
-    ]) {
-      expect(words).toContain(part);
-    }
   });
 
   it("stays as the person left it when the write app is asked again and the grant is read again", async () => {

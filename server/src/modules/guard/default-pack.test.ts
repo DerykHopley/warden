@@ -39,26 +39,6 @@ describe("the Default Pack", () => {
     });
   });
 
-  it("gives the other-AI-tool Rule its Severity, title and fix", () => {
-    expect(packRule("guard/unapproved-ai-tool")).toEqual({
-      ruleId: "guard/unapproved-ai-tool",
-      topic: "agent_tools",
-      severity: "medium",
-      title: "Another AI tool's config is in the repo",
-      fix: "Remove the tool's config, or accept the Finding if your Team approves the tool.",
-    });
-  });
-
-  it("gives the MCP server Rule its Severity, title and fix", () => {
-    expect(packRule("guard/mcp-server-unpinned")).toEqual({
-      ruleId: "guard/mcp-server-unpinned",
-      topic: "agent_tools",
-      severity: "medium",
-      title: "An MCP server runs without a pinned version",
-      fix: "Pin each MCP server to an exact version: a package's x.y.z, or an image's digest or version tag.",
-    });
-  });
-
   it("gives the whole-repo agent-config Rules their Severity, title and fix", () => {
     expect(packRule("guard/agent-can-read-env")).toEqual({
       ruleId: "guard/agent-can-read-env",

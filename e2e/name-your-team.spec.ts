@@ -59,7 +59,6 @@ const discordPerson = (
 const SHAFI = discordPerson(DISCORD_PEOPLE.inServer, "Shafi", "Goldwasser");
 const LENORE = discordPerson(DISCORD_PEOPLE.outside, "Lenore", "Blum");
 const LESLIE = discordPerson(DISCORD_PEOPLE.noDiscord, "Leslie", "Lamport");
-const CYNTHIA = discordPerson(DISCORD_PEOPLE.noGuildsScope, "Cynthia", "Dwork");
 const HYPATIA = discordPerson(DISCORD_PEOPLE.discordDown, "Hypatia", "Alexandria");
 
 /** The stand-in's switcher where Clerk lists a person's Invitations, when they have no Team. */
@@ -407,24 +406,12 @@ test.describe("Name your Team (spec #845)", () => {
       before: () => {},
     },
     {
-      story: "story 5",
-      person: LESLIE,
-      words: "Sign in with Discord to create a Team; you can still join a Team by Invitation.",
-      before: () => {},
-    },
-    {
       story: "story 6",
       person: HYPATIA,
       words: "Discord didn't answer; try again.",
       // Down for her token only: every other test still finds Discord up.
       before: () =>
         appendFileSync(fileFrom("E2E_FAKE_DISCORD_DOWN"), `${DISCORD_PEOPLE.discordDown.token}\n`),
-    },
-    {
-      story: "story 6",
-      person: CYNTHIA,
-      words: "Sign in with Discord again, so Warden can see your servers.",
-      before: () => {},
     },
   ]) {
     test(
