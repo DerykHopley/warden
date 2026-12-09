@@ -628,45 +628,50 @@ export function MePage({
           )}
         </div>
       )}
-      {/* An Admin's started modules: under Show your first day again once it's hidden (#945, #1358), or under the path's
-          You're set up once it's done (#1391). */}
-      {modules.length > 0 && <YourModules cards={modules} />}
-      {shown !== null && (
-        // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
-        <YourSessions
-          key={shown.link?.pseudonym ?? ""}
-          getToken={getToken}
-          team={me.team}
-          onSessionEnded={onSessionEnded}
-          panel={panel}
-          firstDayShown={!shown.firstDay.dismissed}
-          hasLaptopProfile={shown.hasLaptopProfile}
-          admin={me.role === "admin"}
-          hasOwnDevice={ownLaptop.hasDevice}
-          onAnswered={onSessionsAnswered}
-        />
-      )}
-      {(adminLinkStep || adminConnect !== null) && (
-        // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
-        // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
-        // profile the Connect step takes the form's place (#910). The Connect step shows here whenever they have a
-        // profile, the first-day path shown or not and linked or not, as Guard's laptop step links to it (#1214).
-        <section className="card admin-link">
-          {adminLinkStep && (
-            <LinkStep
-              getToken={getToken}
-              team={me.team}
-              onSessionEnded={onSessionEnded}
-              refreshMe={refreshMe}
-              stillIn={stillIn}
-              onLinked={onLinked}
-              onHasLaptopProfile={readAgainForProfile}
-              link={shown.link}
-            />
-          )}
-          {adminConnect !== null && <ConnectStep team={adminConnect} headingRef={connectRef} />}
-        </section>
-      )}
+      {/* The sections under the path take its right-hand column while the first day shows, from the page's read on, so
+          they don't move sideways when the path's start answers (#1413). Layout only: they stay sections of their own
+          after "Your first day". Always this div, so hiding the first day doesn't mount them anew. */}
+      <div className={firstDayShown ? "path-under" : undefined}>
+        {/* An Admin's started modules: under Show your first day again once it's hidden (#945, #1358), or under the
+            path's You're set up once it's done (#1391). */}
+        {modules.length > 0 && <YourModules cards={modules} />}
+        {shown !== null && (
+          // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
+          <YourSessions
+            key={shown.link?.pseudonym ?? ""}
+            getToken={getToken}
+            team={me.team}
+            onSessionEnded={onSessionEnded}
+            panel={panel}
+            firstDayShown={!shown.firstDay.dismissed}
+            hasLaptopProfile={shown.hasLaptopProfile}
+            admin={me.role === "admin"}
+            hasOwnDevice={ownLaptop.hasDevice}
+            onAnswered={onSessionsAnswered}
+          />
+        )}
+        {(adminLinkStep || adminConnect !== null) && (
+          // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
+          // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
+          // profile the Connect step takes the form's place (#910). The Connect step shows here whenever they have a
+          // profile, the first-day path shown or not and linked or not, as Guard's laptop step links to it (#1214).
+          <section className="card admin-link">
+            {adminLinkStep && (
+              <LinkStep
+                getToken={getToken}
+                team={me.team}
+                onSessionEnded={onSessionEnded}
+                refreshMe={refreshMe}
+                stillIn={stillIn}
+                onLinked={onLinked}
+                onHasLaptopProfile={readAgainForProfile}
+                link={shown.link}
+              />
+            )}
+            {adminConnect !== null && <ConnectStep team={adminConnect} headingRef={connectRef} />}
+          </section>
+        )}
+      </div>
     </>
   );
 }

@@ -3433,9 +3433,20 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   align-items: start;
 }
 
+/* The sections Me shows under the path while the first day shows (Your modules, Your sessions, an Admin's Connect
+   card, #1413): as wide as the path, and from 760px in its right-hand column, their left edge at the step card's (the
+   column's 240px and the 24px gap). Under 760px, where the column stacks above the card, they start where it does. */
+.path-under {
+  max-width: 960px;
+}
+
 @media (min-width: 760px) {
   .path-body {
     grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .path-under {
+    padding-left: calc(240px + 24px);
   }
 }
 
