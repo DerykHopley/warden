@@ -450,7 +450,8 @@ const SETUP_PAGES: { path: string; ready: (page: Page) => Locator }[] = [
 ];
 
 for (const { path, ready } of SETUP_PAGES) {
-  for (const width of PHONE_AND_WIDE) {
+  // Every width: each run checks focus rings, and every focus test stays (#1412).
+  for (const width of WIDTHS) {
     test(
       `${path} at ${width}px: nothing scrolls sideways, and its links and buttons are 44px targets with a focus ring`,
       SIGNS_IN_ITSELF,

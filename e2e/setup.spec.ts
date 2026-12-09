@@ -638,8 +638,8 @@ test.describe("Catalogues", () => {
     await expect(catalogues(page).getByRole("button")).toHaveCount(0);
   });
 
-  // Setup has no 1100px rule: one width under 640px and one from it (#1412).
-  for (const width of [390, 1024]) {
+  // Every width: each run checks focus rings, and every focus test stays (#1412).
+  for (const width of [390, 1024, 1600]) {
     test(`at ${width}px, an Admin's Catalogue section, off and on, scrolls nothing sideways, with 44px targets and rings (#379)`, async ({
       page,
       signIn,

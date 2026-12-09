@@ -231,24 +231,21 @@ for (const width of WIDTHS) {
     });
   }
 
-  // One width per layout mode: full screen at 390px, floating at 1024px; the panel floats the same way at 1600px, where
-  // the no-write-grant test below still checks a target and its ring (#1412).
-  if (width !== 1600) {
-    test(`at ${width}px, the Fix PR link and its button are 44px targets with a focus ring, and nothing scrolls sideways`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      const fixPr = await openFixPrSection(page);
-      const targets = [
-        fixPr.getByRole("link", { name: /^Fix PR #\d+$/ }),
-        fixPr.getByRole("button", { name: "Open a Fix PR" }),
-      ];
-      await expect(targets[0]!).toBeVisible();
-      await expectNoSidewaysScroll(page);
-      await expectTargets(targets);
-      await expectRings(page, targets);
-    });
-  }
+  // Every width: the test checks focus rings, and every focus test stays (#1412).
+  test(`at ${width}px, the Fix PR link and its button are 44px targets with a focus ring, and nothing scrolls sideways`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const fixPr = await openFixPrSection(page);
+    const targets = [
+      fixPr.getByRole("link", { name: /^Fix PR #\d+$/ }),
+      fixPr.getByRole("button", { name: "Open a Fix PR" }),
+    ];
+    await expect(targets[0]!).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await expectTargets(targets);
+    await expectRings(page, targets);
+  });
 
   // Dahlia holds a write grant, so the grants' read answers none here: the Admin's card then links to Setup (#1326).
   test(
