@@ -112,6 +112,7 @@ describe("dailyJudgeJobStarterFor: the daily Job's Judge run starter, from its e
   it.each([
     ["unset", {}],
     ["empty, as .envrc exports a missing one", { WARDEN_SCAN_JOB: "" }],
+    ["whitespace only, which counts as unset (#1123)", { WARDEN_SCAN_JOB: " " }],
   ])(
     "runs the Job as a child process off Cloud Run with WARDEN_SCAN_JOB %s",
     async (_name, env) => {

@@ -237,6 +237,9 @@ jobs:
         env:
           # On a miss, the script downloads the archive and copies it here only once it matches the pinned SHA-256.
           GUARD_LOCAL_LAST_RELEASE_CACHE: ${{ runner.temp }}/guard-local-last-release
+          # A cached archive that fails the check falls back to a download, and the warning names this key and
+          # `gh cache delete <key>`, as a key is never overwritten (#1368).
+          GUARD_LOCAL_LAST_RELEASE_CACHE_KEY: ${{ steps.last-release-cache.outputs.cache-primary-key }}
         run: scripts/container-test.sh
       - name: Save the last release's archive to the cache
         # On a miss, even when the container tests failed after the archive passed its check: the next run needn't
