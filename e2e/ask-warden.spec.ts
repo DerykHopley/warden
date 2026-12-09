@@ -95,7 +95,7 @@ async function pinnedAt1400(page: Page) {
 // The starting state by width: closed at 1024px (the floating test) and at 1400px (pinnedAt1400) opens from the
 // button; pinned at 1700px is story 9's. Each width's rule is panel.test.ts's.
 
-test("opened at 1024px, the panel floats over the page below the header; Esc closes it and puts focus back on its button", async ({
+test("opened at 1024px, the panel floats over the page beside the sidebar; Esc closes it and puts focus back on its button", async ({
   page,
 }) => {
   await openAt(page, 1024);
@@ -108,9 +108,11 @@ test("opened at 1024px, the panel floats over the page below the header; Esc clo
   // Over the page: the page keeps its width, and the panel overlaps its right side.
   expect(main.x + main.width).toBeGreaterThan(box.x);
   expect(await panel(page).evaluate((el) => getComputedStyle(el).position)).toBe("fixed");
-  // Below the header: Sign out is still the element under its own centre, and takes a click.
-  const header = (await page.getByRole("banner").boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+  // Beside the sidebar (spec #1448, story 3): 16px below the window's top, right of the sidebar, and Sign out is still
+  // the element under its own centre, and takes a click.
+  const sidebar = (await page.getByRole("banner").boundingBox())!;
+  expect(box.y).toBe(16);
+  expect(box.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
   expect(await isOnTop(page.getByRole("button", { name: "Sign out" }))).toBe(true);
 
   await page.keyboard.press("Escape");

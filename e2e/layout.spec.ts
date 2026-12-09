@@ -357,7 +357,8 @@ test("at 1100px with the panel pinned 680px wide, nothing scrolls sideways and t
   await openAt(page, 1100, "light");
   await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
   await expectNoSidewaysScroll(page);
-  // A 420px column is a phone's: the cards stack, and the table drops its Asset column.
+  // A 172px column (1100px less the 248px sidebar and the 680px panel) is a phone's: the cards stack, and the table
+  // drops its Asset column.
   const boxes = await cardBoxes(page);
   expect(new Set(boxes.map((b) => b.top)).size).toBe(5);
   expect(await visibleColumns(page)).toEqual(["Severity", "Finding", "Status"]);
@@ -414,7 +415,7 @@ test("at 1024px: the cards wrap two or three to a row, and the table shows all f
   expect(await visibleColumns(page)).toEqual(["Severity", "Finding", "Asset", "Status"]);
 });
 
-test("at 1600px: five cards sit in one row, and the content stays within 1480px, centred", async ({
+test("at 1600px: five cards sit in one row, and the content stays within 1480px, centred between the sidebar and the window's right edge", async ({
   page,
 }) => {
   await openAt(page, 1600, "light");
@@ -422,8 +423,44 @@ test("at 1600px: five cards sit in one row, and the content stays within 1480px,
   expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
   const main = await page.locator("main.page").boundingBox();
   expect(main!.width).toBeLessThanOrEqual(1480);
+  const sidebar = await page.getByRole("banner").boundingBox();
+  const left = main!.x - (sidebar!.x + sidebar!.width);
   const right = 1600 - (main!.x + main!.width);
-  expect(Math.abs(main!.x - right)).toBeLessThanOrEqual(1);
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+});
+
+// Story 3 of spec #1448: from 900px the header is a left sidebar, the brand above the Pages list, its links one per
+// line, each with an icon; under 900px it stays the top bar above the page, with no icons.
+test("at 1024px the Pages list is a sidebar left of the page, the current page marked; at 390px the header is the top bar above it", async ({
+  page,
+}) => {
+  await openAt(page, 1024, "light");
+  const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
+  const main = (await page.locator("main.page").boundingBox())!;
+  const nav = (await pages.boundingBox())!;
+  const brand = (await page.locator(".brand").boundingBox())!;
+  expect(nav.x + nav.width).toBeLessThanOrEqual(main.x);
+  expect(brand.y + brand.height).toBeLessThanOrEqual(nav.y);
+  const links = await pages
+    .getByRole("link")
+    .evaluateAll((all) => all.map((a) => a.getBoundingClientRect()));
+  expect(links).toHaveLength(6);
+  expect(new Set(links.map((box) => Math.round(box.left))).size).toBe(1);
+  expect(new Set(links.map((box) => Math.round(box.top))).size).toBe(6);
+  await expect(pages.getByRole("link", { name: "Findings", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(pages.locator(".page-icon")).toHaveCount(6);
+  for (const icon of await pages.locator(".page-icon").all()) await expect(icon).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  const header = (await page.getByRole("banner").boundingBox())!;
+  const phoneMain = (await page.locator("main.page").boundingBox())!;
+  expect(header.y + header.height).toBeLessThanOrEqual(phoneMain.y);
+  expect(header.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+  for (const icon of await pages.locator(".page-icon").all()) await expect(icon).toBeHidden();
 });
 
 // Setup and its GitHub pages, the read app's and the write app's (#224, story 5), as an Admin sees them: both apps'

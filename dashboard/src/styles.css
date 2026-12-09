@@ -365,9 +365,12 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
     linear-gradient(var(--fg) 0 0) no-clip;
 }
 
-/* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its
-   content lines up with the page's 1480px column and wraps onto a second line on a phone. */
+/* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Under
+   900px it's a top bar whose content lines up with the page's 1480px column and wraps onto a second line on a phone;
+   from 900px it's the left sidebar (the block after these rules). --side-pad is its content's side padding, which the
+   sidebar's current-page bar reaches across to sit at the sidebar's right edge. */
 .app-header {
+  --side-pad: 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -379,13 +382,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 8px 16px;
   max-width: 1480px;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 8px var(--side-pad);
 }
 
+/* Warden, after the landing page's shield with a tick (ShieldMark), in ink at every width. */
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+.brand .shield-mark {
+  flex: none;
 }
 
 .team {
@@ -473,6 +484,153 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
+}
+
+/* The sidebar's "Pages" and "Teams" labels and its page icons show only in the sidebar, from 900px. */
+.side-label,
+.page-icon {
+  display: none;
+}
+
+/* From 900px wide the header is a fixed left sidebar, the window's full height (spec #1448, story 3; docs/design.md,
+   Components, App header). A window query, not the column's container query: the sidebar decides the column's width.
+   Top to bottom, in the markup's order: Warden, the Team box, "Pages" and a link per line with its icon, "Teams" with
+   the switcher and New Team, then the person and Sign out at its foot under a rule. The column starts right of it, so
+   the pages' container queries follow the width it leaves, and the page centres in that space. It scrolls on its own
+   when the window is too short for it, so Sign out is always reachable. The floating Ask Warden panel's own 900px
+   block (by `.ask-warden.floating`) keeps it clear of the sidebar. */
+html {
+  /* The sidebar's width, declared outside both 900px blocks so each reads the one value. */
+  --side-width: 248px;
+}
+
+@media (min-width: 900px) {
+  .app-column {
+    padding-left: var(--side-width);
+  }
+
+  .app-header {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 10;
+    width: var(--side-width);
+    overflow: hidden auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+
+  .app-header-inner {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    min-height: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 22px var(--side-pad) 16px;
+  }
+
+  .brand {
+    padding: 0 6px 18px;
+  }
+
+  /* The Team as a hairline box on the sidebar's own --surface: its name shortens with an ellipsis before the Role pill
+     would (its title the whole name), so a long one never pushes the sidebar sideways. */
+  .team {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+
+  .team-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .role {
+    flex: none;
+  }
+
+  .header-end {
+    flex: 1 0 auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+    margin-left: 0;
+  }
+
+  .side-label {
+    display: block;
+    padding: 0 10px 8px;
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .page-links {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+
+  .page-links a,
+  .new-team {
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 10px;
+  }
+
+  .page-links a {
+    position: relative;
+  }
+
+  .page-icon {
+    display: block;
+    flex: none;
+  }
+
+  /* The current page: the --chip fill and a 2px bronze bar at the sidebar's right edge (past the link's right by the
+     sidebar's --side-pad), so it's told by more than colour; its text stays --accent. */
+  .page-links a[aria-current="page"] {
+    background: var(--chip);
+    text-decoration: none;
+  }
+
+  .page-links a[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    right: calc(-1 * var(--side-pad));
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--gold);
+  }
+
+  .switcher {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 2px;
+    margin-top: 18px;
+  }
+
+  .person {
+    margin-top: auto;
+    padding: 14px 10px 4px;
+    border-top: 1px solid var(--line);
+    font-size: 0.9rem;
+  }
+
+  .header-end > button {
+    width: 100%;
+  }
 }
 
 /* People: one row per person. Under 640px a row shows the name and Role only. */
@@ -2597,18 +2755,30 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
 }
 
-/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. */
+/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. It sits
+   --panel-inset in from the window's edges (and below the header). */
 .ask-warden.floating {
+  --panel-inset: 16px;
   position: fixed;
-  top: calc(var(--header-height, 61px) + 16px);
-  right: 16px;
-  bottom: 16px;
+  top: calc(var(--header-height, 61px) + var(--panel-inset));
+  right: var(--panel-inset);
+  bottom: var(--panel-inset);
   z-index: 20;
-  width: min(var(--panel-width), calc(100vw - 32px));
+  width: min(var(--panel-width), calc(100vw - 2 * var(--panel-inset)));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   animation: panel-slide-in 150ms ease-out;
+}
+
+/* From 900px the header is the sidebar beside the panel, not above it (the sidebar's 900px block, by `.app-header`):
+   the panel starts its inset below the window's top, and never reaches over the sidebar, so every sidebar control
+   stays uncovered. */
+@media (min-width: 900px) {
+  .ask-warden.floating {
+    top: var(--panel-inset);
+    width: min(var(--panel-width), calc(100vw - var(--side-width) - 2 * var(--panel-inset)));
+  }
 }
 
 .ask-warden.pinned {
