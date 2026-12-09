@@ -1,5 +1,5 @@
-// The Default Pack as data (Guard spec, story 3): the Rules a Guard Scan checks, each with its Severity, title and fix,
-// and the Rules Guard's scanner says it covers.
+// The Default Pack as data (Guard spec, story 3): the Rules a Guard Scan checks, each with its topic, the agent
+// permission Rules' Severity, title and fix, and the Rules Guard's scanner says it covers.
 import { DEMO_OBSERVATIONS, demoRuns } from "@warden/contracts/demo";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../log.ts";
@@ -36,26 +36,6 @@ describe("the Default Pack", () => {
       "guard/no-runtime-guard": "agent_permissions",
       "guard/mcp-server-unpinned": "agent_tools",
       "guard/unapproved-ai-tool": "agent_tools",
-    });
-  });
-
-  it("gives the other-AI-tool Rule its Severity, title and fix", () => {
-    expect(packRule("guard/unapproved-ai-tool")).toEqual({
-      ruleId: "guard/unapproved-ai-tool",
-      topic: "agent_tools",
-      severity: "medium",
-      title: "Another AI tool's config is in the repo",
-      fix: "Remove the tool's config, or accept the Finding if your Team approves the tool.",
-    });
-  });
-
-  it("gives the MCP server Rule its Severity, title and fix", () => {
-    expect(packRule("guard/mcp-server-unpinned")).toEqual({
-      ruleId: "guard/mcp-server-unpinned",
-      topic: "agent_tools",
-      severity: "medium",
-      title: "An MCP server runs without a pinned version",
-      fix: "Pin each MCP server to an exact version: a package's x.y.z, or an image's digest or version tag.",
     });
   });
 

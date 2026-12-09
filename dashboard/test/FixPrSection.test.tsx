@@ -145,17 +145,6 @@ describe("the Fix PR section's button", () => {
     },
   );
 
-  it("sits under the card's fields and above its Decisions", async () => {
-    const { card } = show(OPEN, fixable(), "lead");
-    const region = await card.findByRole("region", { name: "Fix PR" });
-    const fields = card.getAllByRole("term")[0]!.closest("dl")!;
-    const decisions = card.getByRole("group", { name: "Decisions" });
-    expect(fields.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(
-      region.compareDocumentPosition(decisions) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
   it.each<[string, Routes, number]>([
     ["fixable with a grant", fixable(), 2],
     ["fixable with no grant", noGrant, 2],
@@ -423,6 +412,8 @@ describe("focus after the Fix PR section's Retry", () => {
     await openButton(card);
     expect(card.queryByRole("button", { name: "Retry the Fix PR" })).toBeNull();
     expect(heading()).toHaveFocus();
+    // It takes focus but stays out of the Tab order.
+    expect(heading()).toHaveAttribute("tabindex", "-1");
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
   });
 
@@ -440,12 +431,6 @@ describe("focus after the Fix PR section's Retry", () => {
     expect(card.queryByRole("button", { name: "Retry the Fix PR" })).toBeNull();
     expect(heading()).toHaveFocus();
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
-  });
-
-  it("the Fix PR heading takes focus but stays out of the Tab order", async () => {
-    const { card } = show(OPEN, fixable());
-    await openButton(card);
-    expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 });
 

@@ -10,7 +10,8 @@
 // follows step 1's Scan now to Setup and starts one (story 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
 // A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). Last, the
-// sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413).
+// sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413),
+// and Your sessions doesn't move when an Admin's Your modules arrives above it (#1399).
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import type {
@@ -25,6 +26,7 @@ import { createLogger } from "../server/src/log.ts";
 import { createAgentSessions } from "../server/src/modules/guard/agent-sessions.ts";
 import { createWithTeam } from "../server/src/with-team.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import {
   ADA,
   e2eDatabase,
@@ -919,3 +921,52 @@ test("while the path's start read is held, Your sessions already sits in the ste
   ).toBeLessThanOrEqual(1);
   await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, 1600);
 });
+
+// #1399: an Admin's Your modules lands above Your sessions once its read answers, so the sections under it wait for
+// that read, at most the page's bound (READ_WAIT_MS, 1 s), and nothing moves when it lands. GET /api/overview, the read
+// both cases share, is held OVERVIEW_DELAY_MS, well under the bound, then answered by the e2e server. Ada's path is
+// done (answered in the browser, as story 12's), or her stored first day is hidden (the global setup). Your sessions'
+// heading top is recorded in the page the moment it first shows under her path's card, or under Show your first day
+// again (`recordFirstTop`). For the done path, the page's read answers before the path's start, the order that moved
+// it (#1399 verify): the start is held until the page has rendered its read (Your sessions is in the page, hidden or
+// not), so until then the page can't know her path is done and Your modules will show under it. Recorded from the
+// first DOM change, not under the path's card, so Your sessions showing under "Loading your page…" counts as a move.
+const OVERVIEW_DELAY_MS = 300;
+
+for (const { who, open, under } of [
+  {
+    who: "whose path is done",
+    open: async (page: Page) => {
+      await page.route("**/api/me/first-day/start", async (route) => {
+        await page.locator(".your-sessions").waitFor({ state: "attached" });
+        await route.fulfill({
+          json: { ...ADMIN_STEP_4, invited: true } satisfies FirstDayStartBody,
+        });
+      });
+      await showFirstDay(page);
+    },
+    under: undefined,
+  },
+  { who: "whose first day is hidden", open: async () => {}, under: ".first-day-again" },
+]) {
+  test(`for an Admin ${who}, Your sessions doesn't move when Your modules arrives inside the wait (#1399)`, async ({
+    page,
+    signIn,
+  }) => {
+    await open(page);
+    await signIn(ADA);
+    await page.route("**/api/overview", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, OVERVIEW_DELAY_MS));
+      await route.continue();
+    });
+    await recordFirstTop(page, "Your sessions", under);
+    await page.goto("/me");
+
+    const modules = page.getByRole("region", { name: "Your modules" });
+    await expect(modules.getByRole("heading", { level: 3 }).first()).toBeVisible();
+    const { heading } = yourSessions(page);
+    await expect(heading).toBeVisible();
+
+    await expectAtFirstTop(heading, { read: "GET /api/overview", ms: OVERVIEW_DELAY_MS });
+  });
+}

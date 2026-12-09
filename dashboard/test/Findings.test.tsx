@@ -7,11 +7,13 @@ import userEvent from "@testing-library/user-event";
 import type { Finding, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { READ_WAIT_MS } from "../src/bounded-wait.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
-import { COVERAGE_WAIT_MS, FindingsPage } from "../src/Findings.tsx";
+import { FindingsPage } from "../src/Findings.tsx";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
+import { answersRead } from "./fake-timeouts.ts";
 import { demoFindings, finding, ID, PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -78,14 +80,6 @@ const current = () =>
   screen.queryAllByRole("button").filter((b) => b.getAttribute("aria-current") === "true");
 /** Waits long enough for an answer the page asked for to be read and rendered, or for a call it made to be seen. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-/**
- * As `settle`, under fake timeouts: lets the answers already given be read and rendered without moving the fake clock,
- * by waiting on a few turns of the real event loop (`setImmediate` isn't faked).
- */
-const answersRead = () =>
-  act(async () => {
-    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
-  });
 /** Fakes only the timeouts for the rest of the test, so the reads still answer at once and the test moves the clock. */
 function fakeTimeouts() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -249,12 +243,12 @@ describe("the Scan now line (#342)", () => {
   );
 
   it("with Findings, shows the table and summary but no Scan now while the repos haven't answered", async () => {
-    // The page waits for the repos at most COVERAGE_WAIT_MS (#1297): the clock is moved past it, not waited out.
+    // The page waits for the repos at most READ_WAIT_MS (#1297): the clock is moved past it, not waited out.
     fakeTimeouts();
     const held = deferred<Response>();
     open("/findings", demoFindings, { repos: () => held.promise }, "admin");
     await answersRead();
-    await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+    await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
 
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
@@ -373,7 +367,7 @@ describe("the repos line and the page's wait (#1297)", () => {
       const held = deferred<Response>();
       open("/findings", [...list], { repos: () => held.promise }, role);
       await answersRead();
-      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
 
       expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
       expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
@@ -483,7 +477,7 @@ describe("What Warden checked (spec #1275, story 10)", () => {
     ).toBeTruthy();
   });
 
-  // The page waits for the coverage read at most COVERAGE_WAIT_MS after the list answers (#1293): only the timeouts are
+  // The page waits for the coverage read at most READ_WAIT_MS after the list answers (#1293): only the timeouts are
   // fake, so the reads' answers still arrive at once, and the wait moves only when the test moves it.
   describe("a coverage read slower than the wait (#1293)", () => {
     beforeEach(fakeTimeouts);
@@ -494,7 +488,7 @@ describe("What Warden checked (spec #1275, story 10)", () => {
       expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
       expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
 
-      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
 
       expectRestOfPage();
       expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
@@ -507,7 +501,7 @@ describe("What Warden checked (spec #1275, story 10)", () => {
       const late = deferred<Response>();
       open("/findings", demoFindings, { guardCoverage: () => late.promise });
       await answersRead();
-      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
       const startHere = screen.getByRole("heading", { level: 2, name: "Start here" });
 
       late.resolve(coverage(DEMO_SCAN)());
@@ -763,7 +757,7 @@ describe("selecting a Finding", () => {
     expect(history.length).toBe(entries);
   });
 
-  it("by a click anywhere on a row, and by Enter or Space on a row's button", async () => {
+  it("by a click anywhere on a row", async () => {
     open();
     await screen.findByRole("table");
 
@@ -774,18 +768,8 @@ describe("selecting a Finding", () => {
     await userEvent.click(diskAsset as HTMLElement);
     expect(current()).toEqual([rowButton("The disk isn't encrypted")]);
     expect(address()).toBe(`/findings?finding=${ID.disk}`);
-
-    rowButton("@aws-sdk").focus();
-    await userEvent.keyboard("{Enter}");
-    expect(address()).toBe(`/findings?finding=${ID.cognito}`);
-
-    rowButton("minimist").focus();
-    await userEvent.keyboard(" ");
-    expect(address()).toBe(`/findings?finding=${ID.minimist}`);
-    expect(cardOf("minimist 1.2.5 has a known vulnerability")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    // A real <button>, so Enter and Space on it are the browser's.
+    expect(rowButton("The disk isn't encrypted").tagName).toBe("BUTTON");
   });
 
   it("keeps the selection when the page opens again at its URL (a reload or a shared link)", async () => {
@@ -833,7 +817,7 @@ describe("a link that names a Finding", () => {
       guardCoverage: coverageNeverAnswers,
     });
     await answersRead();
-    await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+    await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS));
 
     expect(current()).toEqual([
       cardOf("lodash 4.17.20 has a known vulnerability"),
