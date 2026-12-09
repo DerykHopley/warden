@@ -183,7 +183,7 @@ export function SignedOutLanding() {
           </section>
         </section>
         <section className="landing-totals" aria-label="Warden so far">
-          <dl>
+          <dl className="ruled-cells">
             {LANDING_TOTALS.stats.map(({ name, value }) => (
               <div key={name}>
                 <dt>{name}</dt>

@@ -434,7 +434,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 /* The small label (docs/design.md, Components, Small label; spec #1448, story 5): the sidebar's "Pages" and "Teams",
    the page links and New Team at every width, the table headers, the form field labels, the group legends over them,
-   Start here's eyebrow and What Warden checked's cell names, in small uppercase Source Serif 4, never monospace. Only
+   Start here's eyebrow, What Warden checked's cell names, and on the signed-out pages the landing page's module links
+   and totals' names and the install cards' terms (#1489), in small uppercase Source Serif 4, never monospace. Only
    the case on screen changes: the markup's words and accessible names stay as written. Each rule below that names one
    of these sets its colour, never its type, but for a group legend's weight (`.group-label`, #1461). Its line is a
    whole 17px (1.0625rem), not the body's 1.5 (0.72rem's 17.28px): a field label's line sits above the field's 44px
@@ -448,7 +449,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field-label,
 .group-label,
 .eyebrow,
-.checked-totals dt {
+.checked-totals dt,
+.landing-modules a,
+.landing-totals dt,
+.install-card dt {
   font-family: var(--font-body);
   font-size: 0.72rem;
   line-height: 1.0625rem;
@@ -1195,10 +1199,10 @@ html {
   margin: 0;
 }
 
+/* Each term a Small label (above) in --muted. */
 .install-card dt {
   margin-top: 12px;
   color: var(--muted);
-  font-weight: 600;
 }
 
 .install-card dt:first-child {
@@ -1248,6 +1252,26 @@ html {
   margin: 8px 0 0;
 }
 
+/* Ruled cells (spec #1448, story 11, #1489): the landing page's totals strip and What Warden checked's cells, a `dl`
+   of cells each centred, two a row, a 1px --line rule between neighbouring cells and none on the outer edges. Each cell
+   carries a rule on its top and its left, pulled 1px out over its neighbour's edge, and the list clips the ones on its
+   own top and left edges; so the rules don't depend on how many sit in a row, and each block's four-a-row switch (its
+   own breakpoint: the window's for the landing page, the app column's for What Warden checked) sets only the columns.
+   Each block keeps its own padding, figure, and the landing page's outer top and bottom rules. */
+.ruled-cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+}
+
+.ruled-cells > div {
+  margin: -1px 0 0 -1px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  text-align: center;
+}
+
 /* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
    mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
    second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
@@ -1286,7 +1310,8 @@ html {
   border-top: 1px solid var(--line);
 }
 
-/* 45px, the fractional-y target (docs/design.md, Accessibility floor; #1309). */
+/* Each a Small label (above) in --muted, --fg on hover. 45px, the fractional-y target (docs/design.md, Accessibility
+   floor; #1309). */
 .landing-modules a {
   display: inline-flex;
   align-items: center;
@@ -1294,10 +1319,6 @@ html {
   padding: 0 16px;
   border-left: 1px solid var(--line);
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   text-decoration: none;
 }
 
@@ -1400,7 +1421,7 @@ html {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 0.75rem;
 }
 
@@ -1508,52 +1529,25 @@ html {
   }
 }
 
+/* The totals strip: ruled cells (above) between the strip's own top and bottom rules, four a row from 640px of the
+   window (the page sits outside the app column), each name a Small label in --muted over its figure. */
 .landing-totals dl {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
 
 .landing-totals dl > div {
   padding: 36px 16px;
-  border-left: 1px solid var(--line);
-  text-align: center;
-}
-
-.landing-totals dl > div:nth-child(odd) {
-  border-left: 0;
-}
-
-.landing-totals dl > div:nth-child(n + 3) {
-  border-top: 1px solid var(--line);
 }
 
 @media (min-width: 640px) {
   .landing-totals dl {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-
-  .landing-totals dl > div:nth-child(odd) {
-    border-left: 1px solid var(--line);
-  }
-
-  .landing-totals dl > div:first-child {
-    border-left: 0;
-  }
-
-  .landing-totals dl > div:nth-child(n + 3) {
-    border-top: 0;
-  }
 }
 
 .landing-totals dt {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .landing-totals dd {
@@ -1566,7 +1560,7 @@ html {
   margin: 0;
   padding: 16px;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 0.6875rem;
   text-align: center;
 }
@@ -1691,46 +1685,19 @@ html {
   border-bottom: 1px solid var(--line);
 }
 
-.checked-totals {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
-}
-
-/* Each cell a column with its figure at the bottom, so the four figures share a line even where a name wraps (just
-   past 640px, "Found something" takes two lines). */
+/* The cells are ruled cells (`.ruled-cells`, by the landing page's), four a row from 640px of the page's column. Each
+   cell a column with its figure at the bottom, so the four figures share a line even where a name wraps (just past
+   640px, "Found something" takes two lines). */
 .checked-totals > div {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 22px 16px;
-  border-left: 1px solid var(--line);
-  text-align: center;
-}
-
-.checked-totals > div:nth-child(odd) {
-  border-left: 0;
-}
-
-.checked-totals > div:nth-child(n + 3) {
-  border-top: 1px solid var(--line);
 }
 
 @container app-column (min-width: 640px) {
   .checked-totals {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .checked-totals > div:nth-child(odd) {
-    border-left: 1px solid var(--line);
-  }
-
-  .checked-totals > div:first-child {
-    border-left: 0;
-  }
-
-  .checked-totals > div:nth-child(n + 3) {
-    border-top: 0;
   }
 }
 
