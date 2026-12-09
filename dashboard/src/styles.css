@@ -1877,13 +1877,15 @@ html {
   width: 100%;
 }
 
-/* The rank as a big figure, the app's one: What Warden checked's figures wear it too. */
+/* The rank as a big figure, the app's one: What Warden checked's figures wear it too. Its line is a whole 38px
+   (2.375rem), not 2.4rem's 38.4px: a fractional line puts the 44px targets below it (the filter tabs, the table's
+   links) at a fractional y, where Firefox reads their box back as 44px less a float's last bit (#1476). */
 .card-rank,
 .checked-totals dd {
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 2.4rem;
-  line-height: 1;
+  line-height: 2.375rem;
 }
 
 .card-title {
@@ -1907,12 +1909,14 @@ html {
   gap: 0 8px;
 }
 
-/* A Severity pill: its word in the Severity's colour on its tint, never the colour alone. */
+/* A Severity pill: its word in the Severity's colour on its tint, never the colour alone. On a whole 20px line
+   (1.25rem), not the body's 1.5 (0.8125rem's 19.5px), as the big figure's line is whole (#1476). */
 .sev-pill {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 999px;
   font-size: 0.8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2064,19 +2068,23 @@ html {
   color: var(--accent);
 }
 
+/* On a whole 20px line, as the Severity pill's is (#1476). */
 .rule-id,
 .asset-kind {
   display: block;
   color: var(--muted);
   font-size: 0.8125rem;
+  line-height: 1.25rem;
 }
 
-/* The Unconfirmed fix flag: words in a quiet outlined pill beside the Status. */
+/* The Unconfirmed fix flag: words in a quiet outlined pill beside the Status, on the Severity pill's whole 20px line
+   (#1476): under 640px it takes its own line in the row, above the next row's Finding link. */
 .flag {
   display: inline-block;
   margin-left: 8px;
   padding: 0 8px;
   font-size: 0.8125rem;
+  line-height: 1.25rem;
   background: var(--chip);
   border: 1px solid var(--line);
   border-radius: 999px;
