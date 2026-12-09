@@ -27,7 +27,7 @@ Keep this file short enough to read before each UI ticket: a component gets a ro
 | Side panel | **One panel, "Ask Warden"**: closed (a button), floating, or pinned beside the page with a draggable divider. The chat fills its height; a **detail card** for the focused item (a Finding, or a Control on Overview) slots in above the chat, in its own tint, with its own ✕ | Deep-dive and conversation share one context; pinning suits a developer digging in, closed suits a glance. Follows Patch's bubble-to-pinned chat | Always-open panel (B, D: empty space on Overview); separate detail drawer and chat bubble |
 | Chat context | The chat gets the page's view (page, filters) and its focus (the item in the detail card) with every message. A **context line** above the input says what "this" means: "Talking about: F-103 · view: Findings, Open" | No guessing what the chat refers to; view changes act at once, data changes come back as a Proposal | Chat with no page context |
 | Roles | **Everyone in a Team sees every page.** A person's first visit to a Team opens Me, as does a return by any Role while their first day shows (#952, #1337); after that, a person's Role picks the page that opens first: Member → Findings; Lead and Admin → Overview | In a small business, hiding Findings gets in the way; tailored pages can come later | Role-tailored dashboards (for now) |
-| Width | Content grows to about 1480px, centred; with the panel pinned, the page uses everything left of it | Widescreen screens shouldn't waste half the width | Fixed 1040px column |
+| Width | Content grows to about 1480px, centred; with the panel pinned, the page uses everything left of it; from 1100px, a floating panel makes room for itself, and the page centres between the sidebar and the panel (spec #1448, story 10) | Widescreen screens shouldn't waste half the width | Fixed 1040px column |
 
 ## Tokens
 
@@ -71,11 +71,11 @@ Dark mode redefines the same tokens; it never adds new ones. One narrow exceptio
 | Width | What changes |
 |---|---|
 | under 640px | One column. The top 5 stack. The table shows severity, title and status only. The panel opens full screen; "pinned" means full screen |
-| 640–1100px | Cards wrap to two or three per row. The panel opens floating over the page; pinning is offered from 1100px |
-| 1100–1600px | Five cards in a row. The panel starts closed and can be pinned beside the page (320–680px wide, default 400px) |
+| 640–1100px | Cards wrap to two or three per row. The panel opens floating over the page (from 1100px it makes room for itself instead); pinning is offered from 1100px |
+| 1100–1600px | Five cards in a row. The panel starts closed and can be pinned beside the page (320–680px wide, default 400px). Floating, it makes room for itself: the page ends 16px left of it and centres between the sidebar and the panel, so nothing sits under it |
 | over 1600px (widescreen) | The panel starts **pinned**, so the spare width holds the detail card and chat instead of empty margin. Content never grows past about 1480px: longer table rows and lines read badly |
 
-From 900px wide (the window's width) the app header is a 248px left sidebar (Components, App header): the page column starts right of it, so the widths above are the column's, and content centres in the space between the sidebar and the window's right edge (spec #1448, story 3).
+From 900px wide (the window's width) the app header is a 248px left sidebar (Components, App header): the page column starts right of it, so the widths above are the column's, and content centres in the space between the sidebar and the window's right edge (spec #1448, story 3). From 1100px wide (the window's width), while Ask Warden floats open, the column makes room for it, the panel's width (its stored 320–680px) and its two 16px insets: content centres between the sidebar and 16px left of the panel, and the column's widths follow the narrower column, as beside a pinned panel. Closed, the page centres as before; under 1100px the panel floats over the page (spec #1448, story 10).
 
 Warden runs both in a small desktop-app window and on a wide browser screen, so the panel's starting state follows the window width. A person's own choice (pinned, unpinned, closed) is remembered and wins over the default.
 

@@ -1,7 +1,8 @@
 // docs/design.md, Layout: the Findings page at 390, 1024 and 1600px, in light (and once in dark), with the Ask Warden
 // panel closed, floating and pinned (where pinning is offered). Nothing scrolls sideways;
 // under 640px one column and a table of Severity, Finding and Status; from 640 to 1100px the cards wrap two or three to
-// a row; from 1100px five sit in a row; content stays within about 1480px, centred.
+// a row; from 1100px five sit in a row; content stays within about 1480px, centred, and from 1100px it makes room for
+// a floating panel.
 //
 // Every page, opened directly at one width per layout mode (#1412), scrolls nothing sideways: Products in Cedar (its
 // Products stay out of Acme's Findings counts), Setup as Ada, the rest as Grace in Acme.
@@ -698,6 +699,75 @@ test("at 1024px the Pages list is a sidebar left of the page, the current page m
   expect(header.y + header.height).toBeLessThanOrEqual(phoneMain.y);
   expect(header.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
   for (const icon of await pages.locator(".page-icon").all()) await expect(icon).toBeHidden();
+});
+
+// Story 10 of spec #1448 (#1485): from 1100px, while Ask Warden floats open, the page makes room for it: the page ends
+// left of the panel and centres between the sidebar and the panel. Under 1100px it floats over the page as before
+// (ask-warden.spec.ts, at 1024px).
+const floatingPanel = (page: Page) => page.getByRole("complementary", { name: "Ask Warden" });
+
+/** Opens the closed panel from its button, floating, and waits for its slide-in to end, so its box is where it rests. */
+async function openFloating(page: Page) {
+  await page.locator(".ask-warden-button").click();
+  await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+  await floatingPanel(page).evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  return (await floatingPanel(page).boundingBox())!;
+}
+
+test("at 1280px, the floating panel makes room for itself: the page ends left of it, and comes back when it closes", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  const before = (await page.locator("main.page").boundingBox())!;
+
+  const panelBox = await openFloating(page);
+  const main = (await page.locator("main.page").boundingBox())!;
+  expect(main.x + main.width).toBeLessThanOrEqual(panelBox.x);
+  // Still floating: fixed, 16px in from the window's top and right.
+  expect(await floatingPanel(page).evaluate((el) => getComputedStyle(el).position)).toBe("fixed");
+  expect(panelBox.y).toBe(16);
+  const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(clientWidth - (panelBox.x + panelBox.width)).toBe(16);
+  expect(panelBox.width).toBe(400);
+
+  await floatingPanel(page).getByRole("button", { name: "Close Ask Warden" }).click();
+  await expect(floatingPanel(page)).toHaveCount(0);
+  expect(await page.locator("main.page").boundingBox()).toEqual(before);
+});
+
+test("at 1280px with the panel stored 680px wide, the floating panel still makes room for itself, and nothing scrolls sideways", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 680 })),
+  );
+  await openAt(page, 1280, "light");
+  const panelBox = await openFloating(page);
+  expect(panelBox.width).toBe(680);
+  const main = (await page.locator("main.page").boundingBox())!;
+  expect(main.x + main.width).toBeLessThanOrEqual(panelBox.x);
+  await expectNoSidewaysScroll(page);
+});
+
+test("at 2200px with the panel floating, the page stays within 1480px, centred between the sidebar and the panel", async ({
+  page,
+}) => {
+  // A stored "closed" wins over the pinned start a window this wide gets, so the button opens it floating.
+  await page.addInitScript(() =>
+    localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 400 })),
+  );
+  await openAt(page, 2200, "light");
+  const panelBox = await openFloating(page);
+  const main = (await page.locator("main.page").boundingBox())!;
+  const sidebar = (await page.getByRole("banner").boundingBox())!;
+  expect(main.width).toBe(1480);
+  const left = main.x - (sidebar.x + sidebar.width);
+  const right = panelBox.x - 16 - (main.x + main.width);
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  await expectNoSidewaysScroll(page);
 });
 
 // Setup and its GitHub pages, the read app's and the write app's (#224, story 5), as an Admin sees them: both apps'
