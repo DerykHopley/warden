@@ -1308,8 +1308,8 @@ describe("the panel header's chat buttons", () => {
     expect(
       within(header as HTMLElement)
         .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual(["New chat", "Clear chat", "Pin", "✕"]);
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["New chat", "Clear chat", "Pin", "Close Ask Warden"]);
     expect(headerButton("New chat")).toHaveClass("secondary");
     expect(headerButton("Clear chat")).toHaveClass("secondary");
   });

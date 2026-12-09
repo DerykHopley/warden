@@ -1,6 +1,7 @@
 // Warden's drawn marks (spec #1448): the shield with a tick, which the app header's brand and the signed-out landing
-// bar both show, and the sidebar's page icons. Each is decoration beside a word that names it, so each is hidden from
-// screen readers and drawn in `currentColor`, taking its text's colour.
+// bar both show, the sidebar's page icons, and the Ask Warden panel header's tool icons. Each is decoration beside a
+// word or on a button that names it, so each is hidden from screen readers and drawn in `currentColor`, taking its
+// text's colour.
 import type { ReactNode } from "react";
 
 /** The shield with a tick, `size` pixels square, before "Warden". */
@@ -71,11 +72,11 @@ const PAGE_ICONS = {
 /** A page icon's name. */
 export type PageIconName = keyof typeof PAGE_ICONS;
 
-/** The icon before a page link's label. */
-export function PageIcon({ name }: { name: PageIconName }) {
+/** An 18px line icon, drawn in its text's colour on a 24-unit grid, as the page and panel tool icons are. */
+function StrokeIcon({ className, children }: { className: string; children: ReactNode }) {
   return (
     <svg
-      className="page-icon"
+      className={className}
       width="18"
       height="18"
       viewBox="0 0 24 24"
@@ -86,7 +87,51 @@ export function PageIcon({ name }: { name: PageIconName }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {PAGE_ICONS[name]}
+      {children}
     </svg>
   );
+}
+
+/** The icon before a page link's label. */
+export function PageIcon({ name }: { name: PageIconName }) {
+  return <StrokeIcon className="page-icon">{PAGE_ICONS[name]}</StrokeIcon>;
+}
+
+/**
+ * The Ask Warden panel header's tool icons (spec #1448, story 9), as the prototype drew them (`prototypes/restyle/
+ * findings.html`, branch prototype/job-board-design): New chat a pencil, Clear chat a bin, Pin a pushpin. Pinned, the
+ * pushpin's head is filled, so pinned and floating differ by shape, not only by the button's name.
+ */
+const pushpin = (head: "none" | "currentColor") => (
+  <>
+    <path d="M9 4h6l-1 6 3 3H7l3-3z" fill={head} />
+    <path d="M12 13v7" />
+  </>
+);
+
+const PANEL_TOOL_ICONS = {
+  pencil: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+    </>
+  ),
+  bin: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M6 6l1 14h10l1-14" />
+      <path d="M10 11v5M14 11v5" />
+    </>
+  ),
+  pushpin: pushpin("none"),
+  "pushpin-filled": pushpin("currentColor"),
+} satisfies Record<string, ReactNode>;
+
+/** A panel tool icon's name. */
+export type PanelToolIconName = keyof typeof PANEL_TOOL_ICONS;
+
+/** The icon a panel header's tool button shows in place of its name, which the button carries as its label. */
+export function PanelToolIcon({ name }: { name: PanelToolIconName }) {
+  return <StrokeIcon className="panel-tool-icon">{PANEL_TOOL_ICONS[name]}</StrokeIcon>;
 }

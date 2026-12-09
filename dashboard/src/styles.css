@@ -2991,14 +2991,10 @@ html {
   font-size: 1.25rem;
 }
 
-.panel-header .icon-button {
+.panel-header .icon-button:not(.panel-tool) {
   position: absolute;
   top: 8px;
   right: 8px;
-}
-
-.panel-header button.chat-change {
-  padding: 0 12px;
 }
 
 /* A refused New chat or Clear chat: its line under the header. */
@@ -3020,8 +3016,23 @@ html {
   border: 1px solid transparent;
 }
 
-.icon-button:hover {
+.icon-button:hover:enabled:not([aria-disabled="true"]) {
   background: var(--chip);
+}
+
+/* An icon button that is a tool (story 9 of spec #1448: Ask Warden's New chat, Clear chat and Pin): a 44px square, its
+   icon centred and `--muted` until hovered. Each is also `secondary`, which keeps its frame. Named by its `aria-label`
+   and `title`. */
+.icon-button.panel-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+}
+
+.icon-button.panel-tool:hover:enabled:not([aria-disabled="true"]) {
+  color: var(--fg);
 }
 
 /* The detail card and the chat scroll; the context line and the input stay at the panel's foot. */

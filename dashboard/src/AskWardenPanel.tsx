@@ -32,6 +32,7 @@ import { ChatAnswer } from "./ChatAnswer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 import { DetailCard } from "./DetailCard.tsx";
 import { shortId } from "./findings.ts";
+import { PanelToolIcon, type PanelToolIconName } from "./marks.tsx";
 import {
   askWardenLabel,
   coversPage,
@@ -417,11 +418,17 @@ export function useAskWardenChat({
   };
 }
 
-/** The panel header's chat buttons, in order, with their names. */
+/** The panel header's chat buttons, in order, with their names and icons (story 9 of spec #1448). */
 const CHAT_BUTTONS = [
-  ["new", "New chat"],
-  ["clear", "Clear chat"],
-] as const satisfies readonly (readonly [ChatChange, string])[];
+  ["new", "New chat", "pencil"],
+  ["clear", "Clear chat", "bin"],
+] as const satisfies readonly (readonly [ChatChange, string, PanelToolIconName])[];
+
+/** The header's Pin button, by whether the panel is pinned: its name, its icon and the mode a press chooses. */
+const PIN_BUTTON = {
+  pinned: { name: "Unpin", icon: "pushpin-filled", target: "floating" },
+  unpinned: { name: "Pin", icon: "pushpin", target: "pinned" },
+} as const satisfies Record<string, { name: string; icon: PanelToolIconName; target: PanelMode }>;
 
 /** Not asked: the Proposals load while the detail card shows. */
 const NOT_ASKED = { kind: "not-asked" } as const;
@@ -619,6 +626,7 @@ export function AskWardenPanel(props: {
       ? "loading"
       : proposals.result;
   const style = { "--panel-width": `${panel.state.width}px` } as CSSProperties;
+  const pin = PIN_BUTTON[shownAs === "pinned" ? "pinned" : "unpinned"];
 
   return (
     <aside
@@ -632,11 +640,13 @@ export function AskWardenPanel(props: {
       )}
       <div className="panel-header">
         <h2 id="ask-warden-title">Ask Warden</h2>
-        {CHAT_BUTTONS.map(([which, name]) => (
+        {CHAT_BUTTONS.map(([which, name, icon]) => (
           <button
             key={which}
             type="button"
-            className="secondary chat-change"
+            className="secondary icon-button panel-tool"
+            aria-label={name}
+            title={name}
             aria-busy={chat.changing === which}
             aria-disabled={answering || chat.changing !== null}
             onClick={() => {
@@ -646,16 +656,18 @@ export function AskWardenPanel(props: {
               });
             }}
           >
-            {name}
+            <PanelToolIcon name={icon} />
           </button>
         ))}
         {windowWidth >= PIN_FROM && (
           <button
             type="button"
-            className="secondary"
-            onClick={() => choose(shownAs === "pinned" ? "floating" : "pinned")}
+            className="secondary icon-button panel-tool"
+            aria-label={pin.name}
+            title={pin.name}
+            onClick={() => choose(pin.target)}
           >
-            {shownAs === "pinned" ? "Unpin" : "Pin"}
+            <PanelToolIcon name={pin.icon} />
           </button>
         )}
         <button type="button" className="icon-button" aria-label="Close Ask Warden" onClick={close}>
