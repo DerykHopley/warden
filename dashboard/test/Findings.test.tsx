@@ -195,21 +195,21 @@ describe("the summary line and the top 5", () => {
   });
 });
 
+/** GET /api/repos' body for a Team with one linked repo. */
+const LINKED = {
+  repos: [
+    {
+      asset: { kind: "repo", ref: "https://github.com/acme/web" },
+      installation_id: 42,
+      listed_at: "2026-11-25T09:00:00.000Z",
+      last_scan: null,
+    },
+  ],
+};
+
 describe("the Scan now line (#342)", () => {
   const scanNow = () => screen.queryByRole("link", { name: "Scan now" });
-  const linkedRepos = {
-    repos: () =>
-      json(200, {
-        repos: [
-          {
-            asset: { kind: "repo", ref: "https://github.com/acme/web" },
-            installation_id: 42,
-            listed_at: "2026-11-25T09:00:00.000Z",
-            last_scan: null,
-          },
-        ],
-      }),
-  };
+  const linkedRepos = { repos: () => json(200, LINKED) };
 
   /** Waits for the one GET /api/repos, then for its answer to be read and rendered: the call alone proves nothing. */
   const reposAnswered = async () => {
@@ -322,16 +322,6 @@ describe("the Scan now line (#342)", () => {
 describe("the repos line and the page's wait (#1297)", () => {
   beforeEach(fakeTimeouts);
 
-  const LINKED = {
-    repos: [
-      {
-        asset: { kind: "repo", ref: "https://github.com/acme/web" },
-        installation_id: 42,
-        listed_at: "2026-11-25T09:00:00.000Z",
-        last_scan: null,
-      },
-    ],
-  };
   /** The line under the summary, read as one paragraph whatever links it holds. */
   const lineSaying = (words: string) =>
     screen.queryByText((_, element) => element?.tagName === "P" && element.textContent === words);

@@ -109,7 +109,8 @@ for (const width of [390, 1024, 1600]) {
 // #1297: the repos line under the summary answers inside the page's wait, so nothing below it moves when it arrives.
 // GET /api/repos is held REPOS_DELAY_MS, well under the wait (COVERAGE_WAIT_MS, 1s), and answers one linked repo. Ada
 // reads Acme only: her Role is read as a Lead's, or her Team's list as empty, in the browser, so no seeded data changes.
-// With no Findings there's no Start here: the heading under the line is What Warden checked's.
+// With no Findings there's no Start here: the heading under the line is What Warden checked's. The heading's top is
+// recorded in the page the moment it's first put there, so the check doesn't hang on how fast the test reads it.
 const REPOS_DELAY_MS = 300;
 const LINKED_REPO = {
   asset: { kind: "repo", ref: "https://github.com/acme/shop-web" },
@@ -147,22 +148,27 @@ for (const { who, heading, fake } of [
   }) => {
     await signIn(ADA);
     await fake(page);
-    let asked = false;
     await page.route("**/api/repos", async (route) => {
-      asked = true;
       await new Promise((resolve) => setTimeout(resolve, REPOS_DELAY_MS));
       await route.fulfill({ json: { repos: [LINKED_REPO] } });
     });
+    await page.addInitScript((name) => {
+      const shown = window as Window & { firstTop?: number };
+      new MutationObserver((_, observer) => {
+        const below = [...document.querySelectorAll("h2")].find((h) => h.textContent === name);
+        if (below === undefined) return;
+        shown.firstTop = below.getBoundingClientRect().top;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    }, heading);
     await page.goto("/findings");
 
-    const below = page.getByRole("heading", { level: 2, name: heading });
-    await expect(below).toBeVisible();
-    const first = await below.boundingBox();
-    const line = page.getByText("Scan now on Setup.");
-    await expect(line).toBeVisible();
-    expect(asked).toBe(true);
+    await expect(page.getByText("Scan now on Setup.")).toBeVisible();
 
-    expect(await below.boundingBox()).toEqual(first);
+    const below = page.getByRole("heading", { level: 2, name: heading });
+    const firstTop = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
+    expect(firstTop).toBeDefined();
+    expect(await below.evaluate((h) => h.getBoundingClientRect().top)).toBe(firstTop);
   });
 }
 

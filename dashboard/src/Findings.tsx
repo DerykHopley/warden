@@ -67,6 +67,29 @@ const here = () => location.pathname + location.search;
  */
 export const COVERAGE_WAIT_MS = 1000;
 
+/**
+ * A read the page waits for at most COVERAGE_WAIT_MS once `enabled` (the list has answered), then shows without.
+ * `waiting` is true while the page still waits on it; `result` is its answer, or `null` while it's asked for or once the
+ * wait ran out on it: a late answer isn't shown on this page load. A new `ask` (a Team switch) gets its own wait.
+ */
+function useBoundedCall<T extends { kind: string }>(
+  ask: (signal: AbortSignal) => Promise<T>,
+  enabled: boolean,
+  onSessionEnded: () => void,
+): { waiting: boolean; result: T | null } {
+  const call = useWardenCall<T>(ask, onSessionEnded);
+  // The read the wait ran out on.
+  const [timedOut, setTimedOut] = useState<typeof ask | null>(null);
+  const late = timedOut === ask;
+  const waiting = enabled && call.result === "loading" && !late;
+  useEffect(() => {
+    if (!waiting) return;
+    const wait = setTimeout(() => setTimedOut(() => ask), COVERAGE_WAIT_MS);
+    return () => clearTimeout(wait);
+  }, [waiting, ask]);
+  return { waiting, result: late || call.result === "loading" ? null : call.result };
+}
+
 /** A page whose line under the summary reads no repos: a Member with Findings, or no Team. Never asks Warden. */
 const REPOS_NOT_READ = { kind: "not-read" } as const;
 type ReposRead = ReposResult | typeof REPOS_NOT_READ;
@@ -106,9 +129,11 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     [getToken, me.team],
   );
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
+  const findings =
+    list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
   // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
   // lands above Start here and the table once they're on screen, moving them under a click or a Tab. It's optional: the
-  // page waits for it at most COVERAGE_WAIT_MS after the list answers, then shows without it.
+  // page waits for it at most COVERAGE_WAIT_MS after the list answers, then shows without it (#1293).
   const askCoverage = useCallback(
     (signal: AbortSignal) =>
       askAboutTeam(
@@ -119,11 +144,8 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
       ),
     [getToken, me.team],
   );
-  const coverage = useWardenCall<CoverageResult>(askCoverage, onSessionEnded);
-  // The coverage read the wait ran out on (#1293): its answer isn't shown on this page load. A Team switch asks a new
-  // read, which gets its own wait.
-  const [timedOutRead, setTimedOutRead] = useState<typeof askCoverage | null>(null);
-  const coverageLate = timedOutRead === askCoverage;
+  const coverage = useBoundedCall<CoverageResult>(askCoverage, findings !== null, onSessionEnded);
+  const lastScan = coverage.result?.kind === "coverage" ? coverage.result.last_scan : null;
   // The Team's Products, once per page load, only to name a Product Asset and link it to Products: until they come, or
   // when they're refused, each Asset shows its ref, with no link, and the page says nothing about it.
   const listProducts = useCallback(
@@ -162,19 +184,6 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const findings =
-    list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
-  // Once the list has answered, the page waits for the coverage read at most COVERAGE_WAIT_MS, then shows without it.
-  const waitingForCoverage = findings !== null && coverage.result === "loading" && !coverageLate;
-  useEffect(() => {
-    if (!waitingForCoverage) return;
-    const wait = setTimeout(() => setTimedOutRead(() => askCoverage), COVERAGE_WAIT_MS);
-    return () => clearTimeout(wait);
-  }, [waitingForCoverage, askCoverage]);
-  const lastScan =
-    !coverageLate && coverage.result !== "loading" && coverage.result.kind === "coverage"
-      ? coverage.result.last_scan
-      : null;
   // The Team's repos, for the line under the summary (#1297). A Lead or an Admin reads them with or without Findings, so
   // they're asked beside the list; a Member only with none, once the list says so. They join the coverage wait, on the
   // same bound, so the line comes with the summary, never above Start here later. A new Team asks them again.
@@ -184,24 +193,15 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
       readsRepos && me.team !== null ? fetchRepos(getToken) : Promise.resolve(REPOS_NOT_READ),
     [getToken, me.team, readsRepos],
   );
-  const reposCall = useWardenCall<ReposRead>(askRepos, onSessionEnded);
-  // The repos read the wait ran out on: its answer isn't shown on this page load, as a late coverage read's isn't.
-  const [timedOutRepos, setTimedOutRepos] = useState<typeof askRepos | null>(null);
-  const reposLate = timedOutRepos === askRepos;
-  const waitingForRepos =
-    findings !== null && readsRepos && reposCall.result === "loading" && !reposLate;
-  useEffect(() => {
-    if (!waitingForRepos) return;
-    const wait = setTimeout(() => setTimedOutRepos(() => askRepos), COVERAGE_WAIT_MS);
-    return () => clearTimeout(wait);
-  }, [waitingForRepos, askRepos]);
+  const reposCall = useBoundedCall<ReposRead>(
+    askRepos,
+    findings !== null && readsRepos,
+    onSessionEnded,
+  );
   // The line is a pointer: nothing while the repos are asked for, late, or can't be read (a 403, a 409, a body that
   // doesn't parse), rather than a notice.
-  const repos =
-    !reposLate && reposCall.result !== "loading" && reposCall.result.kind === "repos"
-      ? reposCall.result.repos
-      : null;
-  const waiting = waitingForCoverage || waitingForRepos;
+  const repos = reposCall.result?.kind === "repos" ? reposCall.result.repos : null;
+  const waiting = coverage.waiting || reposCall.waiting;
   // A focused id the Team's list doesn't have selects nothing; until the list arrives it's kept as the address has it.
   const focused =
     findings === null || findings.some((f) => f.id === view.finding) ? view.finding : undefined;
