@@ -424,8 +424,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  // The panel's width sits on the frame, so the panel and the page column read one value: from 1100px the column makes
-  // room for a floating panel (spec #1448, story 10).
+  // The panel's width sits on the frame (why: the `.app-frame` rule in styles.css).
   const frameStyle = {
     "--panel-width": `${panelState.state.width}px`,
     ...(headerHeight === null ? {} : { "--header-height": `${headerHeight}px` }),
