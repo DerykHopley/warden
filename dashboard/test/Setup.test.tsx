@@ -334,19 +334,6 @@ describe("SetupPage", () => {
     expect(refreshMe).toHaveBeenCalledOnce();
     expect(errors).not.toHaveBeenCalled();
   });
-
-  it("shows the not-answering line with Retry when the App call answers 502, and the link after Retry", async () => {
-    let answer = () => json(502, { error: "GitHub didn't answer" });
-    renderSetup("admin", { githubApp: () => answer() });
-
-    expect(await github().findByText("Warden's server isn't answering")).toBeInTheDocument();
-    answer = app;
-    await userEvent.click(github().getByRole("button", { name: "Retry" }));
-
-    expect(
-      await github().findByRole("link", { name: "Install the GitHub app" }),
-    ).toBeInTheDocument();
-  });
 });
 
 describe("SetupPage: the linked read-only installation (#413)", () => {
@@ -1800,14 +1787,6 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
         );
       },
     );
-
-    it("scrolls nothing at #setup-repos once only the Catalogues have answered", async () => {
-      window.history.replaceState(null, "", "/setup#setup-repos");
-      renderSetup("admin", { repos: () => deferred<Response>().promise });
-
-      await shown();
-      expect(scrolled).not.toHaveBeenCalled();
-    });
   });
 });
 

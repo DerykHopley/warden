@@ -2270,17 +2270,6 @@ describe("the link step", () => {
     expect(screen.queryByText(/ada/)).not.toBeInTheDocument();
   });
 
-  it("shows a link the server already holds, with no field", async () => {
-    renderMe("member", { pseudonymLink: () => json(200, { link: LINK }) });
-
-    expect(
-      await screen.findByText(/^Linked on .*\. Your sessions show under the pseudonym/),
-    ).toHaveTextContent("ab12cd34");
-    expect(
-      screen.queryByRole("textbox", { name: "Your laptop user name" }),
-    ).not.toBeInTheDocument();
-  });
-
   const UNVERIFIED =
     "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
 

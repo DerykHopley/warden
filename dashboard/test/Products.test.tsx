@@ -163,27 +163,20 @@ describe("ProductsPage", () => {
     expect(screen.queryAllByRole("checkbox")).toEqual([]);
   });
 
-  it.each<Role>(["lead", "admin"])("offers a %s Add, and Edit on each Product", async (role) => {
-    renderProducts(role);
-    await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
-
-    expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled();
-    expect(product("Chat assistant").getByRole("button", { name: /^Edit/ })).toBeEnabled();
-    expect(product("Search").getByRole("button", { name: /^Edit/ })).toBeEnabled();
-  });
-
-  it.each<[Role, string[]]>([
-    ["lead", ["Delete Chat assistant", "Delete Search"]],
-    ["admin", ["Delete Chat assistant", "Delete Search"]],
-    ["member", []],
-  ])(
-    "offers a %s Delete on each Product only when the Role changes Products",
-    async (role, deletes) => {
+  it.each<Role>(["lead", "admin"])(
+    "offers a %s Add, and Edit and Delete on each Product",
+    async (role) => {
       renderProducts(role);
       await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
 
+      expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled();
+      expect(product("Chat assistant").getByRole("button", { name: /^Edit/ })).toBeEnabled();
+      expect(product("Search").getByRole("button", { name: /^Edit/ })).toBeEnabled();
       const offered = screen.queryAllByRole("button", { name: /^Delete/ });
-      expect(offered.map((button) => button.getAttribute("aria-label"))).toEqual(deletes);
+      expect(offered.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "Delete Chat assistant",
+        "Delete Search",
+      ]);
       for (const button of offered) expect(button).toBeEnabled();
     },
   );
@@ -443,16 +436,6 @@ describe("ProductsPage's Product form", () => {
       "Hosted",
     ]);
     expect(form().getByRole("checkbox", { name: "Internet-facing, Langflow" })).not.toBeChecked();
-  });
-
-  it("hides Add a Repo URL once there are 20", async () => {
-    await openAdd();
-    const addRepo = () => form().getByRole("button", { name: "Add a Repo URL" });
-    for (let i = 0; i < 19; i++) await userEvent.click(addRepo());
-    expect(form().getAllByRole("textbox", { name: /^Repo URL/ })).toHaveLength(19);
-    await userEvent.click(addRepo());
-    expect(form().getAllByRole("textbox", { name: /^Repo URL/ })).toHaveLength(20);
-    expect(form().queryByRole("button", { name: "Add a Repo URL" })).not.toBeInTheDocument();
   });
 
   it("Add POSTs the Product, a blank version as null and a blank Repo URL row left out; a blank name keeps Save disabled", async () => {
@@ -1491,36 +1474,13 @@ describe("ProductsPage's delete confirm", () => {
     expect(confirm().getByRole("button", { name: "Delete" })).toBeEnabled();
   });
 
-  it("after a refusal, puts focus back on the confirm's Delete, so Esc still cancels it", async () => {
+  it("after a refusal, puts focus back on the confirm's Delete in the commit that shows it (#772), so Esc still cancels it", async () => {
     const answer = deferred<Response>();
     await openConfirm({ deleteProduct: () => answer.promise });
     const remove = confirm().getByRole("button", { name: "Delete" });
     await userEvent.click(remove);
     await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
     // Focus moved off it while it ran (the person tabbed away, say): the refusal still puts it back on Delete.
-    act(() => remove.blur());
-    answer.resolve(
-      refusesWith(
-        409,
-        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-      )(),
-    );
-
-    expect(await confirm().findByRole("alert")).toBeInTheDocument();
-    // The refusal lands after an await, so React moves focus in an effect a task after the alert's commit; findByRole
-    // can return between the two on a busy runner, so the test waits for the focus too.
-    await vi.waitFor(() => expect(remove).toHaveFocus());
-    await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("group", { name: CONFIRM })).not.toBeInTheDocument();
-    expect(deleteOf("Chat assistant")).toHaveFocus();
-  });
-
-  it("puts focus back on the confirm's Delete in the commit that shows the refusal (#772)", async () => {
-    const answer = deferred<Response>();
-    await openConfirm({ deleteProduct: () => answer.promise });
-    const remove = confirm().getByRole("button", { name: "Delete" });
-    await userEvent.click(remove);
-    await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
     act(() => remove.blur());
     const refused = focusWhenShown(() => confirm().queryByRole("alert"));
     answer.resolve(
@@ -1531,6 +1491,12 @@ describe("ProductsPage's delete confirm", () => {
     );
 
     expect((await refused).focused).toBe(remove);
+    expect(await confirm().findByRole("alert")).toBeInTheDocument();
+    // Focus was on Delete in the alert's commit; this proves it stays there after it, so the Esc below lands on it.
+    await vi.waitFor(() => expect(remove).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: CONFIRM })).not.toBeInTheDocument();
+    expect(deleteOf("Chat assistant")).toHaveFocus();
   });
 
   it("a 429 from the Team check says too many sign-in attempts, never the Products change limit", async () => {

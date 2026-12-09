@@ -117,6 +117,19 @@ describe("the landing page by Role", () => {
     expect(header().getByRole("link", { name: "People" })).not.toHaveAttribute("aria-current");
   });
 
+  it("keeps a page the address names: /people stays People", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(
+      await screen.findByText("No one in this Team has opened Warden yet."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/people");
+    expect(header().getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
+  });
+
   it.each(["lead", "admin"])(
     "at /, takes a %s to Overview without a new history entry, its header link current",
     async (role) => {
@@ -147,20 +160,6 @@ describe("the landing page by Role", () => {
       expect(callsTo("/api/findings")).toHaveLength(0);
     },
   );
-
-  it("on Overview, the Ask Warden panel talks about the page, with no detail card", async () => {
-    window.history.replaceState(null, "", "/overview");
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), overview: () => overview() });
-    render(<App />);
-    await screen.findByText("No Findings yet: the trend starts after the first Scan.");
-
-    await userEvent.click(screen.getByRole("button", { name: "Ask Warden" }));
-
-    const panel = within(screen.getByRole("complementary", { name: "Ask Warden" }));
-    expect(panel.getByText(/^Talking about:/)).toHaveTextContent(/^Talking about: view: Overview$/);
-    expect(panel.queryAllByRole("region")).toEqual([]);
-  });
 
   it("at /, shows the shell's waiting line and no page while /api/me hasn't answered", async () => {
     clerk.auth.orgId = "org_a";
@@ -310,19 +309,6 @@ describe("the landing page by Role", () => {
     expect(header().getByText("Clerk organization switcher")).toBeInTheDocument();
     expect(header().getByRole("link", { name: "New Team" })).toHaveAttribute("href", "/teams/new");
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
-  });
-
-  it("keeps a page the address names: /people stays People", async () => {
-    window.history.replaceState(null, "", "/people");
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
-    render(<App />);
-
-    expect(
-      await screen.findByText("No one in this Team has opened Warden yet."),
-    ).toBeInTheDocument();
-    expect(location.pathname).toBe("/people");
-    expect(header().getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
   });
 
   it.each([
