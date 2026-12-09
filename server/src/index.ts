@@ -305,8 +305,9 @@ const appDeps: AppDeps = {
       profileSecretsKey: config.profileSecretsKey,
       logger,
     }),
-    // The Team's Devices with their latest reports, for a Lead or an Admin, and an Admin's change of a Device's kind.
-    teamDeviceRoutes({ devices }),
+    // The Team's Devices with their latest reports, for a Lead or an Admin still in Clerk's membership list (#1357), and
+    // an Admin's change of a Device's kind.
+    teamDeviceRoutes({ devices, members }),
     // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
     // the list and giving a profile still answer. Setting a Standing acceptance accepts the Open Findings it covers.
     laptopProfileRoutes({

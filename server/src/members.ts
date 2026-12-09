@@ -375,16 +375,18 @@ export type Members = {
    */
   list(team: string, askedBy: string): Promise<Listed>;
   /**
-   * Whether `userId` is still in `team`'s Clerk Organization, as a Device request and a code's approval ask it (#1160):
+   * Whether `userId` is still in `team`'s Clerk Organization, as a Device request, a code's approval (#1160) and a read
+   * of the Team's Devices (#1357) ask it:
    * one call for this person alone (`invitedRole`), under `CLERK_TIMEOUT_MS`. Each answer is kept in this instance's
    * memory for `MEMBERSHIP_CHECK_SECONDS`, per Team and person, so their requests reach Clerk at most once a minute;
    * calls made while one is being asked share its answer. On `left`, it runs the leave step for the Team, as `list`
    * does, before it answers: in its own transaction, never inside the caller's. When Clerk's whole list can't be read
    * for that step, or the step's transaction throws, it's skipped and logged, and the answer is still `left`.
    * `unreadable` (Clerk refuses or doesn't answer in time) is logged, naming the Team, and kept only
-   * `UNREADABLE_KEEP_SECONDS` from when it came. `fresh` (a code's approval): Clerk is asked now, whatever is kept, and
-   * the answer isn't kept, so neither an approval nor a Device's requests stand on the other's; a fresh answer from
-   * Clerk drops the person's kept one, so their Devices' next request asks again.
+   * `UNREADABLE_KEEP_SECONDS` from when it came. `fresh` (a code's approval, and every read of the Team's Devices, so
+   * a leaver is refused at their next read and someone back in the Team let in at once): Clerk is asked now, whatever
+   * is kept, and the answer isn't kept, so neither an approval or a Devices read nor a Device's requests stand on the
+   * other's; a fresh answer from Clerk drops the person's kept one, so their Devices' next request asks again.
    */
   stillInTeam(team: string, userId: string, ask?: { fresh: true }): Promise<StillInTeam>;
   /**
@@ -783,7 +785,7 @@ export function createMembers({
       membership = await askClerk(clerkOrganizations.invitedRole(team, userId));
     } catch (error) {
       logger.error(
-        "couldn't ask Clerk whether a person is still in the Team; their Device request or approval was refused",
+        "couldn't ask Clerk whether a person is still in the Team; their Device request or approval was refused, or their Devices read let through",
         { team, error },
       );
       return "unreadable";

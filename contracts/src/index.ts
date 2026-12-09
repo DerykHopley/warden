@@ -150,6 +150,12 @@ export type ConflictBody = z.infer<typeof ConflictBody>;
 export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
 
+/** The 403 body for no Team, or someone Clerk's membership list no longer holds: every route that refuses so sends it. */
+export const NO_TEAM = {
+  error: "Choose a Team first",
+  code: "no_team",
+} as const satisfies NoTeamBody;
+
 /** `CreateTeamBody`'s refusal for no name: a missing, empty or spaces-only name, or a body that isn't an object. */
 const NO_TEAM_NAME = "Give your Team a name";
 

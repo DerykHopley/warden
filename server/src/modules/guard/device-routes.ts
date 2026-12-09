@@ -24,7 +24,7 @@ import {
   type DeviceProfileBody,
   DeviceReportBody,
   type DeviceTokenIssued,
-  type NoTeamBody,
+  NO_TEAM,
 } from "@warden/contracts";
 import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
@@ -470,7 +470,7 @@ export function deviceRoutes({
       if (membership !== "in_team") {
         limits.uncountRefusal(userId);
         if (membership === "unreadable") return membershipUnchecked(c);
-        return c.json({ error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody, 403);
+        return c.json(NO_TEAM, 403);
       }
       const approved = await uncountingOnThrow(
         () => devices.approve(c.get("team"), userId, parsed.data.userCode),
@@ -492,10 +492,7 @@ export function deviceRoutes({
             "no_such_code",
           );
         case "not_in_team":
-          return c.json(
-            { error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody,
-            403,
-          );
+          return c.json(NO_TEAM, 403);
         case "no_profile":
           return refuse(
             c,

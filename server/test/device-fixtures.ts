@@ -167,7 +167,7 @@ export function devicesApp(
         now,
         device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
       }),
-      teamDeviceRoutes({ devices }),
+      teamDeviceRoutes({ devices, members }),
       ...(laptopProfiles
         ? [
             laptopProfileRoutes({

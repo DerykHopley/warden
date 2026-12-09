@@ -95,6 +95,14 @@ const deviceRows = async (t: string) =>
     ).map(({ id, ...row }) => [id, row]),
   );
 
+/** `userId`'s Role in Team `t`, from their Role row, or undefined when they have none. */
+const roleOf = async (t: string, userId: string) =>
+  (
+    await withTeam(t, (tx) =>
+      tx.selectFrom("team_members").select("role").where("user_id", "=", userId).executeTakeFirst(),
+    )
+  )?.role;
+
 /** A report with SafeAgents and the plugin installed, so each part of the body is stored. */
 const fullReport = reportOf(ORG_A, {
   safeagents: { sha256: "b".repeat(64) },
@@ -249,6 +257,131 @@ describe("who lists Devices", () => {
       }
       expect(answer.text).not.toMatch(/token/i);
     }
+  });
+
+  // As `GET /api/team/members` refuses them: Clerk's membership list no longer holds the person, while their Role row
+  // is kept, as the leave step keeps the last Admin's (threat A8), or as it stands before any leave step runs (#1357).
+  it.each([
+    ["a Lead whose Role row no leave step has dropped yet", LEAD, false],
+    ["the last Admin, kept by a People read's leave step", ADMIN, true],
+  ])(
+    "refuses a person who has left the Team 403 no_team, with no Device: %s (#1357)",
+    async (_name, leaver, peopleRead) => {
+      const { app, clock, inClerk } = appWith();
+      const t = await team();
+      const { device_id } = await linked(suite, app, clock, t);
+      inClerk.delete(leaver);
+      if (peopleRead) {
+        const people = await call(app, suite.key, "GET", "/api/team/members", {
+          as: LEAD,
+          teamId: t,
+        });
+        expect(people.status).toBe(200);
+      }
+      expect(await roleOf(t, leaver)).toBe(leaver === ADMIN ? "admin" : "lead");
+
+      const answer = await listAs(app, leaver, t);
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ error: "Choose a Team first", code: "no_team" });
+      expect(answer.text).not.toContain(device_id);
+      // Someone still in the Team lists it as before.
+      const stays = leaver === ADMIN ? LEAD : ADMIN;
+      const asStays = await listAs(app, stays, t);
+      expect(asStays.status).toBe(200);
+      expect(TeamDevicesBody.parse(asStays.body).devices.map((d) => d.id)).toEqual([device_id]);
+    },
+  );
+
+  // A reader whose answer was already asked: Clerk is asked again at the next read, so a leaver is refused at once, as
+  // the members list refuses them, and nothing kept from a read while they were in the Team lets them through (#1357).
+  it.each([
+    ["a Lead", LEAD],
+    ["the last Admin", ADMIN],
+  ])(
+    "refuses %s at the first Devices read after they leave, though a read while in the Team came just before (#1357)",
+    async (_name, leaver) => {
+      const { app, clock, inClerk } = appWith();
+      const t = await team();
+      const { device_id } = await linked(suite, app, clock, t);
+      const before = await listAs(app, leaver, t);
+      expect(before.status).toBe(200);
+      expect(TeamDevicesBody.parse(before.body).devices.map((d) => d.id)).toEqual([device_id]);
+
+      inClerk.delete(leaver);
+      const answer = await listAs(app, leaver, t);
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ error: "Choose a Team first", code: "no_team" });
+      expect(answer.text).not.toContain(device_id);
+    },
+  );
+
+  // The last Admin keeps their Role row through the leave step (threat A8), so once back in Clerk's Organization they
+  // read the Devices again at once, with no refusal kept from before (#1357).
+  it("lets a person refused as having left read the Devices at once when they are back in the Team (#1357)", async () => {
+    const { app, clock, inClerk } = appWith();
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    inClerk.delete(ADMIN);
+    expect((await listAs(app, ADMIN, t)).status).toBe(403);
+    expect(await roleOf(t, ADMIN)).toBe("admin");
+
+    inClerk.add(ADMIN);
+    const answer = await listAs(app, ADMIN, t);
+
+    expect(answer.status).toBe(200);
+    expect(TeamDevicesBody.parse(answer.body).devices.map((d) => d.id)).toEqual([device_id]);
+  });
+
+  it("asks Clerk about the reader on every read, never for the Team's whole list (#1357)", async () => {
+    const asked: string[] = [];
+    const listsRead = { count: 0 };
+    const { app, clock } = appWith({
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        memberIds: (organizationId) => {
+          listsRead.count += 1;
+          return clerk.memberIds(organizationId);
+        },
+        invitedRole: (organizationId, userId) => {
+          asked.push(userId);
+          return clerk.invitedRole(organizationId, userId);
+        },
+      }),
+    });
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    asked.length = 0;
+    listsRead.count = 0;
+
+    for (let read = 0; read < 3; read += 1) {
+      expect((await listed(app, t)).map((d) => d.id)).toEqual([device_id]);
+      clock.at += 5_000;
+    }
+
+    expect(asked).toEqual([LEAD, LEAD, LEAD]);
+    expect(listsRead.count).toBe(0);
+  });
+
+  it("lets a Lead through while Clerk can't be read, as the members list does (#1357)", async () => {
+    const down = { on: false };
+    const { app, clock } = appWith({
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        memberIds: (organizationId) =>
+          down.on ? Promise.reject(new Error("Clerk is down")) : clerk.memberIds(organizationId),
+        invitedRole: (organizationId, userId) =>
+          down.on
+            ? Promise.reject(new Error("Clerk is down"))
+            : clerk.invitedRole(organizationId, userId),
+      }),
+    });
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    down.on = true;
+
+    expect((await listed(app, t)).map((d) => d.id)).toEqual([device_id]);
   });
 });
 
