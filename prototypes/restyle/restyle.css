@@ -1093,3 +1093,27 @@ h1,
     padding-right: calc(400px + 32px);
   }
 }
+
+/* ---------- Overview's journey cards as Start here's (owner, 2026-12-09) ----------
+   The same dark panel cards; the current level gets the chosen card's thin gold outline, and its bar fills bronze. */
+.journey-card {
+  background: var(--panel);
+  color: var(--panel-fg);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.journey-card[data-state="current"] {
+  border-color: var(--focus-line);
+  box-shadow: none;
+}
+.journey-adds,
+.journey-note {
+  color: var(--panel-muted);
+}
+.journey-bar {
+  background: var(--panel-line);
+}
+.journey-bar-fill {
+  background: var(--gold, var(--accent));
+}
