@@ -22,8 +22,13 @@ import { runCommand } from "../child-process.ts";
 import { leavesFolder } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases } from "./cases.ts";
 import { fullFile, HAIKU, OSS, writeResults } from "./report-fixtures.ts";
-import { CHAT_REPORT_FILE, CHAT_RUNS_FILE, readChatReportInputs } from "./report-cli.ts";
-import { renderChatReport } from "./report.ts";
+import {
+  CHAT_CHARTS_FILE,
+  CHAT_REPORT_FILE,
+  CHAT_RUNS_FILE,
+  readChatReportInputs,
+} from "./report-cli.ts";
+import { renderChatReport, renderChatReportCharts } from "./report.ts";
 import type { ChatEvalResultLine } from "./results.ts";
 
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -118,16 +123,20 @@ describe("leavesFolder: whether a path relative to a folder leaves it (#1115)", 
 });
 
 describe("eval:chat-report: the report from the run list and its saved results", () => {
-  it("writes the report renderChatReport renders from the files, and exits 0", async () => {
-    const { runsFile, report } = reportFolder();
+  it("writes the report renderChatReport renders from the files, and its chart data beside it, and exits 0", async () => {
+    const { folder, runsFile, report } = reportFolder();
+    const charts = join(folder, "chat-report.charts.json");
 
     const { code, stdout, stderr } = await chatReport([runsFile, report]);
 
     expect(stderr).toBe("");
     expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
+    expect(stdout).toBe(`wrote ${report}\nwrote ${charts}\n`);
     expect(readFileSync(report, "utf8")).toBe(
       renderChatReport(readChatReportInputs(runsFile).inputs),
+    );
+    expect(readFileSync(charts, "utf8")).toBe(
+      renderChatReportCharts(readChatReportInputs(runsFile).inputs),
     );
   });
 
@@ -139,7 +148,7 @@ describe("eval:chat-report: the report from the run list and its saved results",
     });
 
     expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
+    expect(stdout).toBe(`wrote ${report}\nwrote ${join(folder, "chat-report.charts.json")}\n`);
     expect(readFileSync(report, "utf8")).toContain("# Ask Warden's eval");
   });
 
@@ -218,6 +227,14 @@ describe("eval:chat-report: the committed report", () => {
       readFileSync(CHAT_REPORT_FILE, "utf8"),
       "docs/eval/chat-report.md is out of date: run `pnpm --filter @warden/server eval:chat-report`",
     ).toBe(renderChatReport(readChatReportInputs(CHAT_RUNS_FILE).inputs));
+  });
+
+  it("has its chart data beside it, equal to a fresh render (#1430)", () => {
+    expect(CHAT_CHARTS_FILE).toBe(join(REPO_DIR, "docs/eval/chat-report.charts.json"));
+    expect(
+      readFileSync(CHAT_CHARTS_FILE, "utf8"),
+      "docs/eval/chat-report.charts.json is out of date: run `pnpm --filter @warden/server eval:chat-report`",
+    ).toBe(renderChatReportCharts(readChatReportInputs(CHAT_RUNS_FILE).inputs));
   });
 });
 
@@ -432,6 +449,34 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toBe(`${reportPath} is one of eval:chat-report's inputs\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data path is a link to an input, writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    const charts = join(folder.folder, "chat-report.charts.json");
+    symlinkSync(folder.runsFile, charts);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${charts} is one of eval:chat-report's inputs\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data path is a folder, writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    const charts = join(folder.folder, "chat-report.charts.json");
+    mkdirSync(charts);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${charts} is a folder, not a file\n`);
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 
