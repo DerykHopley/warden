@@ -1,6 +1,6 @@
 {
   "name": "A Judge's Spot run on an Agent session opens an Open Finding that keeps its session evidence as reported",
-  "rule": "It's the Asset when the Judge flags agent behaviour; the masked Agent events the Judge relied on are the evidence.",
+  "rule": "A Finding's evidence is the masked Agent events it cites, with the count and hash of the events read.",
   "given": { "now": "2026-11-24T08:00:00Z", "findings": [] },
   "steps": [
     {
