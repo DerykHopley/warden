@@ -6,6 +6,7 @@
 // next load, at the address the sign-in would come back to.
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
 
 const HEADLINE = "Secure agents. Secure business.";
@@ -101,6 +102,148 @@ for (const colorScheme of ["light", "dark"] as const) {
     },
   );
 }
+
+// Spec #1448, story 11 (#1489): the landing page as the app's own front page. Its labels wear the app's Small label,
+// monospace stays on code alone (the example card's Rule ids), and the totals sit in the ruled cells What Warden checked
+// shares (`ruled-cells`). Token values are resolved in the page, so the test follows the scheme.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    `signed out in ${colorScheme}, / wears the app's Small label and serif, monospace only on its Rule ids, and its totals in ruled cells`,
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+
+      const { muted } = await labelColours(page);
+      const modules = page
+        .getByRole("navigation", { name: "Warden", exact: true })
+        .getByRole("link");
+      await expect(modules).toHaveText(["Guard", "Patch", "Vouch"]);
+      for (const link of await modules.all()) await expectSmallLabel(link, muted, "500");
+      const totals = page.getByRole("region", { name: "Warden so far" });
+      await expect(totals.getByRole("term")).toHaveText(TOTALS.map(([name]) => name!));
+      for (const term of await totals.getByRole("term").all()) {
+        await expectSmallLabel(term, muted, "500");
+      }
+
+      // Every element under the landing page whose computed family is the mono stack: the three Rule ids alone.
+      const fonts = await page.locator(".landing").evaluate((landing) => {
+        const probe = document.createElement("span");
+        probe.style.fontFamily = "var(--font-mono)";
+        document.body.append(probe);
+        const mono = getComputedStyle(probe).fontFamily;
+        probe.remove();
+        const family = (selector: string) =>
+          getComputedStyle(landing.querySelector(selector)!).fontFamily;
+        return {
+          mono: [...landing.querySelectorAll("*")]
+            .filter((element) => getComputedStyle(element).fontFamily.startsWith(mono))
+            .map((element) => `${element.localName}: ${element.textContent}`),
+          pill: family(".landing-pill"),
+          pillNew: family(".landing-pill b"),
+          line: family(".landing-totals-line"),
+        };
+      });
+      expect(fonts.mono).toEqual([
+        "code: guard/secret-in-agent-settings",
+        "code: guard/permission-skip",
+        "code: patch/known-vulnerability",
+      ]);
+      for (const family of [fonts.pill, fonts.pillNew, fonts.line]) {
+        expect(family).toMatch(/^"?Source Serif 4"?,/);
+      }
+
+      // Two a row at 390px, four in one row from 640px: a 1px --line rule between neighbouring cells, none at the
+      // strip's outer left or right edge, the strip's own rules above and below it.
+      for (const { width, rows } of [
+        { width: 390, rows: [2, 2] },
+        { width: 1024, rows: [4] },
+        { width: 1600, rows: [4] },
+      ]) {
+        await page.setViewportSize({ width, height: 900 });
+        const strip = await ruledCells(page);
+        const at = `at ${width}px in ${colorScheme}`;
+        expect(strip.outer, at).toEqual({
+          top: `1px ${strip.line}`,
+          bottom: `1px ${strip.line}`,
+          left: "0px",
+          right: "0px",
+        });
+        const tops = [...new Set(strip.cells.map((cell) => cell.top))];
+        expect(
+          tops.map((top) => strip.cells.filter((cell) => cell.top === top).length),
+          at,
+        ).toEqual(rows);
+        strip.cells.forEach((cell, index) => {
+          const firstInRow = rows[0] === 2 ? index % 2 === 0 : index === 0;
+          const firstRow = index < rows[0]!;
+          expect(cell.left, `cell ${index + 1}'s left rule ${at}`).toBe(
+            firstInRow ? "none" : `1px ${strip.line}`,
+          );
+          expect(cell.topRule, `cell ${index + 1}'s top rule ${at}`).toBe(
+            firstRow ? "none" : `1px ${strip.line}`,
+          );
+          expect(cell.right, `cell ${index + 1}'s right rule ${at}`).toBe("none");
+        });
+      }
+    },
+  );
+}
+
+/**
+ * The landing totals' ruled cells as the page shows them: the `--line` colour; the strip's own outer borders; and each
+ * cell's top (rounded) and the rules it shows on its left, top and right, each `none` when its width is 0 or when it sits
+ * outside the strip's padding box while the strip clips what overflows.
+ */
+const ruledCells = (page: Page) =>
+  page
+    .getByRole("region", { name: "Warden so far" })
+    .locator("dl")
+    .evaluate((dl) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--line)";
+      document.body.append(probe);
+      const line = getComputedStyle(probe).color;
+      probe.remove();
+
+      const strip = getComputedStyle(dl);
+      const box = dl.getBoundingClientRect();
+      const clips = strip.overflowX !== "visible";
+      const inner = {
+        left: box.left + parseFloat(strip.borderLeftWidth),
+        right: box.right - parseFloat(strip.borderRightWidth),
+        top: box.top + parseFloat(strip.borderTopWidth),
+      };
+      const rule = (width: string, colour: string, inside: boolean) =>
+        parseFloat(width) > 0 && (!clips || inside) ? `${width} ${colour}` : "none";
+      const outer = (width: string, colour: string) =>
+        parseFloat(width) > 0 ? `${width} ${colour}` : "0px";
+      return {
+        line,
+        outer: {
+          top: outer(strip.borderTopWidth, strip.borderTopColor),
+          bottom: outer(strip.borderBottomWidth, strip.borderBottomColor),
+          left: outer(strip.borderLeftWidth, strip.borderLeftColor),
+          right: outer(strip.borderRightWidth, strip.borderRightColor),
+        },
+        cells: [...dl.children].map((cell) => {
+          const style = getComputedStyle(cell);
+          const rect = cell.getBoundingClientRect();
+          return {
+            top: Math.round(rect.top),
+            left: rule(style.borderLeftWidth, style.borderLeftColor, rect.left >= inner.left - 0.5),
+            topRule: rule(style.borderTopWidth, style.borderTopColor, rect.top >= inner.top - 0.5),
+            right: rule(
+              style.borderRightWidth,
+              style.borderRightColor,
+              rect.right <= inner.right + 0.5,
+            ),
+          };
+        }),
+      };
+    });
 
 test(
   "Guard, Patch and Vouch in the nav, and See how it works, scroll to their section on the page, its heading clear of the bar",
