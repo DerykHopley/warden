@@ -9,7 +9,6 @@ import {
   panelReducer,
   panelShownAs,
   panelShownWidth,
-  panelWidthCap,
   startingPanel,
   type PanelMode,
   type PanelStore,
@@ -74,9 +73,9 @@ describe("panelShownAs", () => {
   });
 });
 
-describe("panelShownWidth", () => {
-  const at680 = (mode: PanelMode) => ({ mode, width: 680 });
+const at680 = (mode: PanelMode) => ({ mode, width: 680 });
 
+describe("panelShownWidth", () => {
   it.each([
     // The window less the 248px sidebar, the two 16px insets and a 390px column.
     ["floating", 1100, 430],
@@ -116,14 +115,24 @@ describe("panelShownWidth", () => {
   });
 });
 
-describe("panelWidthCap", () => {
-  it("is the widest a panel shows at a window width, at most 680px", () => {
-    expect(panelWidthCap("pinned", 1100)).toBe(462);
-    expect(panelWidthCap("floating", 1100)).toBe(430);
-    expect(panelWidthCap("pinned", 1600)).toBe(680);
-    expect(panelWidthCap("pinned", 1400)).toBe(680);
-    expect(panelWidthCap("floating", 1024)).toBe(680);
-    expect(panelWidthCap("closed", 1100)).toBe(680);
+describe("panelShownWidth beside a classic scroll bar", () => {
+  // The page lays out in the document's width, the window's less a 15px scroll bar: the room is that width's, while the
+  // window's width (the media queries') still says how the panel shows.
+  it.each([
+    ["floating", 1100, 1085, 415],
+    ["pinned", 1100, 1085, 447],
+    ["pinned", 1333, 1318, 680],
+    ["pinned", 1099, 1084, 680],
+  ] as const)(
+    "%s in a %ipx window whose document is %ipx wide shows %ipx with 680px stored",
+    (mode, windowWidth, pageWidth, shown) => {
+      expect(panelShownWidth(at680(mode), windowWidth, pageWidth)).toBe(shown);
+    },
+  );
+
+  it("never shows under 320px, however little room the document leaves", () => {
+    expect(panelShownWidth(at680("floating"), 1100, 700)).toBe(320);
+    expect(panelShownWidth(at680("pinned"), 1100, 700)).toBe(320);
   });
 });
 

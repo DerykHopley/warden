@@ -7,7 +7,7 @@
 // Every page, opened directly at one width per layout mode (#1412), scrolls nothing sideways: Products in Cedar (its
 // Products stay out of Acme's Findings counts), Setup as Ada, the rest as Grace in Acme.
 import { randomUUID } from "node:crypto";
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { cedarCveFinding, openCveCard } from "./cedar-cve.ts";
 import { rachelsReportedLaptop } from "./laptop-login.ts";
@@ -28,6 +28,7 @@ import {
   MAPLE,
   ROSALIND,
   signInEachTest,
+  signInOn,
   SIGNS_IN_ITSELF,
   test,
   type Person,
@@ -447,21 +448,34 @@ async function openBesideTheWidePanel(
   }
 }
 
-let rachelsLaptop: Promise<string> | undefined;
-
 /**
- * Rachel's laptop logged in to Maple and reported, once per worker, so People's Devices show it to Emmy: Maple's laptop
- * starts are limited per hour, and Rachel's row stays. A start may wait out the server's per-address limit while other
- * specs log laptops in, so the test calling it gets the slow test's time.
+ * `test`, with `rachelsLaptop`: Rachel's laptop logged in to Maple and reported, at most once per worker, so People's
+ * Devices show it to Emmy: Maple's laptop starts are limited per hour, and Rachel's row stays. The worker owns the
+ * request context the login runs on, so it outlives the test that first asks (a test's own `request` is disposed when
+ * it ends). Nothing logs in until a test calls it; a login that fails is tried again by the next test that asks. A
+ * start may wait out the server's per-address limit while other specs log laptops in, so a test asking gets the slow
+ * test's time.
  */
-async function rachelsLaptopOnce(request: APIRequestContext, baseURL: string) {
-  test.slow();
-  rachelsLaptop ??= rachelsReportedLaptop(request, baseURL).catch((error: unknown) => {
-    rachelsLaptop = undefined;
-    throw error;
-  });
-  return rachelsLaptop;
-}
+const laptopTest = test.extend<object, { rachelsLaptop: () => Promise<string> }>({
+  rachelsLaptop: [
+    async ({ playwright }, use) => {
+      const request = await playwright.request.newContext();
+      let loggedIn: Promise<string> | undefined;
+      await use(() => {
+        test.slow();
+        loggedIn ??= rachelsReportedLaptop(request, process.env.E2E_BASE_URL!).catch(
+          (error: unknown) => {
+            loggedIn = undefined;
+            throw error;
+          },
+        );
+        return loggedIn;
+      });
+      await request.dispose();
+    },
+    { scope: "worker" },
+  ],
+});
 
 const BESIDE_THE_WIDE_PANEL: {
   who: string;
@@ -469,8 +483,8 @@ const BESIDE_THE_WIDE_PANEL: {
   person: Person;
   /** Acme, unless it says. */
   team?: Team;
-  /** What the page should hold first, set up over HTTP before it opens. */
-  prepare?: (request: APIRequestContext, baseURL: string) => Promise<unknown>;
+  /** Whether the page needs Rachel's laptop logged in and reported first (`rachelsLaptop`). */
+  withRachelsLaptop?: boolean;
   /** Whether the text helper measures the page's text too (#1503). */
   measuresText?: boolean;
   loaded: (page: Page) => Locator;
@@ -501,19 +515,27 @@ const BESIDE_THE_WIDE_PANEL: {
     path: "/people",
     person: EMMY,
     team: MAPLE,
-    prepare: rachelsLaptopOnce,
+    withRachelsLaptop: true,
     measuresText: true,
     loaded: (page) => page.getByRole("table", { name: "Devices" }).locator("tbody tr").first(),
   },
 ];
 
-for (const { who, path, person, team, prepare, measuresText, loaded } of BESIDE_THE_WIDE_PANEL) {
+for (const {
+  who,
+  path,
+  person,
+  team,
+  withRachelsLaptop,
+  measuresText,
+  loaded,
+} of BESIDE_THE_WIDE_PANEL) {
   for (const state of ["floating", "pinned"] as const) {
-    test(
+    laptopTest(
       `${path} as ${who} at 1100px with the panel ${state} 680px wide: nothing runs under the panel`,
       SIGNS_IN_ITSELF,
-      async ({ page, signIn, request, baseURL }) => {
-        await prepare?.(request, baseURL!);
+      async ({ page, signIn, rachelsLaptop }) => {
+        if (withRachelsLaptop === true) await rachelsLaptop();
         await signIn(person, team ?? ACME);
         await openBesideTheWidePanel(page, path, state, loaded);
         await expectNothingUnderThePanel(page);
@@ -614,6 +636,45 @@ for (const [state, shown] of [
   );
 }
 
+// A classic scroll bar takes its width from the document's, not the window's, so the cap follows the document's width
+// as the bar comes or goes. Playwright's Chromium hides scroll bars unless launched without `--hide-scrollbars`, which
+// the test does in a browser of its own (a launch option can't be set for one test); Firefox and WebKit here draw them
+// over the page, taking no room, so only Chromium can show it.
+test(
+  "/people as an Admin at 1100px with the panel pinned, stored 680px wide: when a scroll bar comes, the panel narrows so the column keeps 390px (#1503)",
+  SIGNS_IN_ITSELF,
+  async ({ playwright, browserName, baseURL }) => {
+    test.skip(browserName !== "chromium", "only Chromium gives a scroll bar room here");
+    const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+    try {
+      const page = await browser.newPage({ baseURL });
+      await signInOn(page, baseURL!, ADA, ACME);
+      await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
+        page.locator(".people .role-picker").first(),
+      );
+      const widths = () =>
+        page.evaluate(() => ({
+          document: document.documentElement.clientWidth,
+          panel: document.querySelector(".ask-warden")!.getBoundingClientRect().width,
+          column: document.querySelector(".app-column")!.getBoundingClientRect().width,
+        }));
+      const before = await widths();
+      // The column's box holds the 248px sidebar's room and the page column.
+      expect(before.column).toBe(248 + 390);
+
+      // A scroll bar comes without the window resizing.
+      await page.addStyleTag({ content: "html { overflow-y: scroll; }" });
+
+      await expect.poll(async () => (await widths()).document).toBeLessThan(before.document);
+      const after = await widths();
+      await expect.poll(async () => (await widths()).column).toBe(248 + 390);
+      expect((await widths()).panel).toBe(after.document - 248 - 390);
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
 /** Sends an invitation to `address` as a Lead from People's form, and waits for its line and its pending row. */
 async function sendInvitation(page: Page, address: string) {
   const form = page.getByRole("form", { name: "Invite someone" });
@@ -699,7 +760,8 @@ const PICKERS: {
   what: string;
   person: Person;
   team: Team;
-  prepare?: (request: APIRequestContext, baseURL: string) => Promise<unknown>;
+  /** Whether People needs Rachel's laptop logged in and reported first (`rachelsLaptop`). */
+  withRachelsLaptop?: boolean;
   named: RegExp;
 }[] = [
   { what: "an Admin's Role pickers", person: ADA, team: ACME, named: /^Role for / },
@@ -713,17 +775,17 @@ const PICKERS: {
     what: "a Device kind select",
     person: EMMY,
     team: MAPLE,
-    prepare: rachelsLaptopOnce,
+    withRachelsLaptop: true,
     named: /^Kind for Rachel Carson's Device/,
   },
 ];
 
-for (const { what, person, team, prepare, named } of PICKERS) {
-  test(
+for (const { what, person, team, withRachelsLaptop, named } of PICKERS) {
+  laptopTest(
     `/people: ${what} shows its whole value at 1024px with the panel closed, and at 1100px with the panel floating 680px wide`,
     SIGNS_IN_ITSELF,
-    async ({ page, signIn, request, baseURL }) => {
-      await prepare?.(request, baseURL!);
+    async ({ page, signIn, rachelsLaptop }) => {
+      if (withRachelsLaptop === true) await rachelsLaptop();
       await signIn(person, team);
       await page.addInitScript(() =>
         localStorage.setItem(
@@ -746,11 +808,11 @@ for (const { what, person, team, prepare, named } of PICKERS) {
     },
   );
 
-  test(
+  laptopTest(
     `/people: ${what} shows its whole value at 1100px with the panel pinned 680px wide`,
     SIGNS_IN_ITSELF,
-    async ({ page, signIn, request, baseURL }) => {
-      await prepare?.(request, baseURL!);
+    async ({ page, signIn, rachelsLaptop }) => {
+      if (withRachelsLaptop === true) await rachelsLaptop();
       await signIn(person, team);
       await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
         page.getByRole("combobox", { name: named }).first(),

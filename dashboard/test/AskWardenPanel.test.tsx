@@ -247,6 +247,57 @@ describe("the divider", () => {
     expect(divider()).toHaveAttribute("aria-valuenow", "438");
     expect(stored()).toEqual({ mode: "pinned", width: 438 });
   });
+
+  it("at its cap, ← changes nothing: the stored width stays and shows again in a wider window (#1503)", async () => {
+    atWidth(1100);
+    localStorage.setItem(STORED, JSON.stringify({ mode: "pinned", width: 680 }));
+    open();
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    expect(divider()).toHaveAttribute("aria-valuenow", "462");
+
+    fireEvent.keyDown(divider(), { key: "ArrowLeft" });
+
+    expect(divider()).toHaveAttribute("aria-valuenow", "462");
+    expect(stored()).toEqual({ mode: "pinned", width: 680 });
+    act(() => {
+      window.innerWidth = 1600;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(divider()).toHaveAttribute("aria-valuenow", "680");
+  });
+
+  it("below its cap, ← widens only up to the cap (#1503)", async () => {
+    atWidth(1100);
+    localStorage.setItem(STORED, JSON.stringify({ mode: "pinned", width: 450 }));
+    open();
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+
+    fireEvent.keyDown(divider(), { key: "ArrowLeft" });
+
+    expect(divider()).toHaveAttribute("aria-valuenow", "462");
+    expect(stored()).toEqual({ mode: "pinned", width: 462 });
+  });
+
+  it("leaves a 390px column in the document's width, the window's less a classic scroll bar (#1503)", async () => {
+    atWidth(1100);
+    // jsdom lays nothing out: the document's width is set by hand, a 15px scroll bar inside the window.
+    Object.defineProperty(document.documentElement, "clientWidth", {
+      configurable: true,
+      value: 1085,
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document.documentElement, "clientWidth");
+    });
+    localStorage.setItem(STORED, JSON.stringify({ mode: "pinned", width: 680 }));
+    open();
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+
+    // 1085px less the 248px sidebar and a 390px column.
+    expect(divider()).toHaveAttribute("aria-valuenow", "447");
+    expect(divider()).toHaveAttribute("aria-valuemax", "447");
+    const frame = panel().closest<HTMLElement>(".app-frame")!;
+    expect(frame.style.getPropertyValue("--panel-width")).toBe("447px");
+  });
 });
 
 describe("an Organization switch", () => {
