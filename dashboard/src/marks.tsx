@@ -1,6 +1,7 @@
 // Warden's drawn marks (spec #1448): the shield with a tick, which the app header's brand and the signed-out landing
-// bar both show, and the sidebar's page icons. Each is decoration beside a word that names it, so each is hidden from
-// screen readers and drawn in `currentColor`, taking its text's colour.
+// bar both show, the sidebar's page icons, and the Ask Warden panel header's tool icons. Each is decoration beside a
+// word or on a button that names it, so each is hidden from screen readers and drawn in `currentColor`, taking its
+// text's colour.
 import type { ReactNode } from "react";
 
 /** The shield with a tick, `size` pixels square, before "Warden". */
@@ -87,6 +88,63 @@ export function PageIcon({ name }: { name: PageIconName }) {
       aria-hidden="true"
     >
       {PAGE_ICONS[name]}
+    </svg>
+  );
+}
+
+/**
+ * The Ask Warden panel header's tool icons (spec #1448, story 9), as the prototype drew them (`prototypes/restyle/
+ * findings.html`, branch prototype/job-board-design): New chat a pencil, Clear chat a bin, Pin a pushpin. Pinned, the
+ * pushpin's head is filled, so pinned and floating differ by shape, not only by the button's name.
+ */
+const PANEL_TOOL_ICONS = {
+  pencil: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+    </>
+  ),
+  bin: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M6 6l1 14h10l1-14" />
+      <path d="M10 11v5M14 11v5" />
+    </>
+  ),
+  pushpin: (
+    <>
+      <path d="M9 4h6l-1 6 3 3H7l3-3z" />
+      <path d="M12 13v7" />
+    </>
+  ),
+  "pushpin-filled": (
+    <>
+      <path d="M9 4h6l-1 6 3 3H7l3-3z" fill="currentColor" />
+      <path d="M12 13v7" />
+    </>
+  ),
+} satisfies Record<string, ReactNode>;
+
+/** A panel tool icon's name. */
+export type PanelToolIconName = keyof typeof PANEL_TOOL_ICONS;
+
+/** The icon a panel header's tool button shows in place of its name, which the button carries as its label. */
+export function PanelToolIcon({ name }: { name: PanelToolIconName }) {
+  return (
+    <svg
+      className="panel-tool-icon"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {PANEL_TOOL_ICONS[name]}
     </svg>
   );
 }

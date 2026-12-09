@@ -2990,8 +2990,23 @@ html {
   right: 8px;
 }
 
-.panel-header button.chat-change {
-  padding: 0 12px;
+/* New chat, Clear chat and Pin (story 9 of spec #1448): icon buttons, each a 44px square as ✕ is, the icon centred and
+   `--muted` until hovered. Named by their `aria-label` and `title`. Hover does nothing while one is aria-disabled, as
+   every Button's. */
+.panel-header button.panel-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.panel-header button.panel-tool:hover:not([aria-disabled="true"]) {
+  color: var(--fg);
+  background: var(--chip);
 }
 
 /* A refused New chat or Clear chat: its line under the header. */
