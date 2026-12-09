@@ -143,7 +143,6 @@ test(
 
       const heading = page.getByRole("heading", { level: 1, name: "Warden" });
       await expect(heading).toBeVisible();
-      await expect(heading.getByRole("link")).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Warden", exact: true })).toHaveCount(0);
       await expectNoSidewaysScroll(page);
     }

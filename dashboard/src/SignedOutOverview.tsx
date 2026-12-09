@@ -26,6 +26,9 @@ export const DISCORD_FAILED = "Discord sign-in couldn't start. Try again, or sig
 
 const SESSION_ENDED = "Your session has ended: sign in again";
 
+/** The query key that carries an invitation's ticket, on the link Clerk sends an invitee back with (#636). */
+const INVITATION_TICKET = "__clerk_ticket";
+
 /**
  * Whether the address opens the email form: its own query (`sign-in=email`), or an invitation's link, which Clerk
  * sends back with `__clerk_ticket` and `__clerk_status` (#636), so a new person signs up on Warden's origin.
@@ -33,7 +36,7 @@ const SESSION_ENDED = "Your session has ended: sign in again";
 export function opensEmailForm(search: string): boolean {
   const query = new URLSearchParams(search);
   return (
-    query.get("sign-in") === "email" || query.has("__clerk_ticket") || query.has("__clerk_status")
+    query.get("sign-in") === "email" || query.has(INVITATION_TICKET) || query.has("__clerk_status")
   );
 }
 
@@ -43,7 +46,7 @@ export function opensEmailForm(search: string): boolean {
  * (#1338). Read once, from the address the form opened at: Clerk strips the ticket once it has used it.
  */
 export function emailFormLinksHome(search: string): boolean {
-  return !new URLSearchParams(search).has("__clerk_ticket");
+  return !new URLSearchParams(search).has(INVITATION_TICKET);
 }
 
 /**
