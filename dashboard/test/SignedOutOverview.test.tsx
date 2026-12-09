@@ -1,18 +1,12 @@
 // The signed-out overview (spec #845, stories 1 and 2): the four install cards from INSTALL_CARDS, each linking to
 // docs/data.md's "What leaves the machine", and "Sign in with Discord", which starts Clerk's Discord sign-in. The page
-// is rendered alone; App.test.tsx covers where the app shows it.
+// is rendered alone; App.test.tsx covers where the app shows it, and e2e/signed-out.spec.ts each card's lines and link.
 import { ClerkAPIResponseError } from "@clerk/react/errors";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { INSTALL_CARDS } from "../src/install-cards.ts";
 import { goTo } from "../src/navigate.ts";
-import {
-  DISCORD_FAILED,
-  EMAIL_SIGN_IN,
-  SignedOutOverview,
-  SSO_CALLBACK_PATH,
-} from "../src/SignedOutOverview.tsx";
+import { DISCORD_FAILED, SignedOutOverview, SSO_CALLBACK_PATH } from "../src/SignedOutOverview.tsx";
 import { deferred } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
@@ -25,8 +19,6 @@ beforeEach(() => {
   vi.mocked(goTo).mockReset();
 });
 
-const DATA_DOC =
-  "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
 const discordButton = () => screen.getByRole("button", { name: "Sign in with Discord" });
 /** The browser's `pageshow`; `persisted` is true when the page comes back from the back/forward cache. */
 const pageShow = (persisted: boolean) =>
@@ -46,46 +38,16 @@ describe("the signed-out overview's cards", () => {
     ]);
   });
 
-  it.each(INSTALL_CARDS.map((card) => [card.name, card] as const))(
-    "%s: its name, its Sees, Changes and Leaves for lines, and the docs/data.md link",
-    (name, card) => {
-      render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
-      const region = within(screen.getByRole("region", { name }));
-      expect(region.getByRole("heading", { level: 2, name })).toBeInTheDocument();
-      expect(region.getAllByRole("term").map((term) => term.textContent)).toEqual([
-        "Sees",
-        "Changes",
-        "Leaves for",
-      ]);
-      expect(region.getAllByRole("definition").map((line) => line.textContent)).toEqual([
-        card.sees,
-        card.changes,
-        card.leavesLine,
-      ]);
-      expect(region.getByRole("link", { name: "What leaves the machine" })).toHaveAttribute(
-        "href",
-        DATA_DOC,
-      );
-    },
-  );
-
-  it("shows the session-ended notice above the cards when the server ended the session", () => {
-    render(<SignedOutOverview sessionEnded returnPath="/" />);
+  it("shows the session-ended notice above the cards when the server ended the session, and none otherwise", () => {
+    const { rerender } = render(<SignedOutOverview sessionEnded returnPath="/" />);
     const notice = screen.getByText("Your session has ended: sign in again");
     const firstCard = screen.getAllByRole("region")[0]!;
     expect(
       notice.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-  });
 
-  it("has no session-ended notice otherwise, and links Sign in with email to the email form", () => {
-    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    rerender(<SignedOutOverview sessionEnded={false} returnPath="/" />);
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
-      "href",
-      EMAIL_SIGN_IN,
-    );
-    expect(EMAIL_SIGN_IN).toBe("/?sign-in=email");
   });
 });
 
@@ -111,10 +73,7 @@ describe("Sign in with Discord", () => {
 
   // The return path (#892): a deep link opened signed out comes back after Discord's sign-in, kept in this tab for the
   // `/sso-callback` page, which Clerk comes back to when it needs more steps.
-  it.each([
-    ["/setup/github?installation_id=1", "/setup/github?installation_id=1"],
-    ["/", "/"],
-  ])(
+  it.each([["/setup/github?installation_id=1", "/setup/github?installation_id=1"]])(
     "at %s, calls sso once with redirectUrl %s and the callback path, and keeps that path under warden.returnPath",
     async (_address, returnPath) => {
       const user = userEvent.setup();

@@ -37,7 +37,6 @@ import {
   logEntries,
   newInstallation,
   newTeam,
-  patchFinding,
   sessionToken,
   testApp,
   testKey,
@@ -721,19 +720,6 @@ describe("POST /api/guard/findings/:id/fix-pr: a person opens a Fix PR (story 6)
     const pull = fake.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/pulls"));
     expect(String(pull?.body?.body)).toContain("`tools`");
   });
-
-  it.each([
-    ["a Lead", LEAD],
-    ["an Admin", ADMIN],
-  ])("lets %s open a Fix PR as a Member does", async (_who, as) => {
-    const { team, repoId, granted, finding } = await fixableTeam();
-    const { app } = fixApp(fakeGitHub({ repoId, installations: installationsOf(granted) }));
-
-    const res = await post(app, team, finding.id, as);
-
-    expect(res.status).toBe(201);
-    expect(FixPrBody.parse(res.body).opened_by).toBe(as);
-  });
 });
 
 describe("POST /api/guard/findings/:id/fix-pr: a PR found on GitHub is Warden's only when the write app made it alone (#347)", () => {
@@ -876,12 +862,13 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     expect(fake.writes()).toEqual([]);
   });
 
-  it.each([403, 422])("writes no revoked row when the token request answers %i", async (status) => {
+  // A 422 (an installation that doesn't reach the repo) is skipped the same way: the second-installation case below.
+  it("writes no revoked row when the token request answers 403", async () => {
     const { team, repoId, granted, finding } = await fixableTeam();
     const [installationId = 0] = granted;
     const fake = fakeGitHub({
       repoId,
-      installations: installationsOf(granted, { [installationId]: { status } }),
+      installations: installationsOf(granted, { [installationId]: { status: 403 } }),
     });
     const { app } = fixApp(fake);
 
@@ -892,7 +879,7 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     expect(fake.writes()).toEqual([]);
   });
 
-  it("uses the second installation's token when the first doesn't reach the repo", async () => {
+  it("uses the second installation's token when the first doesn't reach the repo (422), revoking neither", async () => {
     const first = newInstallation();
     const second = first + 1;
     const { team, repoId, finding } = await fixableTeam({ granted: [first, second] });
@@ -912,6 +899,7 @@ describe("POST /api/guard/findings/:id/fix-pr: the write grant (stories 5 and 15
     ]);
     const used = fake.gitHub().filter((c) => !c.url.pathname.endsWith("/access_tokens"));
     expect(used.length).toBeGreaterThan(0);
+    expect(await grantRows(team, "revoked")).toHaveLength(0);
   });
 
   it("refuses a token holding workflows write beside the three, writing nothing", async () => {
@@ -1035,20 +1023,6 @@ describe("POST /api/guard/findings/:id/fix-pr: refusals, each writing nothing", 
     expect(await post(app, team, finding.id)).toMatchObject({
       status: 400,
       body: { error: reason },
-    });
-    expect(fake.calls).toEqual([]);
-  });
-
-  it("answers 400 for a Patch Finding", async () => {
-    const { team, repoId, granted } = await fixableTeam();
-    const patch = patchFinding(team, randomUUID(), { cve: "CVE-2024-0001" });
-    await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(patch)).execute());
-    const fake = fakeGitHub({ repoId, installations: installationsOf(granted) });
-    const { app } = fixApp(fake);
-
-    expect(await post(app, team, patch.id)).toMatchObject({
-      status: 400,
-      body: { error: "no Fix PR for this Rule" },
     });
     expect(fake.calls).toEqual([]);
   });

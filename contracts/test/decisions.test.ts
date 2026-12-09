@@ -38,41 +38,25 @@ describe("the decision bodies", () => {
   });
 
   it.each([
-    ["an actor", ReasonBody, { reason: "r", actor: { kind: "person", id: "user_x" } }, "actor"],
     ["a team", AcceptBody, { reason: "r", until: tomorrow(), team: "org_other" }, "team"],
   ] as const)("refuse %s as an unknown key", (_name, schema, body, key) => {
     expectRefused(schema, body, key);
   });
 
-  it.each([
-    ["now", () => new Date().toISOString()],
-    ["an hour ago", () => new Date(Date.now() - 3600 * 1000).toISOString()],
-  ])("AcceptBody refuses an until of %s", (_name, until) => {
-    expectRefused(AcceptBody, { reason: "r", until: until() }, "until");
-  });
+  it.each([["now", () => new Date().toISOString()]])(
+    "AcceptBody refuses an until of %s",
+    (_name, until) => {
+      expectRefused(AcceptBody, { reason: "r", until: until() }, "until");
+    },
+  );
 });
 
 // Postgres can't store a NUL in text, so each free-text field and the candidate id refuse one, naming the field
-// (#248).
+// (#248). Every body's reason is the one DecisionReason, so ReasonBody's stands for them all.
 describe("a decision body holding a NUL", () => {
-  const until = tomorrow();
   it.each<[string, z.ZodType, Record<string, unknown>, string]>([
     ["ReasonBody's reason", ReasonBody, { reason: "a\0b" }, "reason"],
-    ["AcceptBody's reason", AcceptBody, { reason: "a\0b", until }, "reason"],
-    ["MarkMovedBody's reason", MarkMovedBody, { reason: "a\0b", candidate: "f-2" }, "reason"],
     ["MarkMovedBody's candidate", MarkMovedBody, { reason: "r", candidate: "f\0" }, "candidate"],
-    [
-      "a proposed accept's reason",
-      ProposeBody,
-      { decision: "accept", reason: "\0", until },
-      "reason",
-    ],
-    [
-      "a proposed mark_false_positive's reason",
-      ProposeBody,
-      { decision: "mark_false_positive", reason: "a\0" },
-      "reason",
-    ],
   ])("refuses one in %s", (_name, schema, body, field) => {
     expectIssueAt(schema, body, [field], new RegExp(`^${NUL_MESSAGE}$`));
   });
@@ -131,15 +115,7 @@ describe("ProposeBody", () => {
       { decision: "mark_false_positive", reason: "r", until: tomorrow() },
       "until",
     ],
-    [
-      "an until in the past",
-      {
-        decision: "accept",
-        reason: "r",
-        until: new Date(Date.now() - 3600 * 1000).toISOString(),
-      },
-      "until",
-    ],
+    // An until in the past is AcceptBody's same rule (an until of now), and proposals.test.ts's on the server.
     ["a decision of reopen", { decision: "reopen", reason: "r" }, "decision"],
     ["a blank reason", { decision: "mark_false_positive", reason: "  " }, "reason"],
     [

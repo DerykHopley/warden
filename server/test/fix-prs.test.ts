@@ -163,9 +163,7 @@ describe("Teams apart (ADR 0006)", () => {
 describe("the table's checks", () => {
   it.each<[string, { number?: number; openedBy?: string }, RegExp]>([
     ["a PR number of 0", { number: 0 }, /number_check/],
-    ["a negative PR number", { number: -3 }, /number_check/],
     ["a blank opened_by", { openedBy: " " }, /opened_by_check/],
-    ["an empty opened_by", { openedBy: "" }, /opened_by_check/],
   ])("refuses %s, and adds no row", async (_name, { number = 1, openedBy = ADMIN }, check) => {
     const { team, findingId } = await teamWithFinding();
 

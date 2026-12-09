@@ -10,7 +10,6 @@ import type { AuditAnswer, OverviewBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { OverviewPage } from "../src/Overview.tsx";
-import { journeyCards } from "../src/overview.ts";
 import { auditRow, controlDetail, ISA, isaOn, NO_CATALOGUE, reviewedRow } from "./audit-fixture.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -78,7 +77,7 @@ const cardOf = (word: string) => {
 
 describe("the journey", () => {
   it("shows each card's word, what it adds, its bar, its state in words and its notes", async () => {
-    open();
+    open({ audit: isaOn({ waiting: 1, controls: [reviewedRow("1.3.3"), auditRow("1.3.4")] }) });
     await screen.findByRole("list", { name: "The journey" });
     const quick = cardOf("Quick");
     expect(quick.getByText("Repo scan and top fixes")).toBeInTheDocument();
@@ -86,36 +85,14 @@ describe("the journey", () => {
     expect(quick.getByText("Current")).toBeInTheDocument();
     expect(quick.getByText(`Last Scan: ${scannedOn}`)).toBeInTheDocument();
     expect(quick.getByText("Next: Standard adds the agent hook and the Judge")).toBeInTheDocument();
-  });
-
-  it("marks only the current card with aria-current=step, and says Done in words (a standard answer)", async () => {
-    open({ level: "standard" });
-    await screen.findByRole("list", { name: "The journey" });
-    const current = within(journey())
-      .getAllByRole("listitem")
-      .filter((li) => li.getAttribute("aria-current") === "step");
-    expect(current.map((li) => li.querySelector(".journey-level")?.textContent)).toEqual([
-      "Standard",
-    ]);
-    expect(cardOf("Quick").getByText("Done")).toBeInTheDocument();
+    // The Audit-ready card's note comes from the audit answer the page passes journeyCards.
+    expect(cardOf("Audit-ready").getByText("1 of 2 Controls have a review")).toHaveClass(
+      "journey-note",
+    );
   });
 });
 
 describe("the page", () => {
-  it("asks 'Are we ready for the audit?' with its one line and no rows", async () => {
-    open();
-    await screen.findByRole("list", { name: "The journey" });
-    const audit = screen.getByRole("region", { name: "Are we ready for the audit?" });
-    expect(within(audit).getByRole("heading", { level: 2 })).toHaveTextContent(
-      "Are we ready for the audit?",
-    );
-    expect(audit).toHaveTextContent(
-      "Warden can answer this at Audit-ready, once Vouch checks your Controls.",
-    );
-    expect(within(audit).queryAllByRole("row")).toEqual([]);
-    expect(within(audit).queryAllByRole("listitem")).toEqual([]);
-  });
-
   describe("opened at #audit, the first day's Vouch step (#945)", () => {
     // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
     const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
@@ -171,18 +148,16 @@ describe("the audit section with no Catalogue on (spec #341)", () => {
     expect(setup.parentElement).toHaveTextContent(/^Turn on a Catalogue on Setup\.$/);
     expect(setup.parentElement).toHaveClass("setup-line");
     expect(audit.queryByRole("list")).toBeNull();
+    expect(audit.queryAllByRole("row")).toEqual([]);
   });
 
-  it.each(["lead", "member"] as const)(
-    "tells a %s an Admin turns one on, with no link",
-    async (role) => {
-      open({}, {}, role);
-      const audit = await auditSection();
-      expect(audit.getByText("An Admin turns on a Catalogue on Setup.")).toBeInTheDocument();
-      expect(audit.queryByRole("link")).toBeNull();
-      expect(audit.queryByRole("list")).toBeNull();
-    },
-  );
+  it.each(["lead"] as const)("tells a %s an Admin turns one on, with no link", async (role) => {
+    open({}, {}, role);
+    const audit = await auditSection();
+    expect(audit.getByText("An Admin turns on a Catalogue on Setup.")).toBeInTheDocument();
+    expect(audit.queryByRole("link")).toBeNull();
+    expect(audit.queryByRole("list")).toBeNull();
+  });
 
   it("shows no pointer while the role isn't known", async () => {
     open({}, {}, null);
@@ -209,41 +184,6 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
     expect(first.getByText("Question 1.3.3?")).toBeInTheDocument();
     expect(first.getByText("Not evidenced")).toHaveClass("audit-verdict");
     expect(first.getByText("Not reviewed")).toBeInTheDocument();
-  });
-
-  it("shows the row's Verdict by shownVerdict: an overridden one, not the worked-out one", async () => {
-    open({
-      audit: isaOn({
-        controls: [
-          auditRow("1.3.3", {
-            verdict: "evidenced",
-            review_state: "reviewed",
-            reviewed_verdict: "not_applicable",
-          }),
-        ],
-      }),
-    });
-    const overridden = await rowOf("1.3.3");
-    expect(overridden.getByText("Not applicable")).toHaveClass("audit-verdict");
-    expect(overridden.getByText("Reviewed")).toHaveClass("audit-review");
-  });
-
-  it("shows Gap in a pill on a Gap's row only", async () => {
-    open({
-      audit: isaOn({
-        gaps: 1,
-        controls: [
-          auditRow("1.3.3", {
-            review_state: "reviewed",
-            reviewed_verdict: "not_evidenced",
-            gap: true,
-          }),
-          reviewedRow("1.3.4"),
-        ],
-      }),
-    });
-    expect((await rowOf("1.3.3")).getByText("Gap")).toHaveClass("audit-gap");
-    expect((await rowOf("1.3.4")).queryByText("Gap")).toBeNull();
   });
 
   it("gives the credit and the licence, a link opening in a new tab, under the rows", async () => {
@@ -573,37 +513,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       expect(address()).toBe("/overview");
     });
 
-    it("an override to Not applicable stored, then no Catalogue: the notice starts with its Done words", async () => {
-      const overridden = () =>
-        json(
-          201,
-          controlDetail("1.3.3", {
-            review_state: "reviewed",
-            reviewed_verdict: "not_applicable",
-            reviews: [
-              {
-                id: "r-1",
-                worked_out_verdict: "not_evidenced",
-                outcome: "overridden",
-                verdict: "not_applicable",
-                reason: "We use no AI tools",
-                reviewed_by: "user_ada",
-                reviewed_at: "2026-11-25T10:30:00Z",
-              },
-            ],
-          }),
-        );
-      const card = within(await openThen(NO_CATALOGUE, { review: overridden }));
-      await userEvent.click(await card.findByRole("button", { name: "Override" }));
-      const form = within(card.getByRole("form"));
-      await userEvent.click(form.getByRole("radio", { name: "Not applicable" }));
-      await userEvent.type(form.getByRole("textbox", { name: "Reason" }), "We use no AI tools");
-      await userEvent.click(form.getByRole("button", { name: "Override" }));
-      await expectNotice(
-        "Overridden to Not applicable. Your review of 1.3.3 is stored, but VDA ISA 2027.1 is off now, so the Overview doesn't show it.",
-      );
-    });
-
     it("a review with no answer, then no Catalogue: the notice says only that the Catalogue is off, not that it's stored", async () => {
       await confirmIn(
         await openThen(NO_CATALOGUE, {
@@ -643,9 +552,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
 
     // Which shown states cover the page is the panel reducer's "uncover", in panel.test.ts.
     it.each<[number, string, "floating" | "pinned", string | null]>([
-      [390, "closes the full-screen panel", "floating", null],
       [1024, "closes the floating panel", "floating", null],
-      [1600, "closes the floating panel", "floating", null],
     ])("at %ipx the notice %s, so it can be read", async (width, _, chosen, shownAfter) => {
       window.innerWidth = width;
       onTestFinished(() => {
@@ -694,7 +601,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
           "the panel's chat input",
           () => within(panel()!).getByRole("textbox", { name: "Message" }),
         ],
-        ["the page", () => rowButton("1.3.4")],
       ])("with focus in %s, the notice leaves focus where it was", async (_, target) => {
         const late = await openWithLateRefresh();
         const focused = await target();
@@ -709,31 +615,33 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     });
 
     // #453: focus in a panel the notice closes would fall to <body>, and the first Tab to the closed Ask Warden button.
-    it.each<[number, string]>([
-      [390, "closes the full-screen panel and takes focus"],
-      [1024, "closes the floating panel and takes focus"],
-    ])("at %ipx, with focus in the card, the notice %s", async (width) => {
-      window.innerWidth = width;
-      onTestFinished(() => {
-        window.innerWidth = 1024;
-      });
-      localStorage.setItem(
-        "warden.askWardenPanel",
-        JSON.stringify({ mode: "floating", width: 400 }),
-      );
-      const card = await openThen(without133());
-      await confirmIn(card);
-      // The card's Done line takes focus, in the panel, before the Overview's answer comes back.
-      await vi.waitFor(() => expect(card).toContainElement(document.activeElement as HTMLElement));
-      const words =
-        "Confirmed. Your review of 1.3.3 is stored, but the Overview no longer shows it.";
-      await expectNotice(words);
-      const notice = screen.getByText(words);
-      await vi.waitFor(() => expect(panel()).toBeNull());
-      await vi.waitFor(() => expect(document.activeElement).toBe(notice));
-      await userEvent.tab();
-      expect(document.activeElement).toBe(await rowButton("1.3.4"));
-    });
+    it.each<[number, string]>([[1024, "closes the floating panel and takes focus"]])(
+      "at %ipx, with focus in the card, the notice %s",
+      async (width) => {
+        window.innerWidth = width;
+        onTestFinished(() => {
+          window.innerWidth = 1024;
+        });
+        localStorage.setItem(
+          "warden.askWardenPanel",
+          JSON.stringify({ mode: "floating", width: 400 }),
+        );
+        const card = await openThen(without133());
+        await confirmIn(card);
+        // The card's Done line takes focus, in the panel, before the Overview's answer comes back.
+        await vi.waitFor(() =>
+          expect(card).toContainElement(document.activeElement as HTMLElement),
+        );
+        const words =
+          "Confirmed. Your review of 1.3.3 is stored, but the Overview no longer shows it.";
+        await expectNotice(words);
+        const notice = screen.getByText(words);
+        await vi.waitFor(() => expect(panel()).toBeNull());
+        await vi.waitFor(() => expect(document.activeElement).toBe(notice));
+        await userEvent.tab();
+        expect(document.activeElement).toBe(await rowButton("1.3.4"));
+      },
+    );
 
     it("with focus on the page, not in the panel, the notice closes the panel and leaves focus where it was", async () => {
       const late = await openWithLateRefresh();
@@ -796,16 +704,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   });
 });
 
-describe("the journey with a Catalogue on (spec #341, story 9)", () => {
-  it("gives the Audit-ready card the note journeyCards works out from the answer", async () => {
-    const audit = isaOn({ waiting: 3, controls: [reviewedRow("1.3.3"), auditRow("1.3.4")] });
-    open({ audit });
-    await screen.findByRole("list", { name: "The journey" });
-    const [note] = journeyCards("quick", SCANNED, audit, overview())[2]!.notes;
-    expect(cardOf("Audit-ready").getByText(note!)).toHaveClass("journey-note");
-  });
-});
-
 describe("waiting and refusals", () => {
   it("shows Loading Overview… until the answer arrives, asking with the session token", async () => {
     const late = deferred<Response>();
@@ -843,6 +741,8 @@ describe("waiting and refusals", () => {
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
   });
 
+  // The refusals' words are the shared CallRefused's, also proven on Findings (Findings.test.tsx), which spec #1275 is
+  // changing; these stay until it lands, so the page's wiring stays proven.
   it("shows the too-many-attempts notice on a 429", async () => {
     open(
       {},
@@ -877,20 +777,6 @@ describe("waiting and refusals", () => {
     await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
   });
 
-  it("asks again when the answer is about another Team, and never shows it", async () => {
-    const answers = [answer({ team: "org_b", open_now: 99 }), answer()];
-    open({}, { overview: () => answers.shift() ?? answer() });
-    expect(
-      await screen.findByText(
-        "Open Findings went from 0 to 7 in 30 days; fix rate 9%.",
-        {},
-        { timeout: 3000 },
-      ),
-    ).toBeInTheDocument();
-    expect(callsTo("/api/overview")).toHaveLength(2);
-    expect(screen.queryByText(/99/)).not.toBeInTheDocument();
-  });
-
   it("after three more answers about another Team, says the server isn't answering", async () => {
     open({}, { overview: () => answer({ team: "org_b", open_now: 99 }) });
     expect(
@@ -898,5 +784,22 @@ describe("waiting and refusals", () => {
     ).toBeInTheDocument();
     expect(callsTo("/api/overview")).toHaveLength(4);
     expect(screen.queryByText(/99/)).not.toBeInTheDocument();
+  });
+
+  // useOverview's own: it reads the answer's Team.
+  it("asks again when the answer is about another Team, and never shows it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const answers = [answer({ team: "org_b", open_now: 99 }), answer()];
+      open({}, { overview: () => answers.shift() ?? answer() });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(
+        await screen.findByText("Open Findings went from 0 to 7 in 30 days; fix rate 9%."),
+      ).toBeInTheDocument();
+      expect(callsTo("/api/overview")).toHaveLength(2);
+      expect(screen.queryByText(/99/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

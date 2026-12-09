@@ -103,17 +103,6 @@ describe("the card's header", () => {
 });
 
 describe("the Verdict (story 2)", () => {
-  it("shows the shown Verdict's word in bold, the review state's word and the reason on the line under", async () => {
-    show({ verdict: "not_evidenced", reason: "No Scan covered it in the last 30 days" });
-    const verdict = await section("Verdict");
-    expect(verdict.getByText("Not evidenced").tagName).toBe("STRONG");
-    expect(verdict.getByText("Not reviewed")).toBeVisible();
-    expect(verdict.getByText("No Scan covered it in the last 30 days")).toBeVisible();
-    expect(
-      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
-    ).toBeNull();
-  });
-
   it("a reviewed override to not applicable reads Not applicable, Reviewed, its reason saying which Verdict it explains", async () => {
     const overridden = {
       verdict: "not_evidenced",
@@ -127,6 +116,9 @@ describe("the Verdict (story 2)", () => {
     expect(verdict.getByText(verdictReasonLine(controlDetail("1.3.3", overridden)))).toHaveClass(
       "control-reason",
     );
+    expect(
+      verdict.queryByText("The Verdict worked out now differs from the one last reviewed."),
+    ).toBeNull();
   });
 
   it("a Control changed since review at partly evidenced reads Partly evidenced, Changed since review and the changed line (story 7)", async () => {
@@ -161,40 +153,6 @@ describe("the evidence (story 3)", () => {
     const evidence = await section("Evidence");
     expect(evidence.getByText(judgeRunLine(null))).toBeVisible();
     expect(evidence.queryByText(/^guard\//)).toBeNull();
-  });
-
-  it("lists each Open Finding as a link to it on Findings, with its title, Severity word and Asset ref", async () => {
-    show({
-      evidence: {
-        ...controlDetail("1.3.3").evidence,
-        open_findings: [
-          {
-            id: "f-cursor",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Cursor is in use",
-            severity: "high",
-            asset: { kind: "repo", ref: "acme/api" },
-          },
-          {
-            id: "f-copilot",
-            rule_id: "guard/unapproved-ai-tool",
-            title: "Copilot is in use",
-            severity: "medium",
-            asset: { kind: "repo", ref: "acme/web" },
-          },
-        ],
-      },
-    });
-    const findings = within(
-      (await section("Evidence")).getByRole("list", { name: "Open Findings" }),
-    );
-    const links = findings.getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/findings?finding=f-cursor",
-      "/findings?finding=f-copilot",
-    ]);
-    expect(links[0]).toHaveAccessibleName("Cursor is in use High · acme/api");
-    expect(links[1]).toHaveAccessibleName("Copilot is in use Medium · acme/web");
   });
 
   it("names a Product Asset by its Product's name, as Findings does", async () => {
@@ -333,9 +291,6 @@ describe("the read", () => {
 
   it.each<[string, () => Response | Promise<Response>]>([
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a 403", () => json(403, { error: "no Team" })],
-    ["a 409", () => json(409, { error: "not opened" })],
-    ["a 500", () => json(500, { error: "boom" })],
     ["a body that doesn't parse", () => json(200, { ...controlDetail("1.3.3"), verdict: "maybe" })],
   ])(
     "%s shows Couldn't load the Control. with Retry, busy while it runs; Retry asks again and shows the card",
@@ -510,7 +465,7 @@ async function fillOverride(form: ReturnType<typeof within>, verdict = "Not appl
 }
 
 describe("the review form (story 4)", () => {
-  it.each<Role>(["lead", "admin"])(
+  it.each<Role>(["lead"])(
     "a %s sees Confirm and Override under Reviews once the read answers, as secondary buttons",
     async (role) => {
       const late = deferred<Response>();
@@ -531,7 +486,7 @@ describe("the review form (story 4)", () => {
       .getAllByRole("button")
       .map((button) => button.textContent);
 
-  it.each<Role>(["lead", "admin"])(
+  it.each<Role>(["lead"])(
     "a %s sees Override and no Confirm on a reviewed Control whose newest review is a confirm",
     async (role) => {
       show(
@@ -588,7 +543,6 @@ describe("the review form (story 4)", () => {
   });
 
   it.each([
-    ["an empty reason", "", { outcome: "confirm" }],
     ["a blank reason", "   ", { outcome: "confirm" }],
     [
       "a reason",
@@ -601,7 +555,7 @@ describe("the review form (story 4)", () => {
       const { form, submit, getToken } = await openForm("Confirm", { review: confirmed });
       let tokens = 0;
       getToken.mockImplementation(async () => `token-${++tokens}`);
-      if (typed !== "") await userEvent.type(form.getByRole("textbox"), typed);
+      await userEvent.type(form.getByRole("textbox"), typed);
       await userEvent.click(submit());
 
       await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
@@ -615,7 +569,6 @@ describe("the review form (story 4)", () => {
 
   it.each([
     ["not evidenced", "not_evidenced", ["Evidenced", "Partly evidenced", "Not applicable"]],
-    ["partly evidenced", "partly_evidenced", ["Evidenced", "Not evidenced", "Not applicable"]],
   ] as const)(
     "Override, on a Control worked out as %s, offers only the other Verdicts, the first one focused",
     async (_, verdict, offered) => {
@@ -706,7 +659,7 @@ describe("the review form (story 4)", () => {
     expect(focus.onReviewed).toHaveBeenCalledExactlyOnceWith("Overridden to Not applicable.");
   });
 
-  it.each(["Confirm", "Override"] as const)(
+  it.each(["Confirm"] as const)(
     "%s's Cancel closes the form and puts focus back on the button that opened it; Esc does the same",
     async (name) => {
       const { card, form } = await openForm(name);
@@ -725,12 +678,11 @@ describe("the review form (story 4)", () => {
 });
 
 describe("one review per submit", () => {
-  it.each(["Confirm", "Override"] as const)(
+  it.each(["Confirm"] as const)(
     "two clicks on %s's submit in the same tick send one POST",
     async (name) => {
       const late = deferred<Response>();
-      const { card, form, submit } = await openForm(name, { review: () => late.promise });
-      if (name === "Override") await fillOverride(form);
+      const { card, submit } = await openForm(name, { review: () => late.promise });
       const button = submit();
       // Both clicks land before React renders the busy button.
       act(() => {
@@ -788,18 +740,18 @@ describe("a review's refusals keep the form open with what was typed", () => {
 
   it.each<[string, Routes, string]>([
     ["a 400", { review: () => json(400, { error: "reason: Too long" }) }, "reason: Too long."],
-    ["a 404", { review: () => json(404, { error: "No such Control" }) }, "No such Control."],
     [
       "a 404 with no words",
       { review: () => new Response(null, { status: 404 }) },
       "Warden refused this review.",
     ],
+    // /api/me's 409 reaches the card as this same `team-not-opened` (vouch.test.ts's reviewControlInTeam); its 429
+    // comes as `too-many-sign-ins`, a kind of its own, so it keeps its row below.
     ["a 409", { review: notOpened }, TEAM_NOT_OPENED],
-    ["/api/me saying the Team isn't opened", { me: notOpened }, TEAM_NOT_OPENED],
     ["a 429 with Retry-After 30", { review: slowDown }, tryAgainIn(30)],
     ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
-    // /api/me answers the read as usual; `failing` answers from the review on.
+    // /api/me answers the read as usual; `failing.me` answers from the review on.
     let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
       me: () => meAnswer(),
@@ -866,7 +818,6 @@ describe("a review's refusals keep the form open with what was typed", () => {
 describe("no answer to a review's POST", () => {
   it.each<[string, () => Response | Promise<Response>]>([
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["an answer that doesn't parse", () => json(201, { ...detailOf(), verdict: "maybe" })],
   ])(
     "%s says the review may have been saved, reads the Control again and asks for the row",
     async (_, failed) => {

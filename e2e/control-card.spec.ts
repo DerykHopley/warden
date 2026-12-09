@@ -5,13 +5,13 @@
 // 1.3.3 through the API, the Member reads the review, and after the Admin marks the Finding a False positive the
 // Verdict worked out now differs from the one reviewed.
 //
-// Slice 7b: Fir's Admin confirms 4.1.3 and overrides 5.2.4 in their cards (story 4), a double click on Confirm's submit
-// for 1.3.4 stores one review, the open forms' layout at three widths, and the Member sees only the line saying a Lead
-// or an Admin reviews a Control (story 5).
+// Slice 7b: Fir's Admin confirms 4.1.3 in its card (story 4), the open forms' layout at three widths, and the Member
+// sees only the line saying a Lead or an Admin reviews a Control (story 5). An override, and one review per submit,
+// are ControlCard.test.tsx's and vouch-reviews-api.test.ts's.
 //
 // Serial, in one worker: the reviews and the False positive can't be undone, so they run after the tests that read
 // the seed's Controls as it left them, each review on its own Control.
-import { ControlDetail, FindingsBody, type Finding } from "@warden/contracts";
+import { FindingsBody, type Finding } from "@warden/contracts";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
@@ -66,14 +66,6 @@ async function openCard(page: Page, width = 1600, ref = "1.3.3") {
   await page.goto("/overview");
   await rowButton(page, ref).click();
   await expect(anyCard(page).getByRole("region", { name: "Verdict" })).toBeVisible();
-}
-
-/** `ref`'s reviews in Fir, read through the API as its Admin. */
-async function firReviews(ref: string) {
-  const { origin, headers } = await asAdmin(FIR);
-  const res = await fetch(`${origin}${ISA_PATH}/controls/${ref}`, { headers });
-  if (!res.ok) throw new Error(`reading Fir's ${ref}: ${res.status} ${await res.text()}`);
-  return ControlDetail.parse(await res.json()).reviews;
 }
 
 test("stories 2 and 3: 1.3.3's card shows its Verdict, reason, credit, and the Open Finding as a link to it on Findings", async ({
@@ -226,66 +218,6 @@ test("story 4: Frances confirms 4.1.3 in its card; its Reviews gain hers, and it
   const row = rowButton(page, "4.1.3");
   await expect(row.locator(".audit-review")).toHaveText("Reviewed");
   await expect(row.locator(".audit-gap")).toHaveText("Gap");
-});
-
-test("story 4: Frances overrides 5.2.4 to Not applicable with a reason, and its row reads Not applicable and Reviewed", async ({
-  page,
-  signIn,
-}) => {
-  await signIn(FRANCES, FIR);
-  await openCard(page, 1600, "5.2.4");
-  const shown = anyCard(page);
-  await shown
-    .getByRole("group", { name: "Review" })
-    .getByRole("button", { name: "Override" })
-    .click();
-  const form = shown.getByRole("form", { name: "Override the Verdict" });
-  const submit = form.getByRole("button", { name: "Override" });
-  await form.getByRole("radio", { name: "Not applicable" }).check();
-  await expect(submit).toBeDisabled();
-  await form.getByRole("textbox", { name: "Reason" }).fill("Fir builds no software for customers.");
-  await submit.click();
-
-  await expect(shown.getByRole("status")).toHaveText("Overridden to Not applicable.");
-  const reviews = shown.getByRole("list", { name: "Reviews" }).getByRole("listitem");
-  await expect(reviews.locator(".control-review-reason")).toHaveText(
-    "Fir builds no software for customers.",
-  );
-  const row = rowButton(page, "5.2.4");
-  await expect(row.locator(".audit-verdict")).toHaveText("Not applicable");
-  await expect(row.locator(".audit-review")).toHaveText("Reviewed");
-});
-
-test("one review per submit: a double click on Confirm's submit for 1.3.4 stores one review", async ({
-  page,
-  signIn,
-}) => {
-  // A repeated run (`--repeat-each`) finds 1.3.4 confirmed, with no Confirm offered: an override offers it again.
-  if ((await firReviews("1.3.4"))[0]?.outcome === "confirmed") {
-    await sendAsAdmin(FIR, "POST", `${ISA_PATH}/controls/1.3.4/reviews`, {
-      outcome: "override",
-      verdict: "not_applicable",
-      reason: "Put back for a repeated run.",
-    });
-  }
-  const before = (await firReviews("1.3.4")).length;
-  await signIn(FRANCES, FIR);
-  await openCard(page, 1600, "1.3.4");
-  const shown = anyCard(page);
-  await shown
-    .getByRole("group", { name: "Review" })
-    .getByRole("button", { name: "Confirm" })
-    .click();
-  await shown
-    .getByRole("form", { name: "Confirm the Verdict" })
-    .getByRole("button", { name: "Confirm" })
-    .dblclick();
-
-  await expect(shown.getByRole("status")).toHaveText("Confirmed.");
-  await expect(shown.getByRole("list", { name: "Reviews" }).getByRole("listitem")).toHaveCount(
-    before + 1,
-  );
-  expect(await firReviews("1.3.4")).toHaveLength(before + 1);
 });
 
 test("stories 5 and 7: Joan reads Frances's confirmation, and after the Finding is a False positive, the card says the Verdict changed", async ({

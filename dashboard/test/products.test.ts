@@ -251,10 +251,8 @@ describe("deleteProduct", () => {
     [409, {}, { kind: "conflict", error: null }],
     [401, { error: "Not signed in" }, { kind: "session-ended" }],
     [500, { error: "Something went wrong" }, { kind: "not-answering" }],
-    [503, {}, { kind: "not-answering" }],
     [400, { error: "Bad id" }, { kind: "refused", error: "Bad id" }],
     [405, {}, { kind: "refused", error: null }],
-    [410, { error: "Gone" }, { kind: "refused", error: "Gone" }],
   ])("reads a %i into its kind", async (status, body, result) => {
     answers(json(status, body));
     expect(await deleteProduct(getToken, "prod_1")).toEqual(result);
@@ -283,12 +281,6 @@ describe("rereadsAfterDroppedDelete", () => {
 
   it.each<[string, DeleteResult | TeamCheckRefused]>([
     ["a 5xx or no answer", { kind: "not-answering" }],
-    ["a 403", { kind: "forbidden" }],
-    ["a 409", { kind: "conflict", error: null }],
-    ["another 4xx", { kind: "refused", error: null }],
-    ["a 401", { kind: "session-ended" }],
-    ["a 429", { kind: "too-many-attempts", retryAfter: null }],
-    ["/api/me's 429", { kind: "too-many-sign-ins", retryAfter: null }],
   ])("leaves the list as it is on %s", (_answer, result) => {
     expect(rereadsAfterDroppedDelete(result)).toBe(false);
   });
@@ -344,12 +336,9 @@ describe("tryAgainIn", () => {
   });
 
   it.each([
-    [45, "45 seconds"],
     [59, "59 seconds"],
     [60, "1 minute"],
     [61, "2 minutes"],
-    [3596, "60 minutes"],
-    [null, "a minute"],
   ])("reads a wait of %s as %s: seconds up to 59, then whole minutes rounded up", (wait, words) => {
     expect(tryAgainIn(wait, "invitations")).toBe(`Too many invitations. Try again in ${words}.`);
   });

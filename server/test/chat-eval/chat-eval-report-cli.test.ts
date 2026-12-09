@@ -112,9 +112,6 @@ describe("leavesFolder: whether a path relative to a folder leaves it (#1115)", 
     [`..${sep}x`, true],
     [resolve("/x"), true],
     ["..old.jsonl", false],
-    [join("..x", "chat-runs.json"), false],
-    [join("x", "..y"), false],
-    ["x", false],
   ])("%s: %s", (path, leaves) => {
     expect(leavesFolder(path)).toBe(leaves);
   });
@@ -132,16 +129,6 @@ describe("eval:chat-report: the report from the run list and its saved results",
     expect(readFileSync(report, "utf8")).toBe(
       renderChatReport(readChatReportInputs(runsFile).inputs),
     );
-  });
-
-  it("renders with no hand labels when the hand-labels file is missing, and exits 0", async () => {
-    const { runsFile, report } = reportFolder(RUN_LIST, FILES, null);
-
-    const { code, stderr } = await chatReport([runsFile, report]);
-
-    expect(stderr).toBe("");
-    expect(code).toBe(0);
-    expect(readFileSync(report, "utf8")).toContain("No hand labels yet.");
   });
 
   it("takes relative paths from where pnpm was run (INIT_CWD)", async () => {
@@ -173,28 +160,34 @@ describe("eval:chat-report: the report from the run list and its saved results",
       `from \`${name}/chat-runs.json\`, the results files in \`${name}/chat-results/\``,
     );
   });
+});
 
-  it("reports a run whose models leave out one missing cases, as the paid run leaves out gpt-oss-120b", async () => {
-    const { runsFile, report } = reportFolder(
+// The inputs the command reads, in-process: the first case above proves the command writes what they render, and the
+// refusals below prove it exits 2 on what they throw.
+describe("readChatReportInputs: what the report is rendered from", () => {
+  /** The report rendered from `reportFolder(...args)`'s inputs. */
+  const rendered = (...args: Parameters<typeof reportFolder>) =>
+    renderChatReport(readChatReportInputs(reportFolder(...args).runsFile).inputs);
+
+  it("reads no hand labels when the hand-labels file is missing", () => {
+    expect(rendered(RUN_LIST, FILES, null)).toContain("No hand labels yet.");
+  });
+
+  it("takes a run whose models leave out one missing cases, as the paid run leaves out gpt-oss-120b", () => {
+    const text = rendered(
       { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU] }] },
       { ...FILES, "second.jsonl": [...fullFile(CASES), ...ossLines()] },
     );
 
-    const { code, stderr } = await chatReport([runsFile, report]);
-
-    expect(stderr).toBe("");
-    expect(code).toBe(0);
-    expect(readFileSync(report, "utf8")).toContain(
-      `Not in second's models, so left out of its results: \`${OSS}\``,
-    );
+    expect(text).toContain(`Not in second's models, so left out of its results: \`${OSS}\``);
   });
 
   // A case added after a run (#1172) has no line in its file: the run list names it in the run's `predates`, and the
   // run still renders, naming it. A run missing a case it doesn't predate (one that stopped partway) is refused (below).
-  it("renders a run whose file has no line for a newer case its run predates, naming it, and exits 0", async () => {
+  it("takes a run whose file has no line for a newer case its run predates, naming it", () => {
     const newer = CASES.find((c) => c.name === "patch-cve-why-fixed")!;
     const older = CASES.filter((c) => c !== newer);
-    const { runsFile, report } = reportFolder(
+    const text = rendered(
       {
         ...RUN_LIST,
         runs: [FIRST, SECOND].map((run) => ({ ...run, predates: [newer.name] })),
@@ -208,11 +201,14 @@ describe("eval:chat-report: the report from the run list and its saved results",
       },
     );
 
-    const { code, stderr } = await chatReport([runsFile, report]);
+    expect(text).toContain(`Predates: \`${newer.name}\`.`);
+  });
 
-    expect(stderr).toBe("");
-    expect(code).toBe(0);
-    expect(readFileSync(report, "utf8")).toContain(`Predates: \`${newer.name}\`.`);
+  // The command exits 2 on it as on the run list that isn't JSON (below).
+  it("refuses a hand-labels file that isn't JSON, naming it", () => {
+    const { runsFile } = reportFolder(RUN_LIST, FILES, "not json");
+
+    expect(() => readChatReportInputs(runsFile)).toThrow("chat-hand-labels.json isn't JSON");
   });
 });
 
@@ -254,12 +250,6 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
         ...FILES,
         "second.jsonl": [...fullFile(CASES), ...ossLines()],
       },
-      `${OSS} has no line for case "${CASES[0]!.name}"`,
-    ],
-    [
-      "a model the run names missing a case",
-      { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU, OSS] }] },
-      { ...FILES, "second.jsonl": [...fullFile(CASES), ...ossLines()] },
       `${OSS} has no line for case "${CASES[0]!.name}"`,
     ],
     [
@@ -317,7 +307,6 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     ...change,
   });
   const labelInputs: [string, unknown, Record<string, ChatEvalResultLine[] | string>, string][] = [
-    ["a hand-labels file that isn't JSON", "not json", FILES, "chat-hand-labels.json isn't JSON"],
     [
       "a label on a run not in the run list",
       { labels: [label({ run: "third" })] },
@@ -354,19 +343,6 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 
-  it("at a report path that is the hand-labels file", async () => {
-    const folder = reportFolder();
-    const labelsFile = join(folder.folder, "chat-hand-labels.json");
-    const before = folderBytes(folder.folder);
-
-    const { code, stdout, stderr } = await chatReport([folder.runsFile, labelsFile]);
-
-    expect(code).toBe(2);
-    expect(stdout).toBe("");
-    expect(stderr).toBe(`${labelsFile} is one of eval:chat-report's inputs\n`);
-    expect(folderBytes(folder.folder)).toEqual(before);
-  });
-
   it("at a hand-labels file it can't read, naming the read error", async () => {
     const folder = reportFolder(RUN_LIST, FILES, null);
     const labelsFile = join(folder.folder, "chat-hand-labels.json");
@@ -379,20 +355,6 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(stdout).toBe("");
     expect(stderr).toContain(`can't read the hand labels ${labelsFile}: EISDIR`);
     expect(stderr).not.toContain("isn't JSON");
-    expect(folderBytes(folder.folder)).toEqual(before);
-  });
-
-  it("at a report path linked to a results file no run names, which keeps its bytes", async () => {
-    const folder = reportFolder(RUN_LIST, { ...FILES, "other.jsonl": fullFile(CASES) });
-    const link = join(folder.folder, "link.md");
-    symlinkSync(join(folder.folder, "chat-results", "other.jsonl"), link);
-    const before = folderBytes(folder.folder);
-
-    const { code, stdout, stderr } = await chatReport([folder.runsFile, link]);
-
-    expect(code).toBe(2);
-    expect(stdout).toBe("");
-    expect(stderr).toBe(`${link} is inside chat-results/, which holds the raw results\n`);
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 
@@ -424,20 +386,8 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 
-  // A name starting with `..` stays inside the folder (#1115): only a first segment of `..` leaves it.
-  it("at a report path inside chat-results/ whose name starts with .., which keeps its bytes", async () => {
-    const folder = reportFolder(RUN_LIST, { ...FILES, "..old.jsonl": fullFile(CASES) });
-    const old = join(folder.folder, "chat-results", "..old.jsonl");
-    const before = folderBytes(folder.folder);
-
-    const { code, stdout, stderr } = await chatReport([folder.runsFile, old]);
-
-    expect(code).toBe(2);
-    expect(stdout).toBe("");
-    expect(stderr).toBe(`${old} is inside chat-results/, which holds the raw results\n`);
-    expect(folderBytes(folder.folder)).toEqual(before);
-  });
-
+  // A name starting with `..` stays inside the folder (#1115): only a first segment of `..` leaves it (leavesFolder's
+  // ..old.jsonl row). An existing file's path is the case before this one's.
   it("at a new report path inside chat-results/ whose name starts with .., which isn't made", async () => {
     const folder = reportFolder();
     const report = join(folder.folder, "chat-results", "..report.md");

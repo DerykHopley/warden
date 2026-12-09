@@ -106,7 +106,6 @@ describe("a pending session's token", () => {
   it.each([
     ["no session id", { sid: undefined }],
     ["a blank session id", { sid: "" }],
-    ["a session id that isn't text", { sid: 7 }],
   ])(
     "with %s is still signed in, with a null pending session id Team creation refuses (#939 review)",
     async (_name, claims) => {

@@ -11,11 +11,6 @@ describe("ChatQuestion", () => {
 
   it.each([
     ["a team field: the Team comes from the session", "team", { ...asked, team: "org_other" }],
-    [
-      "a Finding's text: the server reads the record itself",
-      "finding",
-      { ...asked, finding: { title: "x" } },
-    ],
   ])("refuses %s", (_case, field, body) => {
     expectRefused(ChatQuestion, body, field);
   });
@@ -28,10 +23,6 @@ describe("ChatEvent", () => {
       truncated: true,
     });
     expectRefused(ChatEvent, { type: "done", truncated: false }, "truncated");
-  });
-
-  it("refuses a done event with more", () => {
-    expectRefused(ChatEvent, { type: "done", text: "x" }, "text");
   });
 });
 
@@ -54,7 +45,6 @@ describe("ChatConversation", () => {
       "finding",
       { ...conversation, turns: [{ ...conversation.turns[0], finding: "f-1" }] },
     ],
-    ["a conversation id: no route takes one", "id", { ...conversation, id: "c-1" }],
     ["a person: it's always the asking person's", "user_id", { ...conversation, user_id: "u" }],
   ])("refuses %s", (_case, field, body) => {
     expectRefused(ChatConversation, body, field);

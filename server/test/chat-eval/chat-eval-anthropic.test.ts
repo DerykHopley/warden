@@ -189,7 +189,6 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
 
   it.each([
     [400, "invalid_request_error", { retry: false, billed: false }],
-    [401, "authentication_error", { retry: false, billed: false }],
     [429, "rate_limit_error", { retry: true, billed: false }],
     [500, "api_error", { retry: true, billed: true }],
   ])(

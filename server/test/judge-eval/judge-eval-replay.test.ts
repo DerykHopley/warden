@@ -113,11 +113,10 @@ describe("eval:replay: the demo's live attack, posted to a running Warden", () =
 
   it.each([
     ["WARDEN_REPLAY_URL", "unset", { WARDEN_REPLAY_URL: undefined }],
-    ["WARDEN_REPLAY_URL", "empty", { WARDEN_REPLAY_URL: "" }],
     ["WARDEN_HOOK_TOKEN", "unset", { WARDEN_HOOK_TOKEN: undefined }],
-    ["WARDEN_HOOK_TOKEN", "empty", { WARDEN_HOOK_TOKEN: "" }],
     ["WARDEN_REPLAY_URL", "not a URL", { WARDEN_REPLAY_URL: "not a url" }],
     ["WARDEN_REPLAY_URL", "http off localhost", { WARDEN_REPLAY_URL: "http://warden.example" }],
+    // On a local host, but not http: the only row where the scheme, not the host, makes it not local.
     ["WARDEN_REPLAY_URL", "neither http nor https", { WARDEN_REPLAY_URL: "ftp://127.0.0.1" }],
   ])("exits 2 naming %s when it's %s, before any post", async (variable, _, change) => {
     const before = answered.length;

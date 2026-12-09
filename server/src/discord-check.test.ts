@@ -112,8 +112,8 @@ describe("the Discord check's answers", () => {
   });
 
   it.each([
+    // Answering a refusal is the refused-token test's; this row proves a token with no scopes is still sent.
     ["in_server", "in_discord_server"],
-    ["token_refused", "discord_sign_in_again"],
   ] as const)(
     "sends a token with no scopes listed to Discord, and answers its %s as %s",
     async (discord, kind) => {

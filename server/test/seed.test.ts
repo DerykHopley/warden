@@ -1043,23 +1043,8 @@ describe("pnpm seed", () => {
     expect(await demoFindingsOf(team)).toHaveLength(DEMO_COUNT);
   });
 
-  it("adds the demo Product to a Team seeded without it, its secret under the old Rule id and envLocal Accepted", async () => {
-    // The preview's case: warden_preview was seeded before 7cfe35b and before the demo Product, then decided.
-    const team = await teamWith([["user_admin", "admin"]]);
-    await seedDemo({ pool, team, now: NOW, withProduct: false });
-    await asSeededBeforeRename(team);
-    await findings.accept(team, (await demoFinding(team, "envLocal")).id, {
-      actor: lead,
-      reason: "Not reachable here",
-      until: "2027-01-01T00:00:00Z",
-    });
-
-    const { code, output } = await runInServer(["node", "src/seed.ts", team], env());
-
-    expect(output).toContain(`"message":"demo Findings, demo Product and ISA2027 seeded"`);
-    expect(code).toBe(0);
-    await expectOneDemoProduct(team);
-  });
+  // Adding the demo Product to a Team seeded without it (the old Rule id, #209's Accepted Findings) is seedDemo's
+  // rerun cases above; the command's "seeded" answer is the case before this one.
 
   it("exits 1 through 'demo seed failed' when another Team holds the demo installation, naming the error", async () => {
     const team = await teamWith([["user_admin", "admin"]]);
@@ -1187,18 +1172,7 @@ describe("pnpm seed", () => {
     expect(await findings.list(team)).toEqual([]);
   });
 
-  it("exits 1 before connecting without WARDEN_SEED_DEMO", async () => {
-    const team = await teamWith([["user_admin", "admin"]]);
-
-    const { code, output } = await runInServer(["node", "src/seed.ts", team], {
-      ...env(),
-      WARDEN_SEED_DEMO: "",
-    });
-
-    expect(code).toBe(1);
-    expect(output).toContain("Set WARDEN_SEED_DEMO");
-    expect(await findings.list(team)).toEqual([]);
-  });
+  // No WARDEN_SEED_DEMO is seedRefusal's case; the #476 case below proves the command exits on its refusal.
 
   it("exits 1 naming what's wrong: no Team named, a Team Warden doesn't have, or other Findings", async () => {
     const unnamed = await runInServer(["node", "src/seed.ts"], env());
@@ -1316,15 +1290,7 @@ describe("the demo seed with the CVE snapshot not loaded", () => {
     });
   });
 
-  it("as a command, exits 1 naming load-cves", async () => {
-    const team = await ownTeam();
-
-    const { code, output } = await runInServer(["node", "src/seed.ts", team], ownEnv());
-
-    expect(code).toBe(1);
-    expect(output).toContain("load-cves");
-    expect(await ownFindings.list(team)).toEqual([]);
-  });
+  // The command's exit 1 naming load-cves is the last case's, which also proves nothing is written.
 
   it("with --no-product, seeds the demo Findings and no Product, and run again with it is already seeded", async () => {
     const team = await ownTeam();

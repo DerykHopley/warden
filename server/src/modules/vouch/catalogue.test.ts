@@ -71,10 +71,6 @@ describe("loadCatalogue", () => {
       await rm(folder, { recursive: true, force: true });
     });
 
-    it("loads the copies as it loads the folder", () => {
-      expect(loadCatalogue(folder)).toEqual(loadCatalogue());
-    });
-
     it("throws naming a missing file", async () => {
       await rm(join(folder, "controls-added.yaml"));
 

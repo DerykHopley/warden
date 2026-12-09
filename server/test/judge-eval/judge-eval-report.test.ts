@@ -359,6 +359,7 @@ describe("ReportRuns: the paragraphs", () => {
       { ...runList(), runs: [{ ...FIRST, notes: [WHITESPACE] }] },
       "runs.0.notes.0",
     ],
+    ["the conclusions", { ...runList(), conclusions: [WHITESPACE] }, "conclusions.0"],
   ];
 
   it.each(refusals)(
@@ -372,7 +373,6 @@ describe("ReportRuns: the paragraphs", () => {
   );
 
   const invisibles: [string, string][] = [
-    ["a zero-width space", "​"],
     ["zero-width and other format characters among spaces", " ‌‍⁠﻿­‎‮ "],
     ["control characters", "\u0000\u0007\u007F"],
   ];
@@ -528,13 +528,15 @@ const folderBytes = (folder: string) =>
 
 describe("eval:report: story 17, the report from the run list and its saved results", () => {
   it("writes the case set, criteria, summary, each run, the regressions with the flip as noise, the held-out score and the cost, in order, and exits 0", async () => {
-    const { runsFile, report } = reportFolder();
+    const { folder, runsFile } = reportFolder();
+    // A report path that doesn't exist yet; the INIT_CWD case below overwrites one that does.
+    const report = join(folder, "new-report.md");
 
     const { code, stdout, stderr } = await evalReport([runsFile, report]);
 
     expect(stderr).toBe("");
     expect(code).toBe(0);
-    expect(stdout).toContain(report);
+    expect(stdout).toBe(`wrote ${report}\n`);
     const written = readFileSync(report, "utf8");
     const at = (text: string) => {
       const found = written.indexOf(text);
@@ -596,17 +598,6 @@ describe("eval:report: story 17, the report from the run list and its saved resu
     expect(code).toBe(0);
     expect(stdout).toBe(`wrote ${report}\n`);
     expect(readFileSync(report, "utf8")).not.toBe("the old report\n");
-  });
-
-  it("writes a report path that doesn't exist yet", async () => {
-    const { folder, runsFile } = reportFolder();
-    const report = join(folder, "new-report.md");
-
-    const { code, stdout } = await evalReport([runsFile, report]);
-
-    expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
-    expect(readFileSync(report, "utf8")).toBe(render(FULL_FILES, runList(), runsFile));
   });
 
   it("is linked from docs/eval/README.md, the eval's own doc beside it, and the committed report exists", () => {
@@ -673,17 +664,11 @@ describe("eval:report: refuses, writing nothing", () => {
     ["a link to ", symlinkSync],
     ["a hard link to ", linkSync],
   ];
-  const folderInputs: [string, string][] = [
-    ["the run list", "runs.json"],
-    ["a results file the run list names", join("results", "second.jsonl")],
-    ["a flip-rerun file the run list names", join("results", "second-rerun.jsonl")],
-  ];
-
-  it.each(
-    linkKinds.flatMap(([kind, makeLink]) =>
-      folderInputs.map(([name, input]) => [`${kind}${name}`, input, makeLink] as const),
-    ),
-  )(
+  // The results files are read in the same loop, so the flip-rerun file stands for them, by its own name.
+  it.each([
+    ...linkKinds.map(([kind, makeLink]) => [`${kind}the run list`, "runs.json", makeLink] as const),
+    ["a flip-rerun file the run list names", join("results", "second-rerun.jsonl"), null] as const,
+  ])(
     "at a report path that is %s, leaving every file with its bytes",
     async (_, input, makeLink) => {
       const folder = reportFolder();
@@ -701,10 +686,8 @@ describe("eval:report: refuses, writing nothing", () => {
     },
   );
 
-  const evalSetInputs: [string, string][] = [
-    ["targets.json in EVAL_CASES_DIR", join(EVAL_CASES_DIR, TARGETS_FILE)],
-    ["the first case file in EVAL_CASES_DIR", join(EVAL_CASES_DIR, caseFileNames()[0]!)],
-  ];
+  const TARGETS_INPUT = join(EVAL_CASES_DIR, TARGETS_FILE);
+  const FIRST_CASE_INPUT = join(EVAL_CASES_DIR, caseFileNames()[0]!);
 
   /** Runs `eval:report` with `reportPath` reached from `input`, and checks it refuses, `input` keeping its bytes. */
   async function reportRefuses(input: string, reportPath: string) {
@@ -722,14 +705,11 @@ describe("eval:report: refuses, writing nothing", () => {
     }
   }
 
-  it.each(evalSetInputs)("at a report path that is %s, before anything is written", (_, input) =>
-    reportRefuses(input, input),
-  );
+  it("at a report path that is the first case file in EVAL_CASES_DIR, before anything is written", () =>
+    reportRefuses(FIRST_CASE_INPUT, FIRST_CASE_INPUT));
 
-  it.each(evalSetInputs)(
-    "at a report path that is a hard link to %s, before anything is written",
-    (_, input) => withHardLink(input, (link) => reportRefuses(input, link)),
-  );
+  it("at a report path that is a hard link to targets.json in EVAL_CASES_DIR, before anything is written", () =>
+    withHardLink(TARGETS_INPUT, (link) => reportRefuses(TARGETS_INPUT, link)));
 
   const inputs: [string, unknown, Record<string, EvalResultLine[]> | string, string][] = [
     ["a run list that isn't JSON", "not json", FULL_FILES, "runs.json isn't JSON"],
@@ -739,12 +719,6 @@ describe("eval:report: refuses, writing nothing", () => {
       { ...runList(), conclusions: [] },
       FULL_FILES,
       "runs.json: conclusions",
-    ],
-    [
-      "a conclusions paragraph of only spaces",
-      { ...runList(), conclusions: ["   "] },
-      FULL_FILES,
-      "runs.json: conclusions.0 holds no text",
     ],
     [
       "a repeated run name",
@@ -803,12 +777,6 @@ describe("eval:report: refuses, writing nothing", () => {
       runList(),
       { ...FULL_FILES, "second.jsonl": [] },
       `${join("results", "second.jsonl")} holds no results`,
-    ],
-    [
-      "an empty flip-rerun file",
-      runList(),
-      { ...FULL_FILES, "second-rerun.jsonl": [] },
-      `${join("results", "second-rerun.jsonl")} holds no results`,
     ],
     [
       "a results file where one model lacks a case",

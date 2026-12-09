@@ -137,18 +137,7 @@ describe("a Patch Finding's assessment (stories 5 and 6)", () => {
     expect(answer.links.osv).toContain("https://osv.dev/vulnerability/GHSA-rvqx-wpfh-mfx7");
   });
 
-  it("reads verdict unknown, with the verdict's reason, for a dependency with no version", async () => {
-    const teamId = await team();
-    const { finding } = await savedFlows(teamId, null);
-
-    const answer = await assessment(teamId, finding.id);
-
-    expect(answer).toMatchObject({
-      verdict: "unknown",
-      reason: "no version given",
-      dependency: langflow(null),
-    });
-  });
+  // A dependency with no version reads unknown, "no version given": verdict-port.test.ts's whitespace rows.
 
   it("isn't overdue once Accepted until a date ahead, nor once Fixed by the upgrade to 1.3.0", async () => {
     const teamId = await team();

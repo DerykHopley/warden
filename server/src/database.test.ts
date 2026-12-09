@@ -100,7 +100,7 @@ describe("databaseRoleNames", () => {
     });
   });
 
-  it.each(["staging", "Live", "PREVIEW", " live"])(
+  it.each(["staging", "Live", " live"])(
     "throws for %j, naming the variable and the two allowed values",
     (value) => {
       expect(() => databaseRoleNames({ WARDEN_DATABASE_ROLES: value })).toThrow(

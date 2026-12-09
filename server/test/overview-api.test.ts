@@ -126,30 +126,30 @@ const as = async (userId: string, claims: Record<string, unknown>) => ({
 });
 
 describe("GET /api/overview", () => {
-  it.each<[Role, string]>([
-    ["member", "user_member"],
-    ["lead", "user_lead"],
-    ["admin", "user_admin"],
-  ])("answers a %s their Team's overview, at Quick", async (_role, userId) => {
-    const team = await teamWithFindings([".claude/a.json", ".claude/b.json"]);
+  // A later case answers a Member, a Lead and an Admin the same; the Member stands for them here.
+  it.each<[Role, string]>([["member", "user_member"]])(
+    "answers a %s their Team's overview, at Quick",
+    async (_role, userId) => {
+      const team = await teamWithFindings([".claude/a.json", ".claude/b.json"]);
 
-    const { status, body } = await getOverview(await as(userId, activeOrganization(team)));
+      const { status, body } = await getOverview(await as(userId, activeOrganization(team)));
 
-    expect(status).toBe(200);
-    expect(OverviewBody.parse(body)).toEqual({
-      team,
-      level: "quick",
-      audit: NO_CATALOGUE,
-      agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
-      last_scan_at: "2026-11-24T09:00:00Z",
-      last_scan_at_by_module: { guard: "2026-11-24T09:00:00Z", patch: null, vouch: null },
-      has_findings: true,
-      period_days: 30,
-      open_at_start: 0,
-      open_now: 2,
-      fix_rate: { fixed: 0, of: 2 },
-    });
-  });
+      expect(status).toBe(200);
+      expect(OverviewBody.parse(body)).toEqual({
+        team,
+        level: "quick",
+        audit: NO_CATALOGUE,
+        agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
+        last_scan_at: "2026-11-24T09:00:00Z",
+        last_scan_at_by_module: { guard: "2026-11-24T09:00:00Z", patch: null, vouch: null },
+        has_findings: true,
+        period_days: 30,
+        open_at_start: 0,
+        open_now: 2,
+        fix_rate: { fixed: 0, of: 2 },
+      });
+    },
+  );
 
   it("never counts another Team's Findings", async () => {
     const teamA = await teamWithFindings([".claude/a.json"]);

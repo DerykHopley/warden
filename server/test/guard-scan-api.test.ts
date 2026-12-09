@@ -410,7 +410,7 @@ describe("a Guard Scan of a linked repo (stories 3, 4)", () => {
     expect(after).toHaveLength(2);
   });
 
-  it("opens a Finding for a broad Bash allow, one per file that skips permission checks, and the two whole-repo agent-config Rules, each with its fix (story 3)", async () => {
+  it("opens a Finding for a broad Bash allow, one per file that skips permission checks, the two whole-repo agent-config Rules, an MCP server without a pinned version and another AI tool's config, each with its fix (story 3)", async () => {
     const team = await newTeam();
     // Joined from parts, so this file never holds the flag or the mode for a Guard Scan of Warden to report.
     const flag = ["--dangerously", "-skip-permissions"].join("");
@@ -428,6 +428,24 @@ describe("a Guard Scan of a linked repo (stories 3, 4)", () => {
         path: "scripts/agent.sh",
         text: `#!/bin/sh\nclaude ${flag} -p "$1"\n`,
       },
+      {
+        path: ".mcp.json",
+        text: `${JSON.stringify(
+          {
+            mcpServers: {
+              docs: { type: "http", url: "https://example.com/mcp" },
+              // An npm option's value before the package isn't read as the package.
+              github: {
+                command: "npx",
+                args: ["--prefix", "/opt/x", "-y", "some-mcp-server@latest"],
+              },
+            },
+          },
+          null,
+          2,
+        )}\n`,
+      },
+      { path: ".cursorrules", text: "Always use tabs.\n" },
       // Last, so the whole-repo Rules see it only if they run after the repo's last file.
       { path: "CLAUDE.md", text: "# Guarded\n\nRun the tests before each commit.\n" },
     ];
@@ -441,6 +459,8 @@ describe("a Guard Scan of a linked repo (stories 3, 4)", () => {
     const skip = packRule("guard/permission-skip");
     const readEnv = packRule("guard/agent-can-read-env");
     const noGuard = packRule("guard/no-runtime-guard");
+    const mcp = packRule("guard/mcp-server-unpinned");
+    const tool = packRule("guard/unapproved-ai-tool");
     expect(opened).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -498,90 +518,35 @@ describe("a Guard Scan of a linked repo (stories 3, 4)", () => {
             summary: `1 place skips the agent's permission checks (${flag}) in scripts/agent.sh, on line 2. To fix: ${skip.fix}`,
           },
         }),
+        expect.objectContaining({
+          asset: repo,
+          rule_id: mcp.ruleId,
+          status: "open",
+          severity: "medium",
+          title: mcp.title,
+          location: { kind: "file", path: ".mcp.json", line: 7 },
+          evidence: {
+            summary: `1 MCP server without a pinned version (github) in .mcp.json, on line 7. To fix: ${mcp.fix}`,
+          },
+        }),
+        expect.objectContaining({
+          asset: repo,
+          rule_id: tool.ruleId,
+          status: "open",
+          severity: "medium",
+          title: tool.title,
+          location: { kind: "file", path: ".cursor" },
+          evidence: {
+            summary: `Cursor config in 1 path (.cursorrules). Claude Code is the only approved AI tool. To fix: ${tool.fix}`,
+          },
+        }),
       ]),
     );
-    expect(opened).toHaveLength(5);
-    expect(guard.logLines().join("")).toContain('"observations":5');
+    expect(opened).toHaveLength(7);
+    expect(guard.logLines().join("")).toContain('"observations":7');
   });
 
-  it("opens a Finding for an MCP server without a pinned version, with its fix, then marks it Fixed once pinned (stories 3, 4)", async () => {
-    const team = await newTeam();
-    const mcpJson = (pkg: string) => ({
-      path: ".mcp.json",
-      text: `${JSON.stringify(
-        {
-          mcpServers: {
-            docs: { type: "http", url: "https://example.com/mcp" },
-            // An npm option's value before the package isn't read as the package.
-            github: { command: "npx", args: ["--prefix", "/opt/x", "-y", pkg] },
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    });
-    let current: RepoFile[] = [guarded, mcpJson("some-mcp-server@latest")];
-    const guard = guardApp(readerOf(() => files(current)()));
-    await linkRepos(guard.repoAssets, team, [repo.ref], LEAD);
-
-    expect((await scanRepo(guard, team)).exit).toBe(0);
-
-    const mcp = packRule("guard/mcp-server-unpinned");
-    const opened = await listFindings(guard, team);
-    expect(opened).toEqual([
-      expect.objectContaining({
-        asset: repo,
-        rule_id: mcp.ruleId,
-        status: "open",
-        severity: "medium",
-        title: mcp.title,
-        location: { kind: "file", path: ".mcp.json", line: 7 },
-        evidence: {
-          summary: `1 MCP server without a pinned version (github) in .mcp.json, on line 7. To fix: ${mcp.fix}`,
-        },
-      }),
-    ]);
-
-    current = [guarded, mcpJson("some-mcp-server@1.2.3")];
-    expect((await scanRepo(guard, team)).exit).toBe(0);
-
-    expect(await listFindings(guard, team)).toEqual([
-      expect.objectContaining({ id: opened[0]!.id, rule_id: mcp.ruleId, status: "fixed" }),
-    ]);
-  });
-
-  it("opens a Finding for another AI tool's config, with its fix, then marks it Fixed once removed (stories 3, 4)", async () => {
-    const team = await newTeam();
-    const cursorRules: RepoFile = { path: ".cursorrules", text: "Always use tabs.\n" };
-    let current: RepoFile[] = [guarded, cursorRules];
-    const guard = guardApp(readerOf(() => files(current)()));
-    await linkRepos(guard.repoAssets, team, [repo.ref], LEAD);
-
-    expect((await scanRepo(guard, team)).exit).toBe(0);
-
-    const tool = packRule("guard/unapproved-ai-tool");
-    const opened = await listFindings(guard, team);
-    expect(opened).toEqual([
-      expect.objectContaining({
-        asset: repo,
-        rule_id: tool.ruleId,
-        status: "open",
-        severity: "medium",
-        title: tool.title,
-        location: { kind: "file", path: ".cursor" },
-        evidence: {
-          summary: `Cursor config in 1 path (.cursorrules). Claude Code is the only approved AI tool. To fix: ${tool.fix}`,
-        },
-      }),
-    ]);
-
-    current = [guarded];
-    expect((await scanRepo(guard, team)).exit).toBe(0);
-
-    expect(await listFindings(guard, team)).toEqual([
-      expect.objectContaining({ id: opened[0]!.id, rule_id: tool.ruleId, status: "fixed" }),
-    ]);
-  });
+  // Marking a Finding Fixed once its file changes is the secret Rules' first case: reconcile is the same for every Rule.
 
   it("keeps an accepted AI tool Finding the same Finding while any of the tool's config stays (stories 3, 4)", async () => {
     const team = await newTeam();
