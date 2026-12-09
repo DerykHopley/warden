@@ -131,8 +131,11 @@ body {
 
 /* The app's frame: the header and the page in one column, and the Ask Warden panel beside them when pinned. The
    column takes the width the panel leaves, and the pages' layouts follow the column's width (container queries on
-   `app-column`), not the window's: the breakpoints in docs/design.md, Layout, are the column's. */
+   `app-column`), not the window's: the breakpoints in docs/design.md, Layout, are the column's. The shell sets the
+   panel's width (`--panel-width`) on the frame, and its inset is declared here, so the column and the panel read one
+   value each: from 1100px the column makes room for a floating panel (spec #1448, story 10; the 1100px block below). */
 .app-frame {
+  --panel-inset: 16px;
   display: flex;
   min-height: 100vh;
 }
@@ -2891,9 +2894,8 @@ html {
 }
 
 /* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. It sits
-   --panel-inset in from the window's edges (and below the header). */
+   --panel-inset (the frame's) in from the window's edges (and below the header). */
 .ask-warden.floating {
-  --panel-inset: 16px;
   position: fixed;
   top: calc(var(--header-height, 61px) + var(--panel-inset));
   right: var(--panel-inset);
@@ -2912,6 +2914,17 @@ html {
   .ask-warden.floating {
     top: var(--panel-inset);
     width: min(var(--panel-width), calc(100vw - var(--side-width) - 2 * var(--panel-inset)));
+  }
+}
+
+/* From 1100px (`PIN_FROM` in panel.ts: keep the two in step) a floating panel makes room for itself: the column's
+   right padding is the panel's width and its two insets, so the page ends --panel-inset left of the panel and centres
+   between the sidebar and the panel, and the pages' container queries follow the narrower column, as beside a pinned
+   panel. Under 1100px it floats over the page; closed (the button) or pinned, the column is as before. A window query,
+   as the sidebar's: the panel is outside the column. */
+@media (min-width: 1100px) {
+  .app-frame:has(> .ask-warden.floating) > .app-column {
+    padding-right: calc(var(--panel-width) + 2 * var(--panel-inset));
   }
 }
 

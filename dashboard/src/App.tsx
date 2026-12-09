@@ -424,9 +424,11 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  const frameStyle = (
-    headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
-  ) as CSSProperties | undefined;
+  // The panel's width sits on the frame (why: the `.app-frame` rule in styles.css).
+  const frameStyle = {
+    "--panel-width": `${panelState.state.width}px`,
+    ...(headerHeight === null ? {} : { "--header-height": `${headerHeight}px` }),
+  } as CSSProperties;
   // Whether the page asks the panel to wait (Me, while an Admin's first-day path shows; #945, #1358): the panel waits
   // until a Finding is focused.
   const [ownChat, setOwnChat] = useState(false);

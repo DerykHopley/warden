@@ -12,7 +12,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type RefObject,
@@ -625,7 +624,6 @@ export function AskWardenPanel(props: {
     proposals.result === "loading" || proposals.result.kind === "not-asked"
       ? "loading"
       : proposals.result;
-  const style = { "--panel-width": `${panel.state.width}px` } as CSSProperties;
   const pin = PIN_BUTTON[shownAs === "pinned" ? "pinned" : "unpinned"];
 
   return (
@@ -633,7 +631,6 @@ export function AskWardenPanel(props: {
       className={`ask-warden ${shownAs}`}
       data-shown={shownAs}
       aria-labelledby="ask-warden-title"
-      style={style}
     >
       {shownAs === "pinned" && (
         <Divider width={panel.state.width} onResize={panel.resize} onCommit={panel.commit} />

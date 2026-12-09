@@ -205,7 +205,9 @@ describe("the divider", () => {
     fireEvent.keyDown(divider(), { key: "ArrowLeft" });
     fireEvent.keyDown(divider(), { key: "ArrowLeft" });
     expect(divider()).toHaveAttribute("aria-valuenow", "424");
-    expect(panel().style.getPropertyValue("--panel-width")).toBe("424px");
+    // The app's frame holds the width, so the page column and the panel read one value (spec #1448, story 10).
+    const frame = panel().closest<HTMLElement>(".app-frame")!;
+    expect(frame.style.getPropertyValue("--panel-width")).toBe("424px");
     expect(stored()).toEqual({ mode: "pinned", width: 424 });
 
     for (let i = 0; i < 20; i++) fireEvent.keyDown(divider(), { key: "ArrowLeft" });
