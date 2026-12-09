@@ -1,4 +1,4 @@
-// The GitHub Pages site (#1356): an index, the architecture map as it is, and the Judge's and Ask Warden's eval reports
+// The GitHub Pages site (#1356): an index, the architecture map as it is (bar a link back to the index), and the Judge's and Ask Warden's eval reports
 // and the cohort's feedback (#1374) rendered from their Markdown, so the pages stay current with no second copy in the
 // repo. The site is public, so a report's raw HTML is shown as text (bar its own <a id> anchors), a link or image to
 // anything but http, https, mailto, an anchor or a relative path is shown as its text, and the build checks every file
@@ -8,15 +8,7 @@
 //
 // Usage: node scripts/build-pages.mjs [--root <repo root>] <out dir>
 // The out dir must not exist yet, or be empty. The Pages workflow (.github/workflows/pages.yml) uploads it.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-  copyFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -58,6 +50,24 @@ const REPORTS = [
   },
 ];
 const PAGES = [MAP, ...REPORTS];
+
+/**
+ * The map's header slot for extra buttons (floorplan's `#hdr-ext`), and what the site puts in it: a link back to the
+ * index, dressed as the map's own buttons. Plain HTML, as the map's Content-Security-Policy runs only its own scripts.
+ */
+const MAP_SLOT = '<div id="hdr-ext" class="hr-ext"></div>';
+const MAP_HOME =
+  '<div id="hdr-ext" class="hr-ext"><a class="btn" href="./" title="All of Warden\'s pages" style="text-decoration:none">' +
+  '<svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg><span class="bl">Warden pages</span></a></div>';
+
+/** The map as published: as it is, with the link back to the index in its header. */
+function mapPage(html) {
+  if (html.split(MAP_SLOT).length !== 2)
+    fail(
+      `The site can't build: ${MAP.source} has no single empty #hdr-ext header slot for the link back`,
+    );
+  return html.replace(MAP_SLOT, MAP_HOME);
+}
 
 /**
  * A machine-local path: a home folder (Linux, Fedora Atomic, root's, macOS, Windows with either slash), a temp folder
@@ -321,10 +331,11 @@ function main() {
   if (existsSync(out) && readdirSync(out).length > 0)
     fail(`The site can't build: ${out} isn't empty`);
   const stylesheet = style(readFileSync(join(root, TOKENS), "utf8"));
+  const map = mapPage(readFileSync(join(root, MAP.source), "utf8"));
 
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "style.css"), stylesheet);
-  copyFileSync(join(root, MAP.source), join(out, MAP.page));
+  writeFileSync(join(out, MAP.page), map);
   for (const report of REPORTS) {
     const body = render(readFileSync(join(root, report.source), "utf8"), report.source);
     const footer = `Rendered from <a href="${BLOB}/${report.source}">${report.source}</a> in the <a href="${REPO}">Warden repository</a>.`;
