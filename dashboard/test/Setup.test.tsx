@@ -439,6 +439,20 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       expect(github().queryByRole("link", { name: "Findings" })).toBeNull();
     },
   );
+
+  it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
+    let answer = (): Response => {
+      throw new TypeError("Failed to fetch");
+    };
+    renderSetup("member", { installations: () => answer() });
+
+    expect(await github().findByText("Warden's server isn't answering")).toBeInTheDocument();
+    answer = linkedOf(42);
+    await userEvent.click(github().getByRole("button", { name: "Retry" }));
+
+    await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
+    expect(linkedLines()[0]).toHaveTextContent(/^GitHub is linked: installation 42, since /);
+  });
 });
 
 describe("SetupPage: the read-only app's how-to (#407)", () => {

@@ -117,6 +117,19 @@ describe("the landing page by Role", () => {
     expect(header().getByRole("link", { name: "People" })).not.toHaveAttribute("aria-current");
   });
 
+  it("keeps a page the address names: /people stays People", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(
+      await screen.findByText("No one in this Team has opened Warden yet."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/people");
+    expect(header().getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
+  });
+
   it.each(["lead", "admin"])(
     "at /, takes a %s to Overview without a new history entry, its header link current",
     async (role) => {

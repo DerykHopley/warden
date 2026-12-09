@@ -303,6 +303,15 @@ describe("ProductsPage", () => {
     expect(callsTo("/api/products")).toHaveLength(2);
   });
 
+  it("on too many sign-in attempts, says how long to wait", async () => {
+    renderProducts("member", {
+      products: () => json(429, { error: "Too many attempts" }, { "Retry-After": "30" }),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    );
+  });
+
   it("on a 403, says to choose a Team", async () => {
     renderProducts("member", { products: failsWith(403, "Choose a Team first") });
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -1062,6 +1071,26 @@ describe("ProductsPage's Product form", () => {
     await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
   });
 
+  it("after Edit's save, puts focus on the Product's new name", async () => {
+    // The list read again after the save answers the Product as stored, as the server does.
+    let stored = CHAT;
+    await openEdit({
+      products: () => productsAnswer([stored, SEARCH]),
+      saveProduct: () => {
+        stored = { ...CHAT, name: "Chat helper" };
+        return json(200, stored);
+      },
+    });
+    const name = form().getByRole("textbox", { name: "Name" });
+    await userEvent.clear(name);
+    await userEvent.type(name, "Chat helper");
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2, name: "Chat helper" })).toHaveFocus(),
+    );
+  });
+
   it("puts focus on the saved Product's name in the commit that shows it, never on the page body between (#772)", async () => {
     await openAdd({ saveProduct: () => json(201, DOCS_BOT) });
     await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
@@ -1416,6 +1445,11 @@ describe("ProductsPage's delete confirm", () => {
   });
 
   it.each([
+    [
+      "a 429 says too many changes to Products",
+      refusesWith(429, "Too many Product saves", { "Retry-After": "30" }),
+      "Too many changes to Products. Try again in 30 seconds.",
+    ],
     [
       "a 409 shows the server's words",
       refusesWith(
