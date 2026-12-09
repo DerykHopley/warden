@@ -14,6 +14,9 @@ import { CallRefused, TeamRefused, useTeamRead } from "./warden-call.tsx";
 
 const ADMIN_DOES = "An Admin turns on the agent hook.";
 const ONLY_ADMIN = "Only an Admin changes the agent hook.";
+// A 400's lines: the hook has no field typed to name, so a reload sends what the page shows afresh (#1232).
+const REFUSED_TOKEN = "Warden refused to issue a hook token. Reload the page and try again.";
+const REFUSED_TIER = "Warden refused this Privacy tier. Reload the page and try again.";
 const COPIED = "Copied.";
 const CANT_COPY = "Couldn't copy. Select the text and copy it.";
 
@@ -165,6 +168,7 @@ function HookSettings({
     }
     // "Rotate again" has gone with the confirm: focus goes back to Rotate.
     setFocusNext("rotate");
+    if (result.kind === "invalid") return setIssueRefusal(REFUSED_TOKEN);
     refused(result, setIssueRefusal);
   }
 
@@ -180,6 +184,7 @@ function HookSettings({
       updateSettings(() => result.settings);
       return;
     }
+    if (result.kind === "invalid") return setTierRefusal(REFUSED_TIER);
     refused(result, setTierRefusal);
   }
 
