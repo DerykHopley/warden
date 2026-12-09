@@ -102,46 +102,24 @@ describe("start-up", () => {
     expect(server.child.exitCode).toBeNull();
   });
 
-  // The modules' routes are wired in index.ts: an unwired one would answer the API's 404.
-  it("mounts Guard's routes: GET /api/repos asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
-
-    const res = await fetch(`http://127.0.0.1:${server.port}/api/repos`);
-
-    expect(res.status).toBe(401);
-  });
-
-  it("mounts the hook routes: GET /api/hook asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
-
-    const res = await fetch(`http://127.0.0.1:${server.port}/api/hook`);
-
-    expect(res.status).toBe(401);
-  });
-
+  // The modules' routes are wired in index.ts: an unwired one would answer the API's 404. One server answers each.
   // Vouch's routes read the Catalogue loaded at start-up; a load error would have stopped the server before it listened.
-  it("mounts Vouch's routes: GET /api/vouch/catalogues asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
-
-    const res = await fetch(`http://127.0.0.1:${server.port}/api/vouch/catalogues`);
-
-    expect(res.status).toBe(401);
-  });
-
   // The review route is mounted with the review store wired (spec #341, slice 3).
-  it("mounts Vouch's review route: POST .../controls/:ref/reviews asks for a sign-in", async () => {
+  it("mounts Guard's, the hook's, Vouch's and Vouch's review routes: each asks for a sign-in", async () => {
     const server = await startWithoutDatabase();
+    const at = (path: string, init?: RequestInit) =>
+      fetch(`http://127.0.0.1:${server.port}${path}`, init).then((res) => res.status);
 
-    const res = await fetch(
-      `http://127.0.0.1:${server.port}/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3/reviews`,
-      {
+    expect({
+      repos: await at("/api/repos"),
+      hook: await at("/api/hook"),
+      catalogues: await at("/api/vouch/catalogues"),
+      review: await at("/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ outcome: "confirm" }),
-      },
-    );
-
-    expect(res.status).toBe(401);
+      }),
+    }).toEqual({ repos: 401, hook: 401, catalogues: 401, review: 401 });
   });
 
   // A port picked and released can be taken by another file's socket before the server listens on it (#1056): the

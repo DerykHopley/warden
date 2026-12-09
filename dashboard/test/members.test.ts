@@ -63,38 +63,17 @@ describe("sendInvitation", () => {
     expect(JSON.parse(String(init?.body))).toEqual(BODY);
   });
 
-  it("reads a 400 as refused, in the server's words", async () => {
-    serve({ invite: () => json(400, { error: "emailAddress: Invalid email address" }) });
-    expect(await sendInvitation(getToken, BODY)).toEqual({
-      kind: "refused",
-      error: "emailAddress: Invalid email address",
-    });
-  });
-
   it("reads a 400 with no words as refused with none", async () => {
     serve({ invite: () => json(400, {}) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "refused", error: null });
   });
 
   it.each<[string, number, object, string]>([
-    ["a 403 as not an Admin", 403, { error: "Your Role can't do this" }, "not-admin"],
     [
       "a 403 with code no_team as not in the Team",
       403,
       { error: "Choose a Team first", code: "no_team" },
       "no-team",
-    ],
-    [
-      "a 409 coded already_invited as already invited",
-      409,
-      { error: "That address is already invited", code: "already_invited" },
-      "already-invited",
-    ],
-    [
-      "a 409 coded already_member as already in the Team (#634)",
-      409,
-      { error: "That address is already in the Team", code: "already_member" },
-      "already-member",
     ],
     [
       "a 409 coded team_not_opened as the Team not opened",
@@ -110,12 +89,6 @@ describe("sendInvitation", () => {
       409,
       { error: "That address is already invited" },
       "already-invited",
-    ],
-    [
-      "a 502 as Clerk unreachable",
-      502,
-      { error: "Clerk didn't send the invitation" },
-      "clerk-unreachable",
     ],
   ])("reads %s", async (_, status, body, kind) => {
     serve({ invite: () => json(status, body) });
@@ -154,15 +127,9 @@ describe("sendInvitation", () => {
   it.each<[string, () => Response | Promise<Response>]>([
     ["a 201 whose body doesn't parse", () => json(201, { id: "orginv_1", role: "boss" })],
     ["a 500", () => json(500, { error: "boom" })],
-    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("reads %s as not answering", async (_, answer) => {
     serve({ invite: answer });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "not-answering" });
-  });
-
-  it("reads a 401 as the session ended", async () => {
-    serve({ invite: () => json(401, { error: "Not signed in" }) });
-    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "session-ended" });
   });
 
   it("reads a 404 in the unknown profile's words as no such Laptop profile, and any other 404 as not answering (#818)", async () => {
@@ -251,42 +218,17 @@ describe("changeMemberLaptopProfile (#818)", () => {
 });
 
 describe("changeMemberRole's 409s, told apart by code", () => {
-  it.each<[string, object, string]>([
-    [
-      "team_not_opened as the Team not opened",
-      {
-        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-        code: "team_not_opened",
-      },
-      "team-not-opened",
-    ],
-    [
-      "last_admin as the last Admin",
-      { error: "A Team needs at least one Admin", code: "last_admin" },
-      "last-admin",
-    ],
-    ["no code as the last Admin", { error: "A Team needs at least one Admin" }, "last-admin"],
-    [
-      "the Team-not-opened words coded last_admin as the last Admin",
-      {
-        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-        code: "last_admin",
-      },
-      "last-admin",
-    ],
-  ])("reads a 409 coded %s", async (_, body, kind) => {
-    serve({ changeRole: () => json(409, body) });
-    expect(await changeMemberRole(getToken, "user_b", "lead")).toEqual({ kind });
-  });
-});
-
-describe("changeMemberRole's 403s, told apart by code (#612)", () => {
-  it.each<[string, object, string]>([
-    ["no_team as not in the Team", { error: "Choose a Team first", code: "no_team" }, "no-team"],
-    ["no code as not an Admin", { error: "Your Role can't do this" }, "not-admin"],
-  ])("reads a 403 coded %s", async (_, body, kind) => {
-    serve({ changeRole: () => json(403, body) });
-    expect(await changeMemberRole(getToken, "user_b", "lead")).toEqual({ kind });
+  // Each code read on its own is People.test.tsx's: its Role change rows for team_not_opened, last_admin and no code.
+  it("reads a 409 coded last_admin as the last Admin, whatever its words", async () => {
+    serve({
+      changeRole: () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "last_admin",
+        }),
+    });
+    expect(await changeMemberRole(getToken, "user_b", "lead")).toEqual({ kind: "last-admin" });
   });
 });
 
@@ -325,16 +267,6 @@ describe("fetchInvitations", () => {
 
   it.each<[string, () => Response | Promise<Response>, object]>([
     [
-      "a 403 as not an Admin",
-      () => json(403, { error: "Your Role can't do this" }),
-      { kind: "not-admin" },
-    ],
-    [
-      "a 403 coded no_team as no Team",
-      () => json(403, { error: "Choose a Team first", code: "no_team" }),
-      { kind: "no-team" },
-    ],
-    [
       "a 409 coded team_not_opened as the Team not opened",
       () =>
         json(409, {
@@ -354,29 +286,8 @@ describe("fetchInvitations", () => {
       { kind: "not-answering" },
     ],
     [
-      "a 502 as Clerk unreachable",
-      () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
-      { kind: "clerk-unreachable" },
-    ],
-    [
-      "a 429 as too many, with its wait",
-      () => json(429, { error: "limit" }, { "Retry-After": "30" }),
-      { kind: "too-many-attempts", retryAfter: 30 },
-    ],
-    [
-      "a 401 as the session ended",
-      () => json(401, { error: "Not signed in" }),
-      { kind: "session-ended" },
-    ],
-    [
       "a 200 whose body doesn't parse as not answering",
       () => json(200, { invitations: [{ ...PENDING, role: "boss" }] }),
-      { kind: "not-answering" },
-    ],
-    ["a 500 as not answering", () => json(500, { error: "boom" }), { kind: "not-answering" }],
-    [
-      "no answer as not answering",
-      () => Promise.reject(new TypeError("Failed to fetch")),
       { kind: "not-answering" },
     ],
   ])("reads %s", async (_, answer, result) => {
@@ -386,35 +297,8 @@ describe("fetchInvitations", () => {
 });
 
 describe("revokeInvitation", () => {
-  it("sends a DELETE for the invitation with the session token, and reads a 204 as revoked", async () => {
-    const asked: string[] = [];
-    serve({
-      revokeInvitation: (id) => {
-        asked.push(id);
-        return noContent();
-      },
-    });
-
-    expect(await revokeInvitation(getToken, "orginv_1")).toEqual({ kind: "revoked" });
-    expect(asked).toEqual(["orginv_1"]);
-    const [init] = callsTo("/api/team/invitations/orginv_1").map(([, i]) => i);
-    expect(init).toMatchObject({
-      method: "DELETE",
-      headers: { Authorization: "Bearer session-token" },
-    });
-  });
-
+  // Its 204, 404, 403, 502 and 401 are People.test.tsx's Revoke cases; its 429 and no answer are callWarden's.
   it.each<[string, () => Response | Promise<Response>, object]>([
-    [
-      "a 404 as no such invitation",
-      () => json(404, { error: "No such invitation" }),
-      { kind: "no-such-invitation" },
-    ],
-    [
-      "a 403 as not an Admin",
-      () => json(403, { error: "Your Role can't do this" }),
-      { kind: "not-admin" },
-    ],
     [
       "a 403 coded no_team as no Team",
       () => json(403, { error: "Choose a Team first", code: "no_team" }),
@@ -440,28 +324,7 @@ describe("revokeInvitation", () => {
         }),
       { kind: "not-answering" },
     ],
-    [
-      "a 502 as Clerk unreachable",
-      () => json(502, { error: "Clerk couldn't be reached, so the invitation wasn't revoked" }),
-      { kind: "clerk-unreachable" },
-    ],
-    [
-      "a 429 as too many, with its wait",
-      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
-      { kind: "too-many-attempts", retryAfter: 61 },
-    ],
-    [
-      "a 401 as the session ended",
-      () => json(401, { error: "Not signed in" }),
-      { kind: "session-ended" },
-    ],
     ["a 200 as not answering", () => json(200, {}), { kind: "not-answering" }],
-    ["a 500 as not answering", () => json(500, { error: "boom" }), { kind: "not-answering" }],
-    [
-      "no answer as not answering",
-      () => Promise.reject(new TypeError("Failed to fetch")),
-      { kind: "not-answering" },
-    ],
   ])("reads %s", async (_, answer, result) => {
     serve({ revokeInvitation: answer });
     expect(await revokeInvitation(getToken, "orginv_1")).toEqual(result);
@@ -549,11 +412,28 @@ describe("People's writes confirm the active Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
-    "%s hands back the Team check's refusal unchanged and sends nothing",
-    async (_, route, path, send) => {
-      serve({ me: () => json(429, {}, { "Retry-After": "30" }), ...route });
-      expect(await send(getToken, "org_a")).toEqual({ kind: "too-many-sign-ins", retryAfter: 30 });
+  // Every write hands the refusal back through the one writeInTeam, so two stand for them all.
+  const tooManySignIns = () => json(429, {}, { "Retry-After": "30" });
+  it.each<[string, string, () => Response, object]>([
+    [
+      "changeMemberRoleInTeam",
+      "429",
+      tooManySignIns,
+      { kind: "too-many-sign-ins", retryAfter: 30 },
+    ],
+    [
+      "changeMemberLaptopProfileInTeam",
+      "429",
+      tooManySignIns,
+      { kind: "too-many-sign-ins", retryAfter: 30 },
+    ],
+    ["changeMemberRoleInTeam", "401", () => json(401, {}), { kind: "session-ended" }],
+  ])(
+    "%s hands back the Team check's refusal to /api/me's %s unchanged and sends nothing",
+    async (name, _status, me, refusal) => {
+      const [, route, path, send] = writes.find(([write]) => write === name)!;
+      serve({ me, ...route });
+      expect(await send(getToken, "org_a")).toEqual(refusal);
       expect(writesTo(path)).toHaveLength(0);
     },
   );

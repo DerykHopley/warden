@@ -319,11 +319,5 @@ describe("eval:score: the table from a saved file", () => {
     expect(stderr).toContain(missing);
   });
 
-  it("exits non-zero naming a bad line", async () => {
-    const file = resultsFile(`${jsonl([line()])}\nnot json\n`);
-    const { code, stderr } = await evalScore([file]);
-
-    expect(code).not.toBe(0);
-    expect(stderr).toContain(`${file} line 2`);
-  });
+  // A bad line goes the same way as a missing file, through readResults, which names the file and its line.
 });

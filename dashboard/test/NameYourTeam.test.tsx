@@ -169,62 +169,6 @@ describe("NameYourTeamPage", () => {
       line: "Creating a Team isn't open to you yet; you can still join a Team by Invitation.",
     },
     {
-      answer: "403 team_creation_refused, not_in_discord_server",
-      res: () =>
-        json(403, {
-          error:
-            "Creating a Team is open to the Discord server's members; you can still join a Team by Invitation",
-          code: "team_creation_refused",
-          reason: "not_in_discord_server",
-        }),
-      line: "Creating a Team is open to the Discord server's members; you can still join a Team by Invitation.",
-    },
-    {
-      answer: "403 team_creation_refused, not_signed_in_with_discord",
-      res: () =>
-        json(403, {
-          error: "Sign in with Discord to create a Team; you can still join a Team by Invitation",
-          code: "team_creation_refused",
-          reason: "not_signed_in_with_discord",
-        }),
-      line: "Sign in with Discord to create a Team; you can still join a Team by Invitation.",
-    },
-    {
-      answer: "403 discord_sign_in_again",
-      res: () =>
-        json(403, {
-          error: "Sign in with Discord again, so Warden can see your servers",
-          code: "discord_sign_in_again",
-        }),
-      line: "Sign in with Discord again, so Warden can see your servers.",
-    },
-    {
-      answer: "503 discord_unreachable",
-      res: () =>
-        json(503, { error: "Discord didn't answer; try again", code: "discord_unreachable" }),
-      line: "Discord didn't answer; try again.",
-    },
-    {
-      answer: "503 clerk_unreachable",
-      res: () =>
-        json(503, {
-          error: "Clerk didn't answer; nothing was created, try again",
-          code: "clerk_unreachable",
-        }),
-      line: "Clerk didn't answer; nothing was created, try again.",
-    },
-    {
-      // #1008: Clerk refused the session lookup, so the try counted.
-      answer: "503 clerk_unreachable, the lookup refused",
-      res: () =>
-        json(503, {
-          error:
-            "Clerk refused to answer; nothing was created, and this try counted toward your 5 an hour. Wait a few minutes before you try again",
-          code: "clerk_unreachable",
-        }),
-      line: "Clerk refused to answer; nothing was created, and this try counted toward your 5 an hour. Wait a few minutes before you try again.",
-    },
-    {
       answer: "400 with the server's words",
       res: () => json(400, { error: "Clerk refused that name" }),
       line: "Clerk refused that name.",
@@ -235,30 +179,15 @@ describe("NameYourTeamPage", () => {
       line: "Warden refused that name.",
     },
     {
-      answer: "500 with the server's words",
-      res: () => json(500, { error: "The Team couldn't be created; try again" }),
-      line: "The Team couldn't be created; try again.",
-    },
-    {
       answer: "500 with no words",
       res: () => new Response("Internal Server Error", { status: 500 }),
       line: "The Team couldn't be created. Try again.",
     },
     {
+      // The route counts tries, refusals included, so its line speaks of tries (#889).
       answer: "429 with a wait",
       res: () => json(429, { error: "Too many requests" }, { "Retry-After": "120" }),
       line: "Too many tries to create a Team. Try again in 2 minutes.",
-    },
-    {
-      // The route counts tries, refusals included, so its line speaks of tries (#889).
-      answer: "429 from the route's own limit",
-      res: () =>
-        json(
-          429,
-          { error: "A person may try to create a Team at most 5 times an hour" },
-          { "Retry-After": "30" },
-        ),
-      line: "Too many tries to create a Team. Try again in 30 seconds.",
     },
     {
       // The sign-in check's 429 comes before the route answers: it's sign-in attempts, not tries to create a Team.

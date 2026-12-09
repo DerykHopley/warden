@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 import {
   HistoryBody,
-  NUL_MESSAGE,
   Proposal,
   ProposalsBody,
   type Observation,
@@ -409,11 +408,8 @@ async function listProposals(as: string, team: string, claims?: Record<string, u
 }
 
 describe("GET /api/proposals", () => {
-  it.each([
-    ["Member", MEMBER],
-    ["Lead", LEAD],
-    ["Admin", ADMIN],
-  ])(
+  // The list needs only a Member; require-role.test.ts proves a higher Role passes.
+  it.each([["Member", MEMBER]])(
     "answers a %s the Team's id and its pending Proposals, each marked stale or not",
     async (_role, as) => {
       // Which Proposals are listed and in what order, and the stale rule itself, are Findings.pendingProposals'
@@ -522,16 +518,5 @@ describe("a Proposal's bad input", () => {
     expect(answer).toEqual({ status: 400, body: { error: expect.stringMatching(/^reason: /) } });
     expect(await stored(team)).toEqual(before);
   });
-
-  // Postgres can't store a NUL, so it was a 500 (#248).
-  it("answers 400 naming the reason for a reject reason holding a NUL, and writes nothing", async () => {
-    const { team, proposal } = await pendingProposal();
-    const before = await stored(team);
-
-    expect(await reject(team, proposal.id, { reason: "a\0b" })).toEqual({
-      status: 400,
-      body: { error: `reason: ${NUL_MESSAGE}` },
-    });
-    expect(await stored(team)).toEqual(before);
-  });
+  // A reason holding a NUL (#248) is ReasonBody's refusal, in contracts' decisions tests.
 });

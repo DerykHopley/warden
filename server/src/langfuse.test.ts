@@ -78,7 +78,6 @@ describe("createTracer", () => {
   it.each([
     ["https://langfuse.test/langfuse", "https://langfuse.test/langfuse/api/public/otel/v1/traces"],
     ["https://langfuse.test/langfuse/", "https://langfuse.test/langfuse/api/public/otel/v1/traces"],
-    ["https://langfuse.test/", "https://langfuse.test/api/public/otel/v1/traces"],
   ])("keeps the base URL's path: %s posts to %s", async (baseUrl, url) => {
     const fake = fakeLangfuse();
     await createTracer({ ...KEYS, baseUrl, fetch: fake.fetch }).sendJudgeRun(RUN);

@@ -10,6 +10,7 @@ import { App } from "../src/App.tsx";
 import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
 import {
+  authorizations,
   callsTo,
   deferred,
   fetchMock,
@@ -368,18 +369,15 @@ describe("PeoplePage", () => {
     );
     expect(select).toHaveValue("member");
     expect(select).not.toHaveAttribute("aria-disabled");
-  });
 
-  it("on a 502 for the Role the person already has, still says so", async () => {
-    const { select } = await openGracePicker({
-      changeRole: failsWith(502, "Clerk didn't take the change; nothing changed"),
-    });
+    // The Role the person already has is still sent, and its 502 still said.
     await userEvent.selectOptions(select, "Member");
-
-    expect(JSON.parse(String(callsTo("/api/team/members/user_2/role")[0]?.[1]?.body))).toEqual({
+    await vi.waitFor(() => expect(callsTo("/api/team/members/user_2/role")).toHaveLength(2));
+    expect(JSON.parse(String(callsTo("/api/team/members/user_2/role")[1]?.[1]?.body))).toEqual({
       role: "member",
     });
-    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+    await vi.waitFor(() => expect(select).not.toHaveAttribute("aria-disabled"));
+    expect(row("grace@example.com").getByRole("alert")).toHaveTextContent(
       "Clerk couldn't be reached, so nothing changed. Try again.",
     );
     expect(select).toHaveValue("member");
@@ -1035,27 +1033,6 @@ describe("The invitation form", () => {
     expect(callsTo("/api/team/members")).toHaveLength(3);
   });
 
-  it("when the people read again after a refused one gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
-    const answers = [() => json(200, members()), noAnswer, noAnswer];
-    const { email, send } = await openInvitationForm({
-      members: () => answers.shift()!(),
-      invite: ALREADY_MEMBER,
-    });
-    await screen.findByRole("table", { name: "The Team's people" });
-    await userEvent.type(email, EMAIL);
-    await userEvent.click(send);
-    await expectTableKeptAfterFailedRefresh();
-
-    act(() => screen.getByRole("button", { name: RETRY_PEOPLE }).focus());
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(3));
-    const retry = await screen.findByRole("button", { name: RETRY_PEOPLE });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
-    expect(document.activeElement).toBe(retry);
-  });
-
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
     // grace@example.com is user_2's address in Clerk, and user_2 has a Role: no "once they open Warden".
     const { form, email, send } = await openInvitationForm({ invite: ALREADY_MEMBER });
@@ -1222,20 +1199,6 @@ describe("Invited, not joined yet (story 2)", () => {
     expect(form.contains(document.activeElement)).toBe(true);
   });
 
-  it("when the list read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#747)", async () => {
-    renderPeople("admin", { invitations: noAnswer });
-    await screen.findByText("Warden's server isn't answering");
-
-    act(() => screen.getByRole("button", { name: "Retry" }).focus());
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() => expect(reads()).toHaveLength(2));
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
-    expect(document.activeElement).toBe(retry);
-  });
-
   it("when Clerk can't be reached for the list, says so with Retry", async () => {
     const answers = [
       () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
@@ -1275,6 +1238,7 @@ describe("Invited, not joined yet (story 2)", () => {
     await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
     expect(screen.getByText(LIN.emailAddress)).toBeInTheDocument();
     expect(deletes()).toEqual([`/api/team/invitations/${KAREN.id}`]);
+    expect(authorizations(`/api/team/invitations/${KAREN.id}`)).toEqual(["Bearer session-token"]);
   });
 
   const SENT_TO_KAREN = `Invitation sent to ${KAREN.emailAddress}.`;
@@ -1669,11 +1633,6 @@ describe("Laptop links (story 9)", () => {
       "Choose a Team first, from the switcher above.",
     ],
     [
-      "a 429",
-      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-    ],
-    [
       "no answer",
       () => Promise.reject(new TypeError("Failed to fetch")),
       "Warden's server isn't answering. Try again.",
@@ -1752,26 +1711,9 @@ describe("Laptop links (story 9)", () => {
       true,
     ],
     [
-      "a 429",
-      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-      false,
-    ],
-    [
       "a 403 coded no_team",
       () => json(403, { error: "Choose a Team first", code: "no_team" }),
       "Choose a Team first, from the switcher above.",
-      false,
-    ],
-    [
-      "a 409 coded team_not_opened",
-      () =>
-        json(409, {
-          error:
-            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
-          code: "team_not_opened",
-        }),
-      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       false,
     ],
   ])(
@@ -2580,7 +2522,9 @@ describe("People's writes confirm the Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
+  // The invitation form's own 429 row already shows the line under the form; the Role change's and the revoke's are
+  // the only ones under theirs.
+  it.each(writes.filter(([name]) => name !== "the invitation send"))(
     "%s shows the wait for the Team check's 429, as too many sign-in attempts, and sends nothing",
     async (_, write) => {
       await renderWith(() => json(429, {}, { "Retry-After": "61" }));
@@ -2593,7 +2537,9 @@ describe("People's writes confirm the Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
+  // The invitation send's and the revoke's own 401 cases already end the session through their sayShared; the Role
+  // change has no 401 case of its own.
+  it.each(writes.filter(([name]) => name === "the Role change"))(
     "%s ends the session for the Team check's 401, and sends nothing",
     async (_, write) => {
       const props = await renderWith(() => json(401, { error: "Not signed in" }));

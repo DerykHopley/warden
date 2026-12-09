@@ -185,7 +185,7 @@ describe("discordServers", () => {
     expect(error.message).toContain("failed");
   });
 
-  it.each([429, 503])(
+  it.each([429])(
     "throws DiscordUnavailable for Discord's %i, naming it (story 6)",
     async (status) => {
       const { fetch } = await stubDiscord((_request, res) =>

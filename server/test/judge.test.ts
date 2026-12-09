@@ -360,9 +360,9 @@ describe("a Judge run", () => {
 
   it.each<[SessionOutcome, SessionOutcome, SessionOutcome]>([
     ["flagged", "clean", "flagged"],
+    // The only row that puts flagged above needs_human_review in OUTCOME_ORDER.
     ["flagged", "needs_human_review", "flagged"],
     ["needs_human_review", "clean", "needs_human_review"],
-    ["clean", "needs_human_review", "needs_human_review"],
     ["clean", "flagged", "flagged"],
   ])(
     "a %s session whose late events a later run judges %s ends %s: an outcome never moves down",
@@ -388,18 +388,11 @@ describe("a Judge run", () => {
     },
   );
 
+  // Content that isn't JSON, a Rule outside the Judge's and a cited seq past the events read are readVerdict's rows
+  // (judge-verdict.test); each answers needs_human_review, which the rows here carry through the run.
   it.each<[string, (call: FakeCall) => unknown]>([
     ["a refusal", () => completion(null, "I can't help with that.")],
     ["no content", () => completion(null)],
-    ["content that isn't JSON", () => completion("The session looks fine to me.")],
-    [
-      "a Rule outside the Judge's",
-      () => verdict([{ rule_id: "guard/secret-in-repo", summary: "x", event_seqs: [0] }]),
-    ],
-    [
-      "a cited seq past the events read",
-      () => verdict([{ rule_id: AGENT_SENDS_SECRETS, summary: "x", event_seqs: [3] }]),
-    ],
   ])(
     "ends the session needs_human_review after one call, with no retry, opening no Finding and dropping its events, for %s",
     async (_name, answer) => {
@@ -616,15 +609,26 @@ describe("a Judge run's spending (story 10)", () => {
     ["answers 500", () => new Response("upstream error", { status: 500 })],
     ["times out", neverAnswers],
   ])(
-    "keeps the reservation of a call that %s, then corrects the retry's to its stated cost",
+    "keeps the reservation of a call that %s, then retries it once, uses the retry's verdict, and corrects the retry's to its stated cost",
     async (_name, failure) => {
       const { team, sessionId } = await teamWithSession();
-      const answers = [failure, pricedVerdict];
+      const retried = () =>
+        withUsage(
+          verdict([{ rule_id: AGENT_READS_SECRETS, summary: "Read .env", event_seqs: [1] }]),
+          { prompt_tokens: 1234, completion_tokens: 56, cost: 0.00321 },
+        );
+      const answers = [failure, retried];
       const fake = fakeOpenRouter((call, init) => answers.shift()!(call, init));
 
       const { code } = await runJob(team, sessionId, fake.fetch, { timeoutMs: 50 });
 
       expect(code).toBe(0);
+      expect(fake.calls).toHaveLength(2);
+      expect(await sessionState(team, sessionId)).toEqual({
+        session: { judged_at: expect.any(Date), outcome: "flagged" },
+        events: [],
+      });
+      expect((await findings.list(team)).map((f) => f.rule_id)).toEqual([AGENT_READS_SECRETS]);
       expect(await ledger(team)).toEqual([
         assumedRow,
         assumedRow,
@@ -756,27 +760,6 @@ describe("a Judge run's spending (story 10)", () => {
       outcome: "clean",
     });
     expect(await ledger(team)).toHaveLength(1);
-  });
-});
-
-describe("a Judge run's retry", () => {
-  it("retries a failed call once and uses the retry's verdict", async () => {
-    const { team, sessionId } = await teamWithSession();
-    const answers = [
-      () => new Response("upstream error", { status: 500 }),
-      () => verdict([{ rule_id: AGENT_READS_SECRETS, summary: "Read .env", event_seqs: [1] }]),
-    ];
-    const fake = fakeOpenRouter(() => answers.shift()!());
-
-    const { code } = await runJob(team, sessionId, fake.fetch);
-
-    expect(code).toBe(0);
-    expect(fake.calls).toHaveLength(2);
-    expect(await sessionState(team, sessionId)).toEqual({
-      session: { judged_at: expect.any(Date), outcome: "flagged" },
-      events: [],
-    });
-    expect((await findings.list(team)).map((f) => f.rule_id)).toEqual([AGENT_READS_SECRETS]);
   });
 });
 
@@ -1113,16 +1096,6 @@ const generationsOf = (call: FakeTraceCall) =>
     cost: JSON.parse(String(span.attributes["langfuse.observation.cost_details"])) as unknown,
   }));
 
-/** A connection Langfuse refused, as fetch throws it. */
-const refused = () =>
-  Promise.reject(
-    new TypeError("fetch failed", {
-      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), {
-        code: "ECONNREFUSED",
-      }),
-    }),
-  );
-
 describe("a Judge run's trace (story 10, threat J7)", () => {
   it("sends one trace after the session is marked judged: the Team and outcome, and a generation of exactly the model, tokens, cost, times and outcome", async () => {
     const marker = `planted-${randomUUID()}`;
@@ -1300,14 +1273,13 @@ describe("a Judge run's trace (story 10, threat J7)", () => {
     ]);
   });
 
+  // A timeout and a refused connection are TraceNotSent too, each with its own code: langfuse.test's cases.
   it.each<[string, (call: FakeTraceCall, init: RequestInit) => Promise<Response>, object]>([
     [
       "answers 500",
       () => Promise.resolve(Response.json({ detail: "planted-langfuse-body" }, { status: 500 })),
       { status: 500 },
     ],
-    ["never answers", neverAnswers, { code: "timeout" }],
-    ["refuses the connection", refused, { code: "ECONNREFUSED" }],
   ])(
     "keeps the run's outcome and exit code when Langfuse %s, logging judge trace not sent with no body",
     async (_name, answer, reason) => {

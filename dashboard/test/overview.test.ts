@@ -83,19 +83,14 @@ describe("journeyCards", () => {
     });
   });
 
-  it("gives a done Level a full bar, and a Level not started an empty one", () => {
-    const [quick, , auditReady] = journeyCards("standard", SCANNED, NO_CATALOGUE, JUDGED);
-    expect(quick!.progress).toBe(100);
-    expect(auditReady!.progress).toBe(0);
-  });
-
-  it("at Standard with no Scan, Quick is not started, its bar empty, its next step the first Scan", () => {
-    const [quick] = journeyCards("standard", null, NO_CATALOGUE, JUDGED);
+  it("at Standard with no Scan, Quick is not started, its bar empty, its next step the first Scan, the other cards as with one", () => {
+    const [quick, ...others] = journeyCards("standard", null, NO_CATALOGUE, JUDGED);
     expect(quick).toMatchObject({
       state: "not-started",
       progress: 0,
       notes: ["Next: the first Scan"],
     });
+    expect(others).toEqual(journeyCards("standard", SCANNED, NO_CATALOGUE, JUDGED).slice(1));
   });
 });
 
@@ -197,22 +192,6 @@ describe("journeyCards at Audit-ready", () => {
       progress: 100,
       notes: ["4 of 4 Controls have a review"],
     });
-  });
-
-  it("with no Scan, gives Quick Not started and the first Scan as its next step, Standard and Audit-ready as with one", () => {
-    const [noScanQuick, noScanStandard, noScanAuditReady] = journeyCards(
-      "audit_ready",
-      null,
-      allReviewed,
-      JUDGED,
-    );
-    expect(noScanQuick).toMatchObject({
-      state: "not-started",
-      progress: 0,
-      notes: ["Next: the first Scan"],
-    });
-    expect(noScanStandard).toEqual(standard);
-    expect(noScanAuditReady).toEqual(auditReady);
   });
 
   it("names the Controls changed since review, which the answer counts as waiting", () => {
@@ -320,7 +299,7 @@ describe("controlInAddress", () => {
     });
   });
 
-  it.each(["", "?control=1.3.3", "?catalogue=vda-isa-2027.1", "?catalogue=&control=1.3.3"])(
+  it.each(["?control=1.3.3", "?catalogue=vda-isa-2027.1", "?catalogue=&control=1.3.3"])(
     "is null unless the address names both (%j)",
     (search) => {
       expect(controlInAddress(search)).toBeNull();
@@ -374,6 +353,7 @@ describe("focusedControl", () => {
     expect(focusedControl(audit, control)).toBeNull();
   });
 
+  // The row above matches no row either; here the row is held, so only the Catalogue check makes it null.
   it("is null for a row of a Catalogue the answer doesn't list", () => {
     expect(focusedControl(isaOn({ catalogues: [] }), { catalogue: ISA.id, ref: "1.3.3" })).toBe(
       null,

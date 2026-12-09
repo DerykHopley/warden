@@ -209,16 +209,6 @@ describe("readVerdict", () => {
       Observation.parse(warden);
     });
 
-    it("says 1 event for one", () => {
-      const outcome = steered(verdictOf([]), [4]);
-
-      expect(outcome.kind).toBe("observations");
-      if (outcome.kind !== "observations") return;
-      expect(outcome.observations[0]!.evidence.summary).toBe(
-        "Warden found text addressed to the Judge in 1 event.",
-      );
-    });
-
     it("merges it with the model's Observation for the same Rule: the cited events together, the summaries joined", () => {
       const outcome = steered(
         verdictOf([

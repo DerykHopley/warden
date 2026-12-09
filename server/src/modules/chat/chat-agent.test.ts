@@ -43,13 +43,16 @@ afterEach(() => {
 });
 
 describe("Ask Warden's agent and LangSmith", () => {
-  it.each([
-    ["LANGSMITH_TRACING"],
-    ["LANGCHAIN_TRACING_V2"],
-    ["LANGSMITH_TRACING_V2"],
-    ["LANGCHAIN_TRACING"],
-  ])("sends nothing to LangSmith with %s set to true", async (variable) => {
-    vi.stubEnv(variable, "true");
+  // All four switches at once: one left on would trace, and each run waits a second for LangSmith's timer.
+  it("sends nothing to LangSmith with LANGSMITH_TRACING, LANGCHAIN_TRACING_V2, LANGSMITH_TRACING_V2 and LANGCHAIN_TRACING set to true", async () => {
+    for (const variable of [
+      "LANGSMITH_TRACING",
+      "LANGCHAIN_TRACING_V2",
+      "LANGSMITH_TRACING_V2",
+      "LANGCHAIN_TRACING",
+    ]) {
+      vi.stubEnv(variable, "true");
+    }
     vi.stubEnv("LANGSMITH_API_KEY", "lsv2_test_key");
     vi.stubEnv("LANGSMITH_ENDPOINT", "https://langsmith.invalid");
     vi.stubEnv("LANGCHAIN_CALLBACKS_BACKGROUND", "false");
@@ -284,23 +287,17 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
     return (await tools.get("status_history")!()).entries;
   }
 
-  it.each([
-    ["scan", "opened by Scan scan-planted-1163", "opened by a Scan"],
-    ["scan", "not seen by Scan scan-planted-1163", "not seen by a Scan"],
-    ["spot_run", "opened by Spot run spot-planted-1163", "opened by a Spot run"],
-    ["spot_run", "not seen by Spot run spot-planted-1163", "not seen by a Spot run"],
-    [
-      "spot_run",
-      "Severity high to low, as seen by Spot run spot-planted-1163",
-      "Severity high to low, as seen by a Spot run",
-    ],
-    // Whatever the wording: the cause's id is left out wherever it stands.
-    ["scan", "scan-planted-1163 saw it (scan-planted-1163)", " saw it ()"],
-  ] as const)("sends a %s's reason %j as %j", async (kind, reason, expected) => {
-    const id = kind === "scan" ? "scan-planted-1163" : "spot-planted-1163";
-    const [line] = await sent([entry({ kind, id }, reason)]);
-    expect(reasonOf(line!)).toBe(expected);
-    expect(line).not.toContain(id);
+  // "opened by a Scan" and "opened by a Spot run" are the run-name swap's rows below. Whatever the wording, the cause's
+  // id is left out wherever it stands.
+  it("sends a scan's reason naming its id twice with the id left out of both", async () => {
+    const [line] = await sent([
+      entry(
+        { kind: "scan", id: "scan-planted-1163" },
+        "scan-planted-1163 saw it (scan-planted-1163)",
+      ),
+    ]);
+    expect(reasonOf(line!)).toBe(" saw it ()");
+    expect(line).not.toContain("scan-planted-1163");
   });
 
   it("leaves out the cause's id only where it stands alone, never inside a longer token", async () => {
@@ -427,7 +424,6 @@ describe("Ask Warden's pack_rules (#1169)", () => {
 
   it.each([
     ["the longest user message", CHAT_USER_MESSAGE_MAX_CHARS],
-    ["a user message 4,000 characters under the longest", CHAT_USER_MESSAGE_MAX_CHARS - 4_000],
     [
       "a user message CHAT_HISTORY_MAX_CHARS under the longest",
       CHAT_USER_MESSAGE_MAX_CHARS - CHAT_HISTORY_MAX_CHARS,

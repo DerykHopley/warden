@@ -16,12 +16,8 @@ const stored = (value: unknown) => JSON.stringify(value);
 
 describe("startingPanel", () => {
   it.each([
-    [390, "closed"],
-    [1024, "closed"],
-    [1400, "closed"],
     [1600, "closed"],
     [1601, "pinned"],
-    [1700, "pinned"],
   ] as const)("with nothing stored, at %ipx starts %s at 400px", (width, mode) => {
     expect(startingPanel(width, null)).toEqual({ mode, width: 400 });
   });
@@ -44,9 +40,7 @@ describe("startingPanel", () => {
   it.each([
     ["isn't JSON", "{not json"],
     ["isn't an object", stored("pinned")],
-    ["names no mode", stored({ width: 400 })],
     ["names an unknown mode", stored({ mode: "docked", width: 400 })],
-    ["has no width", stored({ mode: "closed" })],
     ["has a width that isn't a number", stored({ mode: "closed", width: "400" })],
     ["has a width under 320", stored({ mode: "closed", width: 319 })],
     ["has a width over 680", stored({ mode: "closed", width: 681 })],

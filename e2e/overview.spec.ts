@@ -114,8 +114,9 @@ test("Elm's Overview answers from ISA2027's Controls as Mary reviews them, and i
 
 // Spec #225's story 12 (#500). The browser tests run no Judge (it would call a model), so Acme's real answer comes back
 // at Standard with the hook sending and three sessions judged, one needing human review: what the server answers for
-// those rows is overview-api.test.ts's, and every other case of the card is overview.test.ts's.
-for (const width of [390, 1024, 1600]) {
+// those rows is overview-api.test.ts's, and every other case of the card is overview.test.ts's. One width per layout
+// mode: the cards stack under 640px and sit three in a row from 640px; Overview changes nothing at 1100px (#1345).
+for (const width of [390, 1024]) {
   test(`at ${width}px, Ada's Overview at Standard shows the Standard card current, full, with its sessions judged, and Quick done (#225 story 12)`, async ({
     page,
     signIn,
@@ -150,7 +151,7 @@ for (const width of [390, 1024, 1600]) {
   });
 }
 
-for (const width of [390, 1024, 1600]) {
+for (const width of [390, 1024]) {
   test(`at ${width}px, Elm's audit section scrolls nothing sideways, its rows ${width < 640 ? "stacked" : "on one line"} (#341 story 8)`, async ({
     page,
     signIn,

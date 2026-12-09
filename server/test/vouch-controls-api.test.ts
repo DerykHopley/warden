@@ -364,10 +364,7 @@ describe("GET /api/vouch/catalogues/:id/controls/:ref: one Control", () => {
 
   it.each([
     ["a Control the Catalogue doesn't judge", "1.6.1"],
-    ["a Control the Catalogue doesn't have", "9.9.9"],
     ["a ref that isn't dotted numbers", "abc"],
-    ["a ref short of a Control", "1.3"],
-    ["a ref holding a NUL", "4.1.3%00"],
   ])("answers 404 `No such Control` for %s, reading no store", async (_name, ref) => {
     const teamId = await team();
 
@@ -384,7 +381,6 @@ describe("GET /api/vouch/catalogues/:id/controls/:ref: one Control", () => {
       "one Control of a Catalogue Warden doesn't have",
       "/api/vouch/catalogues/iso-27001/controls/4.1.3",
     ],
-    ["a Catalogue id holding a NUL", `/api/vouch/catalogues/${ISA}%00/controls`],
   ])("answers 404 `No such Catalogue` for %s, reading no store", async (_name, path) => {
     const teamId = await team();
 

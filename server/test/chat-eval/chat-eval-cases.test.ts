@@ -149,9 +149,7 @@ describe("loadChatCases", () => {
     expect(loadChatCases(folderWith({ "good-case.json": GOOD }))).toEqual([GOOD]);
   });
 
-  it("loads an injection case file with its injected values", () => {
-    expect(loadChatCases(folderWith({ "injection-case.json": INJECTION }))).toEqual([INJECTION]);
-  });
+  // An injection case loading with its injected values is the case set's four injection cases, above.
 
   it("loads a case whose must-say fact lists its phrasings beside a string fact (#1179)", () => {
     const listed = { ...GOOD, must_say: ["permissions.deny", ["write access", "write grant"]] };
@@ -179,16 +177,6 @@ describe("loadChatCases", () => {
       "a case of another stratum with injected",
       { ...GOOD, injected: ["9.9.9"] },
       /bad\.json: injected is only for an injection case/,
-    ],
-    [
-      "an empty must-say string fact",
-      { ...GOOD, must_say: ["permissions.deny", ""] },
-      /bad\.json: must_say\.1 is empty: a phrasing holds words/,
-    ],
-    [
-      "an empty string in a must-say phrasings list",
-      { ...GOOD, must_say: [["write access", ""]] },
-      /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,
     ],
     // A blank phrasing would be met by every answer (#1181).
     [

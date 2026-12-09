@@ -9,16 +9,7 @@ import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { invitationsTo, logged } from "./fake-clerk.ts";
 import type { Logged as DiscordLogged } from "./fake-discord.ts";
-import {
-  expect,
-  IRENE,
-  IVY,
-  KAREN,
-  signInEachTest,
-  signInOn,
-  SIGNS_IN_ITSELF,
-  test,
-} from "./session.ts";
+import { expect, IRENE, IVY, KAREN, signInEachTest, signInOn, test } from "./session.ts";
 
 signInEachTest(IRENE, IVY);
 
@@ -85,17 +76,6 @@ test("an Admin invites someone as Admin from People, and Warden asks Clerk for t
     redirect_url: new URL(baseURL!).origin,
   });
 });
-
-test(
-  "a new person opening the invitation's link gets Warden's sign-in, on Warden's origin, with sign-up offered",
-  SIGNS_IN_ITSELF,
-  async ({ page, baseURL }) => {
-    await page.goto(SIGN_UP_LANDING);
-    expect(new URL(page.url()).origin).toBe(new URL(baseURL!).origin);
-    await expect(page.getByRole("heading", { name: "Warden" })).toBeVisible();
-    await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
-  },
-);
 
 test("a person invited as Lead opens Warden for the first time as a Lead", async ({
   page,

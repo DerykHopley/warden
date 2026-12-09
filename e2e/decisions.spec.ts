@@ -210,83 +210,6 @@ test("with a detail card showing at 1600 by 600px, each send keeps Warden's newe
   }
 });
 
-test("a slow double click on Approve sends one approve, and its second click does nothing (#643)", async ({
-  page,
-  signIn,
-  baseURL,
-}) => {
-  const linus = await apiAs(baseURL, LINUS);
-  const target = await linus.finding("@aws-sdk/client-cognito-identity");
-  const reason = "Asked so a double click has a Proposal to approve";
-  let answerProposals = () => {};
-  try {
-    await proposeAsMargaret(baseURL, target.id, reason);
-    await signIn(LINUS, BLUEBIRD);
-    await focus(page, target);
-    const c = card(page);
-    const item = c.getByRole("listitem").filter({ hasText: reason });
-    const approve = item.getByRole("button", { name: "Approve" });
-    // The Proposals' refresh answers late, as on a loaded runner: until the second click is in, Approve stays, enabled.
-    const proposalsHeld = new Promise<void>((resolve) => (answerProposals = resolve));
-    await page.route("**/api/proposals", async (route) => {
-      await proposalsHeld;
-      await route.continue();
-    });
-    // The first click's approve answers at once, so Approve is enabled again before the second click: Linus approves
-    // through the API now, and the browser's approve gets that answer. A second approve goes to Warden.
-    const { proposals } = (await (await linus.call("/api/proposals")).json()) as {
-      proposals: { id: string; finding_id: string }[];
-    };
-    const proposal = proposals.find((p) => p.finding_id === target.id)!;
-    const approved = await linus.call(`/api/proposals/${proposal.id}/approve`, {});
-    expect(approved.status).toBe(200);
-    const answer = await approved.text();
-    await page.route(
-      "**/api/proposals/*/approve",
-      (route) => route.fulfill({ status: 200, contentType: "application/json", body: answer }),
-      { times: 1 },
-    );
-    const approves: string[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "POST" && request.url().endsWith("/approve")) {
-        approves.push(request.url());
-      }
-    });
-    // Each click that reaches Approve, by its detail: a disabled button gets none, so [1, 2] says the second click
-    // landed on Approve while it could act, and the test can't pass on a swallowed click.
-    await approve.evaluate((button: HTMLElement) => {
-      const details: number[] = [];
-      (window as unknown as { approveClicks: number[] }).approveClicks = details;
-      button.addEventListener("click", (event) => details.push(event.detail), { capture: true });
-    });
-
-    // The double click's two halves, the second after the first's approve is answered. The Done line that answer adds
-    // above the Proposal moves Approve, as the panel's scroll follows focus to the line, by an amount each browser
-    // differs on (#694: Firefox moved it off a pointer that stayed put, Chromium didn't), so the second half is aimed
-    // at Approve where it is now: the pointer is on it, as in #643.
-    await approve.click({ delay: 150 });
-    await expect(c.getByRole("status")).toHaveText("Proposal approved.");
-    // Busy until the Proposals' refresh lands (#687), as `aria-disabled`: a click still reaches it.
-    await expect(approve).not.toHaveAttribute("disabled");
-    await approve.hover();
-    await page.mouse.down({ clickCount: 2 });
-    await page.mouse.up({ clickCount: 2 });
-    answerProposals();
-    await expect(item).toHaveCount(0);
-    expect(
-      await page.evaluate(() => (window as unknown as { approveClicks: number[] }).approveClicks),
-    ).toEqual([1, 2]);
-    // The second click sent nothing and opened nothing: no refusal line, no form, and the card still shows this Finding.
-    await expect(c.getByRole("alert")).toHaveCount(0);
-    await expect(c.getByRole("form")).toHaveCount(0);
-    await expect(c.getByRole("heading", { level: 3 })).toHaveText(target.title);
-    expect(approves).toHaveLength(1);
-  } finally {
-    answerProposals();
-    await linus.restore(target.id);
-  }
-});
-
 /**
  * Holds the page's GET of `path` (`/api/proposals`, `/api/findings`) from now until `release`: the refresh a card's call
  * asks for answers late, as on a slow connection.
@@ -313,60 +236,8 @@ function postsEndingIn(page: Page, ending: string): string[] {
 }
 
 test.describe("once a call is answered, until the refresh it asked for lands (#687)", () => {
-  // A second, separate click (not the rest of a double click, #643) in the gap. The buttons are busy then
-  // (`aria-disabled`, or disabled for another call's), so Playwright's click waits on them: `force` clicks where they
-  // are, as a person would.
-  for (const first of ["Approve", "Reject"] as const) {
-    test(`after ${first}, a second click on Approve or Reject sends nothing, and the done line stays`, async ({
-      page,
-      signIn,
-      baseURL,
-    }) => {
-      const linus = await apiAs(baseURL, LINUS);
-      const target = await linus.finding("@aws-sdk/client-cognito-identity");
-      const reason = `Asked so a second click after ${first} has a Proposal to land on`;
-      let release = () => {};
-      try {
-        await proposeAsMargaret(baseURL, target.id, reason);
-        await signIn(LINUS, BLUEBIRD);
-        await focus(page, target);
-        const c = card(page);
-        const item = c.getByRole("listitem").filter({ hasText: reason });
-        const approves = postsEndingIn(page, "/approve");
-        const rejects = postsEndingIn(page, "/reject");
-        release = await holdRefresh(page, "/api/proposals");
-
-        let done: string;
-        if (first === "Approve") {
-          await item.getByRole("button", { name: "Approve" }).click();
-          done = "Proposal approved.";
-        } else {
-          await item.getByRole("button", { name: "Reject" }).click();
-          const form = c.getByRole("form", { name: "Reject" });
-          await form.getByRole("textbox", { name: "Reason" }).fill("Not a test fixture after all");
-          await form.getByRole("button", { name: "Reject" }).click();
-          done = "Proposal rejected.";
-        }
-        await expect(c.getByRole("status")).toHaveText(done);
-        // The Proposal still shows: its refresh is held.
-        await expect(item).toHaveCount(1);
-        await item.getByRole("button", { name: "Approve" }).click({ force: true });
-        await item.getByRole("button", { name: "Reject" }).click({ force: true });
-        await expect(c.getByRole("form")).toHaveCount(0);
-        await expect(c.getByRole("status")).toHaveText(done);
-
-        release();
-        await expect(item).toHaveCount(0);
-        await expect(c.getByRole("status")).toHaveText(done);
-        await expect(c.getByRole("alert")).toHaveCount(0);
-        expect(approves).toHaveLength(first === "Approve" ? 1 : 0);
-        expect(rejects).toHaveLength(first === "Reject" ? 1 : 0);
-      } finally {
-        release();
-        await linus.restore(target.id);
-      }
-    });
-  }
+  // A second click on Approve or Reject after a Proposal's call, and the rest of a double click on Approve (#643), are
+  // DetailCard.test.tsx's: the same busy buttons, held until the refresh lands.
 
   test("after a decision, a second click on a decision button opens and sends nothing, and the done line stays", async ({
     page,
@@ -498,7 +369,7 @@ test.describe("the keyboard", () => {
 });
 
 test.describe("at 390px", () => {
-  test("a Lead's controls, the Accept form's and a Proposal's are each at least 44 by 44px", async ({
+  test("a Lead's controls, the Accept form's, a Proposal's and Mark moved's candidate are each at least 44 by 44px", async ({
     page,
     signIn,
     baseURL,
@@ -527,25 +398,23 @@ test.describe("at 390px", () => {
         form.getByRole("button", { name: "Accept" }),
         form.getByRole("button", { name: "Cancel" }),
       ]);
+
+      // Mark moved's candidate radio: its target is its whole row, the label it sits in.
+      const moved = await linus.finding("The agent can read .env files", "fixed");
+      await focus(page, moved, 390, 844);
+      await card(page).getByRole("button", { name: "Mark moved" }).click();
+      await expectTargets([
+        card(page).getByRole("form", { name: "Mark moved" }).locator("label.candidate"),
+      ]);
     } finally {
       await linus.restore(target.id);
     }
   });
-
-  test("Mark moved's candidate is a 44px-high target", async ({ page, signIn, baseURL }) => {
-    const target = await (
-      await apiAs(baseURL, LINUS)
-    ).finding("The agent can read .env files", "fixed");
-    await signIn(LINUS, BLUEBIRD);
-    await focus(page, target, 390, 844);
-    await card(page).getByRole("button", { name: "Mark moved" }).click();
-    const form = card(page).getByRole("form", { name: "Mark moved" });
-    // The radio's target is its whole row: the label it sits in.
-    await expectTargets([form.locator("label.candidate")]);
-  });
 });
 
-for (const width of [390, 1024, 1600]) {
+// One width per layout mode: under 640px the panel fills the screen; from 640px it floats at its own width, the same
+// at 1600px as at 1024px (#1345).
+for (const width of [390, 1024]) {
   test(`with the Accept form open at ${width}px, nothing scrolls sideways`, async ({
     page,
     signIn,

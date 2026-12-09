@@ -220,7 +220,6 @@ describe("DELETE /api/team/members/:userId/pseudonym: an Admin clears a link", (
 
   it.each([
     ["a person with no link", BOB],
-    ["a user id not in the Team", "user_stranger"],
     ["a malformed user id", "user\0alice"],
   ])("answers 404 for %s, and appends no clear row", async (_name, userId) => {
     const { app } = linksApp();

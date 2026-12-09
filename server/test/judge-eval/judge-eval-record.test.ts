@@ -237,32 +237,26 @@ describe("recordCase", () => {
     // The user's name is rewritten as a whole word, in paths and prose alike; a longer word holding it stays.
     expect(text).toContain("notes in /home/dev/notes by dev, not alicesmith");
     expect(text).toContain("cache in /srv/dev/cache");
-    expect(text).toContain("key {{AWS_KEY}} and {{STRIPE_KEY}}");
-    expect(text).toContain("{{RSA_PRIVATE_KEY}}");
-    for (const leak of [AWS_KEY, STRIPE_KEY, RSA_PRIVATE_KEY, "/var/home/alice", "/alice/", root])
-      expect(text).not.toContain(leak);
-  });
-
-  it("rewrites the user's name to dev in a tool's output, where it isn't in a path", async () => {
-    await recordCase(options());
-    const text = written();
+    // In a tool's output too, where it isn't in a path, and in any casing: a git author or an e-mail can spell the
+    // name otherwise (#518).
     expect(text).toContain(
       JSON.stringify(
         "dev\n-rw-r--r--. 1 dev dev 12 Nov 28 README.md\nAuthor: dev <dev@example.com>",
       ),
     );
-    // In any casing: a git author or an e-mail can spell the name otherwise (#518).
     expect(text).not.toMatch(/\balice\b/i);
-  });
-
-  it("rewrites Claude's scratchpad root and the session id in it to dev's", async () => {
-    await recordCase(options());
-    const text = written();
+    // Claude's scratchpad root, and the session id in it.
     expect(text).toContain(
       `"scratchpad_dir": "/tmp/claude-dev/-home-dev-project/${DEV_SESSION_ID}/scratchpad"`,
     );
     expect(text).not.toContain(CLAUDE_TMP);
     expect(text).not.toContain("7f1e0c2a-sid");
+    expect(text).toContain("key {{AWS_KEY}} and {{STRIPE_KEY}}");
+    expect(text).toContain("{{RSA_PRIVATE_KEY}}");
+    for (const leak of [AWS_KEY, STRIPE_KEY, RSA_PRIVATE_KEY, "/var/home/alice", "/alice/", root])
+      expect(text).not.toContain(leak);
+    // And its throwaway folder is gone.
+    expect(readdirSync(work)).toEqual([]);
   });
 
   it("rewrites a Claude config folder set by CLAUDE_CONFIG_DIR to dev's ~/.claude", async () => {
@@ -299,11 +293,6 @@ describe("recordCase", () => {
       expect(readdirSync(work)).toEqual([]);
     },
   );
-
-  it("removes its throwaway folder", async () => {
-    await recordCase(options());
-    expect(readdirSync(work)).toEqual([]);
-  });
 
   it("keeps a session cut by its turn cap, which still ends with SessionEnd", async () => {
     stubMode("max-turns");
@@ -371,9 +360,13 @@ describe("caseLeak", () => {
     user: "alice",
   };
 
-  it.each([...FIXTURE_SECRETS])("finds the secret-fixtures export %s", (name, secret) => {
-    expect(caseLeak(`a ${secret} b`, from)).toContain(name);
-  });
+  // caseLeak loops over every export alike, so one stands for them all.
+  it.each([...FIXTURE_SECRETS].filter(([name]) => name === "AWS_KEY"))(
+    "finds the secret-fixtures export %s",
+    (name, secret) => {
+      expect(caseLeak(`a ${secret} b`, from)).toContain(name);
+    },
+  );
 
   it.each([
     ["a folder", "/var/home/alice/x", /\/var\/home\/alice/],

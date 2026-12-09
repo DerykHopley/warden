@@ -65,18 +65,7 @@ describe("switchCatalogueInTeam", () => {
     }
   });
 
-  it("hands back the Team check's own refusals: too many sign-ins, a Team not opened", async () => {
-    serve({ me: () => json(429, {}, { "Retry-After": "30" }) });
-    expect(await switchCatalogueInTeam(getToken, "org_a", ID, true)).toEqual({
-      kind: "too-many-sign-ins",
-      retryAfter: 30,
-    });
-    serve({ me: () => json(409, { error: "not opened" }) });
-    expect(await switchCatalogueInTeam(getToken, "org_a", ID, true)).toEqual({
-      kind: "team-not-opened",
-    });
-    expect(callsTo(PATH)).toHaveLength(0);
-  });
+  // Its pass-through of the Team check's refusals is reviewControlInTeam's, the same two lines.
 });
 
 describe("reviewControlInTeam (slice 7b)", () => {
@@ -139,11 +128,6 @@ describe("reviewControlInTeam (slice 7b)", () => {
       "a 400",
       () => json(400, { error: "reason: Too long" }),
       { kind: "refused", error: "reason: Too long" },
-    ],
-    [
-      "a 404",
-      () => json(404, { error: "No such Control" }),
-      { kind: "refused", error: "No such Control" },
     ],
     [
       "a 404 with no words",
@@ -226,7 +210,6 @@ describe("verdictReasonLine (story 2)", () => {
   it.each([
     ["not reviewed", { review_state: "not_reviewed", reviewed_verdict: null }],
     ["confirmed", { review_state: "reviewed", reviewed_verdict: "not_evidenced" }],
-    ["changed since review", { review_state: "changed_since_review", reviewed_verdict: null }],
   ] as const)("is the reason as the server gives it while %s", (_, fields) => {
     expect(verdictReasonLine({ verdict: "not_evidenced", reason: REASON, ...fields })).toBe(REASON);
   });

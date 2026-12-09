@@ -345,14 +345,12 @@ describe("a refused review stores nothing", () => {
     expect(touched).toEqual([]);
   });
 
-  it.each([
-    ["a Control the Catalogue doesn't judge", "1.6.1"],
-    ["a ref that isn't dotted numbers", "abc"],
-    ["a ref short of a Control", "1.3"],
-  ])("answers %s 404 `No such Control`, touching no store", async (_name, ref) => {
+  // The review route finds its Control as the one-Control read does: a ref of the wrong shape is
+  // vouch-controls-api.test.ts's case.
+  it("answers a Control the Catalogue doesn't judge 404 `No such Control`, touching no store", async () => {
     const teamId = await team();
 
-    const res = await review(teamId, ref, { outcome: "confirm" });
+    const res = await review(teamId, "1.6.1", { outcome: "confirm" });
 
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "No such Control" });

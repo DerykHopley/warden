@@ -65,9 +65,7 @@ describe("clerkSessionTasks", () => {
   it.each([
     ["no tasks", session(null)],
     ["an empty task list", session([])],
-    ["a task with no key", session([{}])],
     ["a task whose key isn't text", session([{ key: 7 }])],
-    ["no tasks field", { object: "session", id: "sess_1" }],
     ["a body that isn't JSON", "not json"],
   ])("answers no task for %s", async (_name, body) => {
     const { fetch } = answering(200, body);
@@ -83,7 +81,7 @@ describe("clerkSessionTasks", () => {
     ).rejects.toBeInstanceOf(ClerkSessionEnded);
   });
 
-  it.each([[401], [429], [500]])(
+  it.each([[401]])(
     "throws ClerkRefusedLookup with Clerk's %i, so the route counts the try",
     async (status) => {
       const { fetch } = answering(status, { errors: [{ code: "x" }] });

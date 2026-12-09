@@ -292,24 +292,7 @@ describe("approving, when a transaction began before the other but wrote after i
 });
 
 describe("proposing", () => {
-  it("an accept stores its until, changes no Finding, and writes no history", async () => {
-    const { team, finding } = await teamWithFinding();
-    const before = await stored(team);
-    const until = nextWeek();
-
-    const proposed = await findings.propose(team, finding.id, {
-      requester: member,
-      decision: "accept",
-      reason: "Next sprint",
-      until,
-    });
-
-    expect(Date.parse(proposed.until!)).toBe(Date.parse(until));
-    const after = await stored(team);
-    expect(after.findings).toEqual(before.findings);
-    expect(after.history).toEqual(before.history);
-    expect(after.proposals).toHaveLength(1);
-  });
+  // An accept keeping its until and changing no Finding or history is proposals-api.test.ts's story 4 test.
 
   // Each refused field is the contracts' (contracts/test/decisions.test.ts); one case proves propose checks them.
   it("throws a zod error for an until in the past, and stores nothing", async () => {

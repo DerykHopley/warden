@@ -291,14 +291,7 @@ describe("eval:regressions: the flips between two saved files", () => {
     expect(stdout).toContain("not in both");
   });
 
-  it("exits 1 when the only flip has an error", async () => {
-    const { code } = await evalRegressions([
-      resultsFile([passes("a")]),
-      resultsFile([errored("a")]),
-    ]);
-
-    expect(code).toBe(1);
-  });
+  // A flip with an error is a flip (findRegressions' error case), so it exits 1 as the first case does.
 
   it("exits 2 with its usage when not given two paths", async () => {
     const { code, stderr } = await evalRegressions([resultsFile([passes("a")])]);
@@ -395,17 +388,12 @@ describe("eval:regressions: the rerun line runs as printed", () => {
     expect(line.split(" ")[0]).toBe("WARDEN_EVAL_LOCAL_URL=http://127.0.0.1:9999/v1");
   });
 
-  it.each([
-    ["unset", {}],
-    ["blank", { WARDEN_EVAL_LOCAL_URL: "   " }],
-  ])(
-    "starts a local line with Ollama's default URL when WARDEN_EVAL_LOCAL_URL is %s",
-    async (_, url) => {
-      const { root } = pnpmRoot();
+  // Unset, it's Ollama's default URL: the first case here runs with it unset and reads that URL back.
+  it("starts a local line with Ollama's default URL when WARDEN_EVAL_LOCAL_URL is blank", async () => {
+    const { root } = pnpmRoot();
 
-      const line = await printedRerun(IN_RESULTS, { INIT_CWD: root, ...url });
+    const line = await printedRerun(IN_RESULTS, { INIT_CWD: root, WARDEN_EVAL_LOCAL_URL: "   " });
 
-      expect(line.split(" ")[0]).toBe(`WARDEN_EVAL_LOCAL_URL=${DEFAULT_LOCAL_URL}`);
-    },
-  );
+    expect(line.split(" ")[0]).toBe(`WARDEN_EVAL_LOCAL_URL=${DEFAULT_LOCAL_URL}`);
+  });
 });

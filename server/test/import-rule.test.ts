@@ -52,12 +52,7 @@ describe("ADR 0005's import rule", () => {
     },
   );
 
-  it("refuses a static import of a module from shared code, as before", async () => {
-    const code =
-      'import { guardMoveRule } from "./modules/guard/move-rule.ts";\nvoid guardMoveRule;\n';
-    expect(await lint(code, "server/src/shared.ts")).toEqual([expect.stringMatching(ADR_0005)]);
-  });
-
+  // A static import's refusal is the wiring case's and the daily Job's case's below.
   it("points a refused import at the wiring, where the modules are wired in", async () => {
     const code =
       'import { guardMoveRule } from "./modules/guard/move-rule.ts";\nvoid guardMoveRule;\n';
@@ -124,9 +119,8 @@ describe("ADR 0005's import rule", () => {
   );
 
   it.each([
+    // index.ts's and seed.ts's ignores entries are proven by the start-up file tests above.
     "server/src/modules/guard/loader.ts",
-    "server/src/index.ts",
-    "server/src/seed.ts",
     "server/src/findings/loader.test.ts",
   ])("lets %s import() by a computed path and use createRequire", async (filePath) => {
     for (const code of [...Object.values(computedImports), ...Object.values(createRequires)]) {

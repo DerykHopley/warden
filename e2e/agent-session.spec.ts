@@ -23,7 +23,9 @@ import {
   test,
 } from "./session.ts";
 
-const WIDTHS = [390, 1024, 1600] as const;
+// One width per layout mode: under 640px the panel fills the screen; from 640px it floats at its own width, the same
+// at 1600px as at 1024px (#1345).
+const WIDTHS = [390, 1024] as const;
 
 const sessionSection = (page: Page) =>
   page.locator(".detail-card").getByRole("region", { name: "Session" });

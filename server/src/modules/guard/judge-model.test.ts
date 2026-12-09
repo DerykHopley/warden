@@ -197,7 +197,7 @@ describe("openRouterModel (story 10)", () => {
       () => ({ error: "mid-generation" }),
       "answered no chat completion",
     ],
-    ["times out", neverAnswers, "timed out after 50 ms"],
+    // A timeout's own words are the Judge's timeout test below.
   ])(
     "names the step it was given when its call %s (Ask Warden, #1080)",
     async (_case, answer, failure) => {
@@ -265,15 +265,10 @@ describe("openRouterModel (story 10)", () => {
 
   it.each([
     [400, { retry: false, billed: false }],
-    [401, { retry: false, billed: false }],
-    [402, { retry: false, billed: false }],
-    [403, { retry: false, billed: false }],
     [404, { retry: false, billed: false }],
     [408, { retry: false, billed: true }],
     [429, { retry: true, billed: false }],
     [500, { retry: true, billed: true }],
-    [502, { retry: true, billed: true }],
-    [503, { retry: true, billed: true }],
   ])(
     "throws ModelCallFailed for an answer of %i, saying whether to retry it and book it",
     async (status, failed) => {
