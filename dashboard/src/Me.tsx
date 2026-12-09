@@ -303,7 +303,7 @@ function useOwnLaptop(
 }
 
 /**
- * What Warden checked's one line for the Team's last Scan (`checkedLine`, #1390), said after an Admin's step 3's
+ * The Team's last Scan's counts in one sentence (`checkedLine`, #1390), said after an Admin's step 3's
  * "Done.", read only while `reading`. Null until it answers, and when it's refused, not answering or has no last Scan:
  * the step says "Done." alone. A new Team reads again from nothing, so no line from the last Team shows. `refresh` reads
  * again, keeping the line on screen until the new answer.
@@ -468,7 +468,7 @@ export function MePage({
     refreshMe();
   }, [shellBehind, refreshMe, pageResult]);
   // An Admin's Scan step (#1390): while their first day shows, the Team's Repos are read, as Setup reads them, for the
-  // Scan the step's progress panel shows; once step 3 is Done, the coverage, for What Warden checked's one line. A Scan
+  // Scan the step's progress panel shows; once step 3 is Done, the coverage, for the last Scan's counts in one sentence. A Scan
   // seen under way that ends asks the shell's start again (step 3 turns Done and the header moves on) and the coverage.
   const adminPath = admin && firstDayShown;
   const checked = useCheckedLine(

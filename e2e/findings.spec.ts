@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import type { FindingsBody, MeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
+import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { isOnTop } from "./on-top.ts";
 import { ADA, expect, GRACE, test } from "./session.ts";
 
@@ -62,8 +63,24 @@ test("a Member sees What Warden checked above Start here, and opens the Rules by
   await page.goto("/findings");
 
   const block = page.getByRole("region", { name: "What Warden checked" });
-  await expect(block).toContainText(
-    "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 0 passed, 3 found something.",
+  // Its four cells (spec #1448, story 8), each a name over its figure, then the Scan's line under them.
+  await expect(block.locator("dl > div")).toHaveCount(4);
+  const cells = await block
+    .locator("dl > div")
+    .evaluateAll((all) =>
+      all.map((cell) => [
+        cell.querySelector("dt")?.textContent,
+        cell.querySelector("dd")?.textContent,
+      ]),
+    );
+  expect(cells).toEqual([
+    ["Repos", "1"],
+    ["Rules", "3"],
+    ["Passed", "0"],
+    ["Found something", "3"],
+  ]);
+  await expect(block.locator(".checked-line p")).toHaveText(
+    "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions.",
   );
   const startHere = page.getByRole("heading", { level: 2, name: "Start here" });
   const above = await block.evaluate(
@@ -83,6 +100,118 @@ test("a Member sees What Warden checked above Start here, and opens the Rules by
   await expect(block.getByRole("list", { name: "Secrets" }).getByRole("listitem")).toContainText([
     "A secret is committed to the repo: found on https://github.com/acme/shop-web",
   ]);
+});
+
+// Spec #1448, story 8: What Warden checked as the landing page's totals, in the app's serif. Open, not a card; four
+// ruled cells, each a Small label over a big figure; the Scan's line with the button on its right. Token values are
+// resolved in the page, so the test follows the scheme.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`in ${colorScheme}, What Warden checked is open ruled cells over the Scan's line, two a row at 390px and four at 1024px`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(GRACE);
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto("/findings");
+    const block = page.getByRole("region", { name: "What Warden checked" });
+    const cells = block.locator("dl > div");
+    await expect(cells).toHaveCount(4);
+
+    const open = await block.evaluate((region) => {
+      const style = getComputedStyle(region);
+      return {
+        background: style.backgroundColor,
+        border: [
+          style.borderTopWidth,
+          style.borderRightWidth,
+          style.borderBottomWidth,
+          style.borderLeftWidth,
+        ],
+        shadow: style.boxShadow,
+      };
+    });
+    expect(open).toEqual({
+      background: "rgba(0, 0, 0, 0)",
+      border: ["0px", "0px", "0px", "0px"],
+      shadow: "none",
+    });
+
+    const { muted } = await labelColours(page);
+    for (const dt of await block.locator("dt").all()) await expectSmallLabel(dt, muted, "500");
+
+    const headFamily = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.fontFamily = "var(--font-head)";
+      document.body.append(probe);
+      const family = getComputedStyle(probe).fontFamily;
+      probe.remove();
+      return family;
+    });
+    const figures = await block.locator("dd").evaluateAll((all) =>
+      all.map((dd) => {
+        const style = getComputedStyle(dd);
+        return { family: style.fontFamily, size: parseFloat(style.fontSize) };
+      }),
+    );
+    expect(figures).toHaveLength(4);
+    for (const figure of figures) {
+      expect(figure.family).toBe(headFamily);
+      expect(figure.size).toBeGreaterThanOrEqual(32);
+    }
+
+    // The button sits right of the line, on the same row.
+    const line = await block.locator(".checked-line p").boundingBox();
+    const button = await block
+      .getByRole("button", { name: "Show the Rules by topic" })
+      .boundingBox();
+    expect(button!.x).toBeGreaterThanOrEqual(line!.x + line!.width);
+    expect(button!.y).toBeLessThan(line!.y + line!.height);
+    expect(button!.y + button!.height).toBeGreaterThan(line!.y);
+
+    const tops = () =>
+      cells.evaluateAll((all) => all.map((cell) => Math.round(cell.getBoundingClientRect().top)));
+    const wide = await tops();
+    expect(new Set(wide).size).toBe(1);
+
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect.poll(tops).not.toEqual(wide);
+    const [a, b, c, d] = await tops();
+    expect(a).toBe(b);
+    expect(c).toBe(d);
+    expect(c).toBeGreaterThan(a!);
+  });
+}
+
+// Just past the four-a-row breakpoint the cells are narrow and "Found something" can wrap to two lines: the four
+// figures still sit on one baseline, whatever their names do. Windows under 900px have no sidebar, so the page's
+// column is the window.
+test("from 640 to 700px of column, What Warden checked's four figures line up when a name wraps", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(GRACE);
+  await page.goto("/findings");
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  const cells = block.locator("dl > div");
+  await expect(cells).toHaveCount(4);
+  for (const width of [640, 660, 680, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    const measured = await cells.evaluateAll((all) =>
+      all.map((cell) => ({
+        top: Math.round(cell.getBoundingClientRect().top),
+        label: Math.round(cell.querySelector("dt")!.getBoundingClientRect().height),
+        figure: Math.round(cell.querySelector("dd")!.getBoundingClientRect().bottom),
+      })),
+    );
+    expect(new Set(measured.map((cell) => cell.top)).size, `four a row at ${width}px`).toBe(1);
+    expect(new Set(measured.map((cell) => cell.figure)).size, `figures at ${width}px`).toBe(1);
+    // The case the test is for: at least one width wraps a name, or it proves nothing.
+    if (width === 640) {
+      const heights = measured.map((cell) => cell.label);
+      expect(Math.max(...heights), "a name wraps at 640px").toBeGreaterThan(Math.min(...heights));
+    }
+  }
 });
 
 for (const width of [390, 1024, 1600]) {
