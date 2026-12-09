@@ -24,7 +24,7 @@ const JOB_NAME = /^projects\/(?!\.\.?\/)[a-z0-9.:-]+\/locations\/[a-z0-9-]+\/job
  * A setting's value, or undefined when it counts as unset: none, empty (`.envrc` exports "" when a keyring entry is
  * missing) or whitespace only (#1123). A set value is answered as given, never trimmed.
  */
-function setting(value: string | undefined): string | undefined {
+export function setting(value: string | undefined): string | undefined {
   return value === undefined || value.trim() === "" ? undefined : value;
 }
 
