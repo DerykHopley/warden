@@ -456,29 +456,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
         (call.body.messages as { content: string }[])[1]!.content,
       )![1]!;
 
-    it("regrades on a later day against the record the answer saw, seeded as of the saved line's time", async () => {
-      const file = resultsPath();
-      const first = await fakeLocal();
-      await run(settingsFor(first.url, file, only), {
-        cases,
-        now: () => new Date("2026-12-01T10:00:00.000Z"),
-      });
-      const second = await fakeLocal();
-
-      await run(settingsFor(second.url, file, { ...only, ...graderAt(second.url, OTHER_GRADER) }), {
-        cases,
-        now: () => new Date("2026-12-04T10:00:00.000Z"),
-      });
-
-      const [answered] = first.records();
-      expect(answered).toContain("until 2027-03-01");
-      expect(second.chats()).toEqual([]);
-      expect(second.grading()).toHaveLength(1);
-      const user = (second.grading()[0]!.body.messages as { content: string }[])[1]!.content;
-      expect(user).toContain(`<record>\n${answered}\n</record>`);
-    }, 120_000);
-
-    it("regrades a second time, on a later day still, against the record the answer saw, not the first regrade's", async () => {
+    it("regrades on a later day, then again on a later day still, each against the record the answer saw, seeded as of the saved line's time", async () => {
       const file = resultsPath();
       const first = await fakeLocal();
       await run(settingsFor(first.url, file, only), {
@@ -499,6 +477,10 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
 
       const [answered] = first.records();
       expect(answered).toContain("until 2027-03-01");
+      expect(second.chats()).toEqual([]);
+      expect(second.grading()).toHaveLength(1);
+      const user = (second.grading()[0]!.body.messages as { content: string }[])[1]!.content;
+      expect(user).toContain(`<record>\n${answered}\n</record>`);
       expect(third.chats()).toEqual([]);
       expect(third.grading()).toHaveLength(1);
       expect(recordGraded(third.grading()[0]!)).toBe(answered);
@@ -1835,8 +1817,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       return { file, once, again, second, firstSpend };
     }
 
-    it("regrades every saved answer with the new grader and no answer call, its lines keeping the saved answer", async () => {
-      const { file, second } = await regradedByOss();
+    it("regrades every saved answer with the new grader and no answer call, its lines keeping the saved answer, its bar, cost and estimate the grader's alone", async () => {
+      const { file, once, again, second, firstSpend } = await regradedByOss();
 
       expect(second.calls.anthropic).toEqual([]);
       expect(second.calls.openRouter.map((call) => [call.body!.model, grading(call)])).toEqual([
@@ -1867,11 +1849,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           grader: { model: OSS, supported: "no" },
         },
       ]);
-    }, 120_000);
 
-    it("prints the bar from the new grader's verdicts only, and says each case was regraded", async () => {
-      const { once, again } = await regradedByOss();
-
+      // The bar reads the new grader's verdicts only, and each case says it was regraded.
       expect(once.printed.at(-1)).toBe(
         `anthropic ${HAIKU}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
       );
@@ -1883,22 +1862,16 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           `anthropic ${HAIKU} ${c.name}: FAIL (regraded by ${OSS}: the grader said no)`,
         ),
       );
-    }, 120_000);
 
-    it("saves a regrade's cost as its grader call's alone", async () => {
-      const { file, firstSpend } = await regradedByOss();
-
+      // A regrade's cost is its grader call's alone.
       const lines = readChatResults(file);
       expect(lines.slice(2).map(({ cost_usd }) => cost_usd)).toEqual([0.002, 0.002]);
       expect(lines.reduce((sum, line) => sum + line.cost_usd, 0)).toBeCloseTo(
         firstSpend + 0.004,
         10,
       );
-    }, 120_000);
 
-    it("estimates a regrade as a grader call only", async () => {
-      const { again } = await regradedByOss();
-
+      // Its estimate is a grader call only.
       const start = again.printed.findIndex((line) => line.startsWith("estimate:"));
       expect(again.printed.slice(start, start + 3)).toEqual([
         "estimate: 2 paid calls, each taken as about 4,000 input and 500 output tokens",

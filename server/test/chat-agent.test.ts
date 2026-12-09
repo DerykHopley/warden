@@ -305,28 +305,10 @@ describe("Ask Warden's agent: status_history (story 4)", () => {
     expect(second[0]!.content).toContain("fix_pr");
   });
 
-  it("names an Unconfirmed fix's candidate Findings: each one's title, Location and Status", async () => {
+  it("names an Unconfirmed fix's candidate Findings (title, Location and Status), read by their ids alone, never listing the Team's Findings for them", async () => {
     const moved = await demo("envSettings");
     const candidate = await demo("envLocal");
     expect(moved.unconfirmed_fix?.candidates).toEqual([candidate.id]);
-    const { app, calls } = agentApp({
-      reply: inTurn(
-        () => streamedToolCalls(["status_history"]),
-        () => streamedAnswer(ANSWER, USAGE),
-      ),
-    });
-
-    await ask(app, seeded, moved.id, "Is this really fixed?");
-
-    expect(toolMessage(calls[1]!)).toContain(
-      `Candidate: ${candidate.title}; Location: file .claude/settings.local.json; Status: Open`,
-    );
-    expect(toolMessage(calls[1]!)).toContain("Unconfirmed fix");
-  });
-
-  it("reads an Unconfirmed fix's candidates by their ids alone, never listing the Team's Findings for them", async () => {
-    const moved = await demo("envSettings");
-    const candidate = await demo("envLocal");
     const reads = { list: 0, byIds: [] as string[][] };
     const counted = readsWith({
       list: (t) => {
@@ -351,7 +333,10 @@ describe("Ask Warden's agent: status_history (story 4)", () => {
     // The record's own read of the focused Finding is the one list.
     expect(reads.list).toBe(1);
     expect(reads.byIds).toEqual([[candidate.id]]);
-    expect(toolMessage(calls[1]!)).toContain(`Candidate: ${candidate.title};`);
+    expect(toolMessage(calls[1]!)).toContain(
+      `Candidate: ${candidate.title}; Location: file .claude/settings.local.json; Status: Open`,
+    );
+    expect(toolMessage(calls[1]!)).toContain("Unconfirmed fix");
   });
 
   it("escapes a result's text, so a reason holding </status_history> and <question> stays inside one tag", async () => {

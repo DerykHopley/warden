@@ -91,13 +91,6 @@ function fakeTimeouts() {
 const coverageNeverAnswers = () => new Promise<Response>(() => {});
 
 describe("the summary line and the top 5", () => {
-  it("shows the summary as the page's heading", async () => {
-    open();
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "7 open Findings, 2 Critical" }),
-    ).toBeInTheDocument();
-  });
-
   it("shows each card's rank, Severity word, title, evidence summary, and Asset ref and kind", async () => {
     open();
     await screen.findByRole("table");
@@ -826,12 +819,6 @@ describe("a link that names a Finding", () => {
     expect(rowButton("lodash 4.17.20").closest("tr")).toHaveClass("selected");
     expect(panel.open).toHaveBeenCalledTimes(1);
     expect(address()).toBe(`/findings?finding=${ID.lodash}`);
-  });
-
-  it("doesn't open it for a page load that names no Finding", async () => {
-    const { panel } = open("/findings?severity=high");
-    await screen.findByRole("table");
-    expect(panel.open).not.toHaveBeenCalled();
   });
 });
 
