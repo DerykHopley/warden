@@ -1730,8 +1730,8 @@ html {
 
 /* A card is a button: Enter and Space select it. A dark panel card (spec #1448, story 6): light text on --panel, its
    border a --panel-line hairline that lightens to --panel-muted on hover. Chosen (aria-current), a thin --focus-line
-   outline and its title underlined, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it, and the Severity pill on its
-   own tint: --gold is never text here. */
+   outline and its title underlined, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it,
+   and the Severity pill on its own tint: --gold is never text here. */
 .finding-card {
   display: flex;
   flex-direction: column;
