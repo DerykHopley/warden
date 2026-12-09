@@ -1102,3 +1102,20 @@ h1,
 :root[data-look="home"] .landing-totals-line {
   font-family: var(--font-body);
 }
+
+/* ---------- Where the page sits beside Ask Warden (owner, 2026-12-09): data-layout ----------
+   center: today, the page centred in the space right of the sidebar, Ask Warden floating over its right edge.
+   left: the page starts at the sidebar and stops at 1200px, Ask Warden still floating over it.
+   room: while Ask Warden is open, the page makes room for it and centres in the space between the sidebar and the
+   panel, so nothing sits under the panel. Only from 1100px; narrower, the panel covers the page anyway. */
+:root[data-layout="left"] .app-column .page {
+  margin: 0;
+  max-width: 1200px;
+  padding-left: 40px;
+  padding-right: 40px;
+}
+@media (min-width: 1100px) {
+  :root[data-layout="room"] body:has(.ask-warden.floating) .app-column {
+    padding-right: calc(400px + 32px);
+  }
+}

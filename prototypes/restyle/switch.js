@@ -24,6 +24,7 @@
   let display = read("display", "grotesk");
   let palette = read("palette", "warm");
   let look = read("look", "home");
+  let layout = read("layout", "room");
   const onHome = location.pathname.endsWith("home.html");
   const apply = () => {
     document.getElementById("restyle").disabled = style === "old";
@@ -32,6 +33,7 @@
     document.documentElement.dataset.display = display;
     document.documentElement.dataset.palette = palette;
     document.documentElement.dataset.look = look;
+    document.documentElement.dataset.layout = layout;
     bar.querySelector("[data-k=style]").textContent =
       style === "new" ? "New style" : "Today's style";
     bar.querySelector("[data-k=theme]").textContent = theme + " theme";
@@ -41,6 +43,8 @@
     bar.querySelector("[data-k=look]").textContent =
       look === "home" ? "look: home page" : "look: app";
     bar.querySelector("[data-k=look]").hidden = style === "old";
+    bar.querySelector("[data-k=layout]").textContent = "page: " + layout;
+    bar.querySelector("[data-k=layout]").hidden = style === "old" || onHome;
     bar.querySelector("[data-k=page]").textContent = onHome
       ? "Go to the app"
       : "Go to the home page";
@@ -57,7 +61,7 @@
   bar.setAttribute("role", "toolbar");
   bar.setAttribute("aria-label", "Prototype");
   bar.innerHTML =
-    '<button data-k="style"></button><button data-k="theme"></button><button data-k="display"></button><button data-k="palette"></button><button data-k="look"></button><button data-k="page"></button>';
+    '<button data-k="style"></button><button data-k="theme"></button><button data-k="display"></button><button data-k="palette"></button><button data-k="look"></button><button data-k="layout"></button><button data-k="page"></button>';
   bar.querySelectorAll("button").forEach((b) => (b.style.cssText = btnCss));
   bar.addEventListener("click", (e) => {
     const k = e.target.dataset.k;
@@ -68,6 +72,7 @@
       location.href = onHome ? "findings.html" : "home.html";
       return;
     }
+    if (k === "layout") layout = { room: "center", center: "left", left: "room" }[layout];
     if (k === "look") look = look === "app" ? "home" : "app";
     if (k === "palette") palette = palette === "warm" ? "cool" : "warm";
     save("style", style);
@@ -75,6 +80,7 @@
     save("display", display);
     save("palette", palette);
     save("look", look);
+    save("layout", layout);
     apply();
   });
   document.body.append(bar);
