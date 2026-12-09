@@ -428,15 +428,17 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* The small label (docs/design.md, Components, Small label; spec #1448, story 5): the sidebar's "Pages" and "Teams",
-   the page links and New Team at every width, the table headers, the form field labels and Start here's eyebrow, in
-   small uppercase Source Serif 4, never monospace. Only the case on screen changes: the markup's words and accessible
-   names stay as written. Each rule below that names one of these sets its colour, never its type. */
+   the page links and New Team at every width, the table headers, the form field labels, the group legends over them
+   and Start here's eyebrow, in small uppercase Source Serif 4, never monospace. Only the case on screen changes: the
+   markup's words and accessible names stay as written. Each rule below that names one of these sets its colour, never
+   its type, but for a group legend's weight (`.group-label`, #1461). */
 .side-label,
 .page-links a,
 .new-team,
 .findings-table th,
 .people th,
 .field-label,
+.group-label,
 .eyebrow {
   font-family: var(--font-body);
   font-size: 0.72rem;
@@ -3438,6 +3440,16 @@ html {
 .field-label {
   padding: 0;
   color: var(--muted);
+}
+
+/* A legend that heads a group of labelled fields (#1461): darker and heavier than the field labels under it, with space
+   beneath, so the group's name doesn't read as one more field label. A legend isn't a flex item of its fieldset, so
+   the fieldset's gap doesn't space it: its own margin does. */
+.group-label {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+  color: var(--fg);
 }
 
 .field textarea,
