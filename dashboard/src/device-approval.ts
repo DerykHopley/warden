@@ -66,17 +66,14 @@ export async function approveDeviceCode(
 }
 
 /**
- * A 409 by its code: the route's own `already_approved`, or the Team check's in front of it (`team_not_opened`, or
- * `not_a_team_creator`, which `confirmTeam` reads as the Team not opened too). Any other is not answering.
+ * A 409 by its code: the route's own `already_approved`, or the Team check's in front of it (`team_not_opened`). Any
+ * other is not answering.
  */
 function conflictOf(body: unknown): ApproveResult {
   const own = DeviceApiError.safeParse(body);
   if (own.success && own.data.code === "already_approved") return { kind: "already-approved" };
   const teamCheck = ConflictBody.safeParse(body);
-  if (
-    teamCheck.success &&
-    (teamCheck.data.code === "team_not_opened" || teamCheck.data.code === "not_a_team_creator")
-  )
+  if (teamCheck.success && teamCheck.data.code === "team_not_opened")
     return { kind: "team-not-opened" };
   return { kind: "not-answering" };
 }
