@@ -271,6 +271,23 @@ test("an Admin's grant refused by the server shows its words, and Setup still ha
   await expect(writeAccess(page).getByText("No write access granted.")).toBeVisible();
 });
 
+// #1330: a fixable Finding's "Let Warden open Fix PRs on Setup" link lands on Grant write access, and a keyboard or
+// screen-reader user starts there: focus goes to the heading it lands on, not the page's top. Acme has no write grant.
+test("an Admin opened at #setup-write, with no write grant, lands with focus on the Grant write access heading (#1330)", async ({
+  page,
+  signIn,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 500 });
+  await signIn(ADA);
+  await page.goto("/setup#setup-write");
+
+  await expect(writeAccess(page).getByText("No write access granted.")).toBeVisible();
+  const heading = page.getByRole("heading", { level: 2, name: "Grant write access" });
+  await expect(heading).toBeInViewport();
+  await expect(heading).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("setup-write");
+});
+
 test("a Member sees an Admin grants write access, with no install link, and the Team's empty grant (story 5)", async ({
   page,
   signIn,

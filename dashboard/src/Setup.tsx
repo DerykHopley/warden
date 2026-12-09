@@ -88,6 +88,13 @@ function findLandingHeading(anchor: string): HTMLElement | null {
 }
 
 /**
+ * The heading a landing brought into view takes focus, so a keyboard or screen-reader user starts there, not at the
+ * page's top (#1330). It's already in view, so focus doesn't scroll again. Every section's heading is out of the Tab
+ * order (`tabIndex={-1}`), so it can take focus.
+ */
+const focusLandingHeading = (heading: HTMLElement) => heading.focus({ preventScroll: true });
+
+/**
  * The sections that ask for anyone: only an Admin's GitHub, agent hook and Laptop profiles sections ask for their
  * settings.
  */
@@ -178,7 +185,7 @@ export function SetupPage(props: PageProps) {
   const roleChanged = useOnce(props.refreshMe);
   // Opened at a section's anchor (`#setup-repos` from Findings' "Scan now" link, #342; `#setup-catalogues` from the
   // Overview's Setup pointer; any other section's, #423), its heading comes into view once every section that asks has
-  // answered: one still waiting above it would push it away when its answer shows.
+  // answered: one still waiting above it would push it away when its answer shows. It then takes focus (#1330).
   const [answered, setAnswered] = useState<ReadonlySet<AskingSection>>(() => new Set());
   const onAnswered = useCallback<OnAnswered>(
     (section) => setAnswered((old) => (old.has(section) ? old : new Set(old).add(section))),
@@ -188,6 +195,7 @@ export function SetupPage(props: PageProps) {
   useLandOnAnchor(
     asking.every((section) => answered.has(section)),
     findLandingHeading,
+    focusLandingHeading,
   );
   const sectionProps = { ...props, onAnswered };
   const githubHeading = useRef<HTMLHeadingElement>(null);
@@ -215,19 +223,27 @@ export function SetupPage(props: PageProps) {
         <WriteGrantList {...sectionProps} />
       </section>
       <section className="setup-section" aria-labelledby={REPOS_ANCHOR}>
-        <h2 id={REPOS_ANCHOR}>Repos</h2>
+        <h2 id={REPOS_ANCHOR} tabIndex={-1}>
+          Repos
+        </h2>
         <RepoList {...sectionProps} />
       </section>
       <section className="setup-section" aria-labelledby={CATALOGUES_ANCHOR}>
-        <h2 id={CATALOGUES_ANCHOR}>Catalogues</h2>
+        <h2 id={CATALOGUES_ANCHOR} tabIndex={-1}>
+          Catalogues
+        </h2>
         <CatalogueSection {...sectionProps} />
       </section>
       <section className="setup-section" aria-labelledby={HOOK_ANCHOR}>
-        <h2 id={HOOK_ANCHOR}>Agent hook</h2>
+        <h2 id={HOOK_ANCHOR} tabIndex={-1}>
+          Agent hook
+        </h2>
         <HookSection {...sectionProps} roleChanged={roleChanged} />
       </section>
       <section className="setup-section" aria-labelledby={LAPTOP_PROFILES_ANCHOR}>
-        <h2 id={LAPTOP_PROFILES_ANCHOR}>Laptop profiles</h2>
+        <h2 id={LAPTOP_PROFILES_ANCHOR} tabIndex={-1}>
+          Laptop profiles
+        </h2>
         <LaptopProfilesSection {...sectionProps} roleChanged={roleChanged} />
       </section>
     </>
