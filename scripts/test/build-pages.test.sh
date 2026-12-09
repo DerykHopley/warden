@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Pages site's build (scripts/build-pages.mjs, #1356): from the architecture map, the two eval reports and the
-# cohort's feedback (#1374) it writes exactly an index, the map as it is, the three reports rendered from their Markdown
+# cohort's feedback (#1374) it writes exactly an index, the map as it is (bar a link back to the index), the three reports rendered from their Markdown
 # and their stylesheet. It fails naming a missing source file, and fails naming the page when the site would publish a
 # machine-local path or an email address.
 # Runs on the repo's own files, then on fixture copies with one thing planted or moved aside.
@@ -53,9 +53,18 @@ cohort-feedback.html
 index.html
 judge-eval.html
 style.css" "$(files_in "$scratch/site")"
-cmp -s "$root/docs/architecture-map.html" "$scratch/site/architecture-map.html" ||
-  fail "the map isn't published as it is"
-pass "the map is published as it is"
+# The map is published as it is, bar one link back to the index in its header's slot for extra buttons.
+slot='<div id="hdr-ext" class="hr-ext"></div>'
+home='<div id="hdr-ext" class="hr-ext"><a class="btn" href="./" title="All of Warden'"'"'s pages" style="text-decoration:none">'
+home+='<svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg><span class="bl">Warden pages</span></a></div>'
+python3 - "$root/docs/architecture-map.html" "$scratch/site/architecture-map.html" "$slot" "$home" <<'PY' ||
+import sys
+source, published, slot, home = sys.argv[1:]
+want = open(source, encoding="utf-8").read().replace(slot, home)
+sys.exit(0 if open(published, encoding="utf-8").read() == want else 1)
+PY
+  fail "the map isn't published as it is with the link back to the index"
+pass "the map is published as it is, with a link back to the index in its header"
 
 # The stylesheet uses Warden's own tokens, light and dark, as the dashboard declares them, and no other colour.
 assert_equal "the stylesheet: the dashboard's :root tokens, light and dark, and no others" \
@@ -94,7 +103,8 @@ assert_line "Ask Warden's report: a link to it kept" \
 fixture() {
   fixture="$scratch/$1"
   mkdir -p "$fixture/docs/eval" "$fixture/dashboard/src"
-  printf '<!doctype html><title>map</title><p>The map.</p>\n' >"$fixture/docs/architecture-map.html"
+  printf '<!doctype html><title>map</title><header><div id="hdr-ext" class="hr-ext"></div></header><p>The map.</p>\n' \
+    >"$fixture/docs/architecture-map.html"
   printf '# The Judge'"'"'s eval\n\nSome text.\n' >"$fixture/docs/eval/report.md"
   printf '# Ask Warden'"'"'s eval\n\nSome text.\n' >"$fixture/docs/eval/chat-report.md"
   printf '# Cohort feedback\n\nSome text.\n' >"$fixture/docs/cohort-feedback.md"
@@ -176,6 +186,15 @@ for source in docs/architecture-map.html docs/eval/report.md docs/eval/chat-repo
   [[ ! -e "$scratch/missing-site" ]] || fail "without $source: a site was written"
   pass "without $source: no site written"
 done
+# A map without its header slot for the link back (floorplan's #hdr-ext) fails the build, naming it, and publishes nothing.
+fixture no-slot
+printf '<!doctype html><title>map</title><p>The map.</p>\n' >"$fixture/docs/architecture-map.html"
+run_build "$fixture" "$scratch/missing-site"
+assert_equal "a map without its header slot: exit 1" 1 "$code"
+assert_line "a map without its header slot: an error naming it" \
+  "::error::The site can't build: docs/architecture-map.html has no single empty #hdr-ext header slot for the link back" "$out"
+[[ ! -e "$scratch/missing-site" ]] || fail "a map without its header slot: a site was written"
+pass "a map without its header slot: no site written"
 # The dashboard's stylesheet, where the site's tokens come from, is a source too.
 fixture missing-tokens
 mv "$fixture/dashboard/src/styles.css" "$fixture/dashboard/src/styles.css.aside"
