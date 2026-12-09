@@ -183,6 +183,37 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+// Just past the four-a-row breakpoint the cells are narrow and "Found something" can wrap to two lines: the four
+// figures still sit on one baseline, whatever their names do. Windows under 900px have no sidebar, so the page's
+// column is the window.
+test("from 640 to 700px of column, What Warden checked's four figures line up when a name wraps", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(GRACE);
+  await page.goto("/findings");
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  const cells = block.locator("dl > div");
+  await expect(cells).toHaveCount(4);
+  for (const width of [640, 660, 680, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    const measured = await cells.evaluateAll((all) =>
+      all.map((cell) => ({
+        top: Math.round(cell.getBoundingClientRect().top),
+        label: Math.round(cell.querySelector("dt")!.getBoundingClientRect().height),
+        figure: Math.round(cell.querySelector("dd")!.getBoundingClientRect().bottom),
+      })),
+    );
+    expect(new Set(measured.map((cell) => cell.top)).size, `four a row at ${width}px`).toBe(1);
+    expect(new Set(measured.map((cell) => cell.figure)).size, `figures at ${width}px`).toBe(1);
+    // The case the test is for: at least one width wraps a name, or it proves nothing.
+    if (width === 640) {
+      const heights = measured.map((cell) => cell.label);
+      expect(Math.max(...heights), "a name wraps at 640px").toBeGreaterThan(Math.min(...heights));
+    }
+  }
+});
+
 for (const width of [390, 1024, 1600]) {
   test(`at ${width}px, What Warden checked with its Rules open fits, its button a 44px target with the focus ring`, async ({
     page,

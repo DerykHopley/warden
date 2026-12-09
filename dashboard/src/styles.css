@@ -1687,7 +1687,12 @@ html {
   margin: 0;
 }
 
+/* Each cell a column with its figure at the bottom, so the four figures share a line even where a name wraps (just
+   past 640px, "Found something" takes two lines). */
 .checked-totals > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 22px 16px;
   border-left: 1px solid var(--line);
   text-align: center;
@@ -1724,7 +1729,7 @@ html {
 }
 
 .checked-totals dd {
-  margin: 8px 0 0;
+  margin: auto 0 0;
   color: var(--fg);
 }
 
