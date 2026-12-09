@@ -503,19 +503,20 @@ describe("reportCharts: the Pages site's chart data (#1430)", () => {
     expect(rows[3]!.held_out).toEqual({ passed: 1, run: 1, precision: null });
   });
 
-  it("holds each Rule's TP, FP and FN on every case, from the same score as the report's", () => {
+  it("holds each Rule's TP, FP and FN, precision and recall on every case, from the same score as the report's", () => {
     const { rules, rows } = charts();
     const all = splitScore(scoreResults(FILES["second.jsonl"]!, TARGETS)[0]!, "all");
 
-    expect(rows[2]!.rules).toEqual(all.rules.map(({ tp, fp, fn }) => ({ tp, fp, fn })));
-    expect(rows[2]!.rules[rules.indexOf(AGENT_READS_SECRETS)]).toEqual({ tp: 0, fp: 1, fn: 0 });
-  });
-
-  it("renders as JSON with a closing newline, the same bytes twice", () => {
-    const inputs = { runs: runList(), results: new Map(Object.entries(FILES)), targets: TARGETS };
-
-    expect(renderReportCharts(inputs)).toBe(`${JSON.stringify(reportCharts(inputs), null, 2)}\n`);
-    expect(renderReportCharts(inputs)).toBe(renderReportCharts(inputs));
+    expect(rows[2]!.rules).toEqual(
+      all.rules.map(({ tp, fp, fn, precision, recall }) => ({ tp, fp, fn, precision, recall })),
+    );
+    expect(rows[2]!.rules[rules.indexOf(AGENT_READS_SECRETS)]).toEqual({
+      tp: 0,
+      fp: 1,
+      fn: 0,
+      precision: 0,
+      recall: null,
+    });
   });
 });
 
@@ -765,6 +766,40 @@ describe("eval:report: refuses, writing nothing", () => {
       `${join(folder.folder, "results", rerun)} is one of eval:report's inputs\n`,
     );
     expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data path is a folder, writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    const charts = join(folder.folder, "report.charts.json");
+    mkdirSync(charts);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await evalReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${charts} is a folder, not a file\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data can't be written (a link into a missing folder), writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    symlinkSync(
+      join(folder.folder, "no-such-folder", "charts.json"),
+      join(folder.folder, "report.charts.json"),
+    );
+
+    const { code, stdout } = await evalReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(readFileSync(folder.report, "utf8")).toBe("the old report\n");
+    expect(readdirSync(folder.folder).sort()).toEqual([
+      "report.charts.json",
+      "report.md",
+      "results",
+      "runs.json",
+    ]);
   });
 
   const TARGETS_INPUT = join(EVAL_CASES_DIR, TARGETS_FILE);

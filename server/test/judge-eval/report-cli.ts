@@ -2,13 +2,14 @@
 // with no database and no model: `pnpm --filter @warden/server eval:report`, which writes `docs/eval/report.md` from
 // `docs/eval/runs.json`, or `eval:report -- <runs.json> <report.md>`, and the Pages site's chart data beside it
 // (`report.charts.json`, #1430). The results files sit in `results/` beside the
-// run list. Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a report path that is one of
-// the files it reads (by any name, a hard link included: #548), an empty results file, and a run's results file
-// missing a case for a model in it (#546).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// run list. Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a report or chart data path
+// that is one of the files it reads (by any name, a hard link included: #548) or that is a folder or can't be written
+// (the two are written together or not at all), an empty results file, and a run's results file missing a case for a
+// model in it (#546).
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chartsFileFor, cliArgs, isMain, leavesFolder, sameFile } from "./cli.ts";
+import { chartsFileFor, cliArgs, isMain, leavesFolder, sameFile, writeTogether } from "./cli.ts";
 import {
   evalSetFiles,
   firstIssue,
@@ -132,11 +133,12 @@ function main(argv: readonly string[]): number {
     for (const output of outputs)
       if (files.some((file) => sameFile(output, file)))
         throw new Error(`${output} is one of eval:report's inputs`);
-    const written = [renderReport(inputs), renderReportCharts(inputs)];
-    outputs.forEach((output, i) => {
-      writeFileSync(output, written[i]!);
-      console.log(`wrote ${output}`);
-    });
+    const [report, charts] = outputs as [string, string];
+    writeTogether([
+      { path: report, text: renderReport(inputs) },
+      { path: charts, text: renderReportCharts(inputs) },
+    ]);
+    for (const output of outputs) console.log(`wrote ${output}`);
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

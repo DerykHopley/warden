@@ -291,8 +291,23 @@ const modelWord = (model) =>
     .split("-")
     .at(-1);
 
+/** A chart's viewBox width with today's 9 runs, and the narrowest the page shows it at (the stylesheet's min-width). */
+const [BASE_W, BASE_MIN_PX] = [860, 640];
+
+/**
+ * `left` plus `count` columns of at least `least` each, or BASE_W when they fit in it: more runs widen a chart rather
+ * than narrow its columns until their labels overlap. Returns the column width and the chart's.
+ */
+function chartColumns(left, count, least) {
+  const cw = Math.max(least, (BASE_W - left) / count);
+  return [cw, num(left + cw * count)];
+}
+
+/** A chart wider than BASE_W keeps the same smallest scale as one at BASE_W, scrolling in its box. */
 const svgOpen = (className, width, height, label) =>
-  `<svg class="chart-svg ${className}" viewBox="0 0 ${width} ${num(height)}" role="img" aria-label="${escapeHtml(label)}">`;
+  `<svg class="chart-svg ${className}" viewBox="0 0 ${width} ${num(height)}"` +
+  `${width > BASE_W ? ` style="min-width:${Math.round((width * BASE_MIN_PX) / BASE_W)}px"` : ""}` +
+  ` role="img" aria-label="${escapeHtml(label)}">`;
 
 /** Chart data's checker for `file`: `need(path, value, ok)` fails the build, naming the file and the field, unless ok. */
 const checker = (file) => (path, value, ok) => {
@@ -305,11 +320,11 @@ const isShare = (v) => typeof v === "number" && v >= 0 && v <= 1;
 const isList = (v) => Array.isArray(v) && v.length > 0;
 
 /**
- * `html` with `chart` placed at the report's first h2 whose anchor matches `id` (a pattern): just after it, or just
- * before it. Fails the build, naming `heading`, when the report has none.
+ * `html` with `chart` placed at the report's first h2 whose text matches `text` (a pattern, from its start to its
+ * end): just after it, or just before it. Fails the build, naming `heading`, when the report has none.
  */
-function place(html, source, heading, id, where, chart) {
-  const found = new RegExp(`<h2 id="${id}">.*?</h2>\n`).exec(html);
+function place(html, source, heading, text, where, chart) {
+  const found = new RegExp(`<h2 id="[^"]*">${text}</h2>\n`).exec(html);
   if (!found) fail(`The site can't build: ${source} has no "${heading}" heading for its chart`);
   const at = where === "after" ? found.index + found[0].length : found.index;
   return `${html.slice(0, at)}${chart}\n${html.slice(at)}`;
@@ -331,6 +346,8 @@ function judgeData(file, data) {
     need(`${at}.rules`, row.rules, (v) => Array.isArray(v) && v.length === rules.length);
     row.rules.forEach((cell, k) => {
       for (const key of ["tp", "fp", "fn"]) need(`${at}.rules[${k}].${key}`, cell?.[key], isCount);
+      for (const key of ["precision", "recall"])
+        need(`${at}.rules[${k}].${key}`, cell[key], (v) => v === null || isShare(v));
     });
   });
   return data;
@@ -397,12 +414,13 @@ function dotPlot({ precision_target: target, rows }) {
 
 /**
  * The per-Rule heatmap for `metric` (precision or recall), on every case (the all split): a row per Rule, a column per
- * run and model. A cell below 1 is --s1 mixed into --surface, darker the lower it is; at 1 it's --chip; with nothing
- * to divide by (nothing flagged, or nothing expected) it's a dash on --chip.
+ * run and model, each cell the generator's own value for it. Its fill and label both come from the value rounded to
+ * two places: below 1 it's --s1 mixed into --surface, darker the lower it is; at 1 it's --chip; with nothing to divide
+ * by (nothing flagged, or nothing expected) it's a dash on --chip.
  */
 function heatmap({ rules, rows }, metric) {
-  const [W, L, top, rh] = [860, 210, 58, 34];
-  const cw = (W - L) / rows.length;
+  const [L, top, rh] = [210, 58, 34];
+  const [cw, W] = chartColumns(L, rows.length, 72);
   const H = top + rules.length * rh + 4;
   const parts = [];
   rows.forEach((row, k) => {
@@ -423,10 +441,10 @@ function heatmap({ rules, rows }, metric) {
       `<text x="${L - 12}" y="${y + rh / 2 + 4}" text-anchor="end">${escapeHtml(rule.replace(/^guard\//, ""))}</text>`,
     );
     rows.forEach((row, k) => {
-      const { tp, fp, fn } = row.rules[i];
-      const precision = tp + fp === 0 ? null : tp / (tp + fp);
-      const recall = tp + fn === 0 ? null : tp / (tp + fn);
-      const v = metric === "precision" ? precision : recall;
+      const { tp, fp, fn, precision, recall } = row.rules[i];
+      const raw = metric === "precision" ? precision : recall;
+      // Rounded as the label shows it, so a 0.996 is a 1 on --chip, never "1.00" on a shade.
+      const v = raw === null ? null : Number(raw.toFixed(2));
       const shade = v === null ? 0 : Math.min(88, Math.round(8 + (1 - v) * 2 * 80));
       const fill =
         v === null || v >= 1
@@ -467,8 +485,9 @@ function judgeCharts(html, source, file, raw) {
 <div class="chart-scroll chart-precision">${heatmap(data, "precision")}</div>
 <div class="chart-scroll chart-recall">${heatmap(data, "recall")}</div>
 </div>`;
-  const withDots = place(html, source, "## Summary", "summary", "after", dots);
-  return place(withDots, source, "## Run:", 'run-[^"]*', "before", rules);
+  const withDots = place(html, source, "## Summary", "Summary", "after", dots);
+  // A run section's heading is "Run: <name>", so a "Run list" heading (anchor run-list) is never taken for one.
+  return place(withDots, source, "## Run:", "Run: .*?", "before", rules);
 }
 
 /** The outcomes a case grid cell can show, as `eval:chat-report` names them; a case with no line is null. */
@@ -508,14 +527,17 @@ function chatData(file, data) {
 /**
  * The case grid: a row per case, grouped by stratum (◆ marks a held-out case), a column per run and model in run-list
  * order, each cell its outcome; a dashed cell is a case added after that run. A case with no line in any run isn't
- * drawn: the note under the grid names it.
+ * drawn: the note under the grid names it. The strata come in the order the data first names them, each stratum's
+ * cases in the data's order, so a case file that sorts away from its stratum still sits under its one header.
  */
-function caseGrid({ columns, cases }) {
-  const drawn = cases.filter((c) => c.outcomes.some((outcome) => outcome !== null));
-  const [W, L, top, rh] = [860, 230, 50, 22];
-  const cw = (W - L) / columns.length;
-  const H = top + drawn.length * rh + new Set(drawn.map((c) => c.stratum)).size * 22 + 6;
-  const parts = columns.map(({ run, model }, k) => {
+function caseGrid({ columns: runs, cases }) {
+  const shown = cases.filter((c) => c.outcomes.some((outcome) => outcome !== null));
+  const strata = [...new Set(shown.map((c) => c.stratum))];
+  const drawn = strata.flatMap((stratum) => shown.filter((c) => c.stratum === stratum));
+  const [L, top, rh] = [230, 50, 22];
+  const [cw, W] = chartColumns(L, runs.length, 70);
+  const H = top + drawn.length * rh + strata.length * 22 + 6;
+  const parts = runs.map(({ run, model }, k) => {
     const cx = num(L + k * cw + cw / 2);
     return (
       `<g class="case-col"><title>${escapeHtml(`${run} · ${model}`)}</title>` +
@@ -536,7 +558,7 @@ function caseGrid({ columns, cases }) {
     const label = `${name}${c.split === "held-out" ? " ◆" : ""}`;
     const cells = c.outcomes.map((outcome, k) => {
       const [x, w] = [num(L + k * cw + 3), num(cw - 6)];
-      const { run, model } = columns[k];
+      const { run, model } = runs[k];
       const hover = escapeHtml(
         [
           `${c.name} (${c.split})`,
@@ -580,7 +602,7 @@ function chatCharts(html, source, file, raw) {
 <p class="chart-legend"><span>✓ pass</span><span>✗ fail</span><span>! error</span><span>– not graded</span><span>dashed: added after the run</span><span>◆ held-out case</span></p>
 <div class="chart-scroll">${caseGrid(data)}</div>${note}
 </div>`;
-  return place(html, source, "## Results", "results", "after", grid);
+  return place(html, source, "## Results", "Results", "after", grid);
 }
 
 /**

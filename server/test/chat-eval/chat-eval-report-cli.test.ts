@@ -466,6 +466,20 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 
+  it("at a report path whose chart data path is a folder, writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    const charts = join(folder.folder, "chat-report.charts.json");
+    mkdirSync(charts);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${charts} is a folder, not a file\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
   it("at a report path that is a case file, which keeps its bytes", async () => {
     const caseFile = join(
       CHAT_CASES_DIR,

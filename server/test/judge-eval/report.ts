@@ -401,7 +401,8 @@ type ChartSplit = { passed: number; run: number; precision: number | null };
 /**
  * What the Pages site draws its charts from (#1430), `docs/eval/report.charts.json` beside the report: the precision
  * target, the Judge's Rules, and one row per run and model, in the Summary's order, with its dev and held-out passed
- * and precision and each Rule's TP, FP and FN on every case. The numbers come from `scoreResults`, as the report's.
+ * and precision and each Rule's TP, FP, FN, precision and recall on every case. The numbers come from `scoreResults`,
+ * as the report's.
  */
 export type ReportCharts = {
   precision_target: number;
@@ -412,8 +413,15 @@ export type ReportCharts = {
     provider: string;
     dev: ChartSplit;
     held_out: ChartSplit;
-    /** One per Rule in `rules`, in its order. */
-    rules: { tp: number; fp: number; fn: number }[];
+    /** One per Rule in `rules`, in its order: its counts, and its precision and recall as the report's tables show
+     * them (null with nothing flagged, or nothing labelled). */
+    rules: {
+      tp: number;
+      fp: number;
+      fn: number;
+      precision: number | null;
+      recall: number | null;
+    }[];
   }[];
 };
 
@@ -434,7 +442,13 @@ export function reportCharts(
         provider: score.provider,
         dev: split(score, "dev"),
         held_out: split(score, "held-out"),
-        rules: splitScore(score, "all").rules.map(({ tp, fp, fn }) => ({ tp, fp, fn })),
+        rules: splitScore(score, "all").rules.map(({ tp, fp, fn, precision, recall }) => ({
+          tp,
+          fp,
+          fn,
+          precision,
+          recall,
+        })),
       })),
     ),
   };

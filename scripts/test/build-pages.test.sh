@@ -103,6 +103,7 @@ assert_line "Ask Warden's report: a link to it kept" \
 charts_match() {
   python3 - "$@" <<'PY'
 import json, re, sys
+from decimal import ROUND_HALF_UP, Decimal
 
 judge_json, chat_json, judge_page, chat_page = sys.argv[1:]
 judge, chat = json.load(open(judge_json)), json.load(open(chat_json))
@@ -152,17 +153,31 @@ for metric in ("precision", "recall"):
             for k in range(len(judge["rules"])) for r in rows]
     check(f"the heatmap's {metric}: each cell's hover holds its TP, FP and FN",
           all(w in c for w, c in zip(want, cells)), cells[:3])
+    # Each cell shows the generator's own value for the Rule, rounded to two places as JavaScript's toFixed rounds
+    # (half up, on the exact value): "1" when that rounds to 1.
+    def shown(v):
+        if v is None: return "–"
+        two = Decimal(v).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return "1" if two >= 1 else str(two)
+    labels = re.findall(r'<g class="rule-cell">.*?<text [^>]*>([^<]*)</text></g>', svg, re.S)
+    check(f"the heatmap's {metric}: each cell shows the chart data's {metric}",
+          labels == [shown(r["rules"][k][metric]) for k in range(len(judge["rules"])) for r in rows], labels[:9])
+    check(f"the heatmap's {metric}: 9 columns at today's width", f'rules-{metric}" viewBox="0 0 860 ' in jhtml)
 check("the heatmap: a Precision/Recall switch of two radio inputs, Precision checked",
       len(re.findall(r'<input type="radio" name="rules-metric"', jhtml)) == 2
       and re.search(r'<input type="radio" name="rules-metric" id="rules-precision"[^>]* checked', jhtml))
 check("the heatmap: before the first Run section", jhtml.find("chart-rules") < jhtml.find('<h2 id="run-'))
 check("the dot plot: after the Summary heading", jhtml.find('<h2 id="summary">') < jhtml.find("chart-dots"))
 
-# The case grid: a row per case with a line in some run, a column per run and model, a cell kind per outcome.
+# The case grid: a row per case with a line in some run, grouped by stratum, a column per run and model, a cell kind
+# per outcome.
 drawn = [c for c in chat["cases"] if any(o is not None for o in c["outcomes"])]
+strata = list(dict.fromkeys(c["stratum"] for c in drawn))
+drawn.sort(key=lambda c: strata.index(c["stratum"]))
 grid = between(chtml, '<div class="chart chart-cases">')
 check("the case grid: a row per case with a line (24)", grid.count('class="case-row"') == len(drawn) == 24)
 check("the case grid: a column per run and model (9)", grid.count('class="case-col"') == len(chat["columns"]) == 9)
+check("the case grid: 9 columns at today's width", '<svg class="chart-svg cases" viewBox="0 0 860 ' in grid)
 kinds = {"pass": "pass", "fail": "fail", "error": "error", None: "absent", "not graded": "ungraded"}
 want = [kinds[o] for c in drawn for o in c["outcomes"]]
 got = re.findall(r'<g class="case-cell case-(\w+)">', grid)
@@ -314,15 +329,17 @@ assert_no_line "without chart data: no chart on Ask Warden's page" 'class="chart
   "$(cat "$scratch/no-charts-site/ask-warden-eval.html")"
 
 # charts_fixture <name>: a fixture whose reports have the charts' headings and small chart data, run, model and case
-# names holding < and &, and a case grid with each kind of cell.
+# names holding < and &, a Rule whose precision rounds up to 1, a "Run list" heading before the first "Run:" one, and
+# a case grid with each kind of cell, its cases' strata interleaved as a case file's name can sort them.
 charts_fixture() {
   fixture "$1"
-  printf '# The Judge'"'"'s eval\n\n## Summary\n\nText.\n\n## Run: a<b&c\n\nText.\n' >"$fixture/docs/eval/report.md"
+  printf '# The Judge'"'"'s eval\n\n## Summary\n\nText.\n\n## Run list\n\nText.\n\n## Run: a<b&c\n\nText.\n' \
+    >"$fixture/docs/eval/report.md"
   printf '# Ask Warden'"'"'s eval\n\n## Results\n\nText.\n' >"$fixture/docs/eval/chat-report.md"
   cat >"$fixture/docs/eval/report.charts.json" <<'JSON'
 {
   "precision_target": 0.85,
-  "rules": ["guard/r<1>&"],
+  "rules": ["guard/r<1>&", "guard/near"],
   "rows": [
     {
       "run": "a<b&c",
@@ -330,7 +347,10 @@ charts_fixture() {
       "provider": "local",
       "dev": { "passed": 3, "run": 4, "precision": 0.75 },
       "held_out": { "passed": 1, "run": 2, "precision": null },
-      "rules": [{ "tp": 1, "fp": 1, "fn": 0 }]
+      "rules": [
+        { "tp": 1, "fp": 1, "fn": 0, "precision": 0.5, "recall": 1 },
+        { "tp": 249, "fp": 1, "fn": 0, "precision": 0.996, "recall": 1 }
+      ]
     }
   ]
 }
@@ -340,12 +360,23 @@ JSON
   "columns": [{ "run": "r<1>&", "model": "local:m<1>&" }, { "run": "r2", "model": "m2" }],
   "cases": [
     { "name": "s-passes", "split": "dev", "stratum": "s", "outcomes": ["pass", "fail"] },
-    { "name": "s-x<y&z", "split": "held-out", "stratum": "s", "outcomes": ["error", "not graded"] },
     { "name": "t-newer", "split": "dev", "stratum": "t", "outcomes": [null, "pass"] },
+    { "name": "s-x<y&z", "split": "held-out", "stratum": "s", "outcomes": ["error", "not graded"] },
     { "name": "t-unrun", "split": "dev", "stratum": "t", "outcomes": [null, null] }
   ]
 }
 JSON
+}
+
+# edit_json <file> <python edit of `d`>: the JSON file, edited in place.
+edit_json() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+path, edit = sys.argv[1:]
+d = json.load(open(path))
+exec(edit)
+json.dump(d, open(path, "w"))
+PY
 }
 
 charts_fixture charts
@@ -368,6 +399,57 @@ assert_equal "the grid fixture: a cell of each kind, in order" \
 assert_line "the grid fixture: the note names the case with no line" \
   '<p class="chart-note">3 of 4 cases: t-unrun has no line in any run yet</p>' "$fchat"
 assert_line "the grid fixture: a held-out case marked" "x&lt;y&amp;z ◆</text>" "$fchat"
+# fixture_charts_hold: the fixture's charts sit where they should and draw what their data says, past three traps:
+# a "Run list" heading before the first "Run:" one, a precision that rounds up to 1, and strata out of order.
+python3 - "$scratch/charts-site/judge-eval.html" "$scratch/charts-site/ask-warden-eval.html" <<'PY' ||
+import re, sys
+judge, chat = (open(path).read() for path in sys.argv[1:])
+def check(what, ok, got=""):
+    if not ok:
+        print(f"FAIL: {what}" + (f"\n--- got\n{got}" if got != "" else ""), file=sys.stderr)
+        sys.exit(1)
+    print(f"ok: {what}")
+run = re.search(r'<h2 id="[^"]*">Run: ', judge)
+check("the heatmap: just before the first Run: heading, not the Run list one",
+      run is not None and judge[:run.start()].rstrip().endswith("</div>")
+      and judge.find('id="run-list"') < judge.find("chart-rules") < run.start(), judge)
+cells = re.findall(r'<g class="rule-cell"><title>([^\n]*)\n.*?</title><rect [^>]* fill="([^"]*)"/><text [^>]*>([^<]*)</text>',
+                   judge, re.S)
+check("the heatmap: a precision that rounds to 1 shows 1 on --chip, as an exact 1 does",
+      ("guard/near", "var(--chip)", "1") in cells and ("guard/near", "var(--chip)", "1") == cells[1], cells)
+check("the heatmap: a precision below 1 shows two places on a shade of --s1",
+      cells[0][0] == "guard/r&lt;1&gt;&amp;" and cells[0][1].startswith("color-mix(in oklab, var(--s1)")
+      and cells[0][2] == "0.50", cells)
+svg = chat[chat.find('<svg class="chart-svg cases"'):]
+svg = svg[:svg.find("</svg>")]
+headers = re.findall(r'font-weight="600">([^<]*)</text>', svg)
+check("the case grid: one header per stratum, in first-seen order", headers == ["s", "t"], headers)
+rows = re.findall(r'<g class="case-row"><text [^>]*>([^<]*)</text>', svg)
+check("the case grid: each stratum's cases together, in the data's order", rows == ["passes", "x&lt;y&amp;z ◆", "newer"], rows)
+height = float(re.search(r'viewBox="0 0 [\d.]+ ([\d.]+)"', svg).group(1))
+bottom = max(float(y) + float(h) for y, h in re.findall(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"', svg))
+check("the case grid: its height holds its last row", bottom <= height, (bottom, height))
+PY
+  fail "the fixture's charts don't hold their data"
+
+# More runs than today's 9 widen a chart rather than narrow its columns: each column keeps its width, and the chart
+# keeps its scale, scrolling in its box.
+charts_fixture wide
+edit_json "$fixture/docs/eval/report.charts.json" \
+  'd["rows"] = [dict(d["rows"][0], run=f"run{k}") for k in range(20)]'
+edit_json "$fixture/docs/eval/chat-report.charts.json" \
+  'd["columns"] = d["columns"] * 10; [c.update(outcomes=c["outcomes"] * 10) for c in d["cases"]]'
+run_build "$fixture" "$scratch/wide-site"
+assert_equal "20 runs: exit 0" 0 "$code"
+wjudge=$(cat "$scratch/wide-site/judge-eval.html")
+wchat=$(cat "$scratch/wide-site/ask-warden-eval.html")
+assert_line "20 runs: the heatmap widens, at its scale" \
+  '<svg class="chart-svg rules-precision" viewBox="0 0 1650 130" style="min-width:1228px"' "$wjudge"
+assert_line "20 runs: each heatmap column keeps its width" 'width="68" height="30" rx="4"' "$wjudge"
+assert_line "20 columns: the case grid widens, at its scale" \
+  '<svg class="chart-svg cases" viewBox="0 0 1630 166" style="min-width:1213px"' "$wchat"
+assert_line "20 columns: each case grid column keeps its width" 'width="64" height="18" rx="3"' "$wchat"
+assert_no_line "the 9-column fixture: no wider chart" 'style="min-width' "$(cat "$scratch/charts-site/judge-eval.html")"
 
 # Chart data that isn't JSON, or lacks a field, fails the build, naming the file and the field, and writes nothing.
 # broken <what> <data file> <python edit of `d`> <error>: the edited data fails the build with that error.
@@ -375,13 +457,7 @@ broken() {
   local what=$1 data=$2 edit=$3 error=$4
   charts_fixture broken
   rm -rf "$scratch/broken-site"
-  python3 - "$fixture/$data" "$edit" <<'PY'
-import json, sys
-path, edit = sys.argv[1:]
-d = json.load(open(path))
-exec(edit)
-json.dump(d, open(path, "w"))
-PY
+  edit_json "$fixture/$data" "$edit"
   run_build "$fixture" "$scratch/broken-site"
   assert_equal "$what: exit 1" 1 "$code"
   assert_line "$what: an error naming the file and field" "::error::The site can't build: $data $error" "$out"
@@ -394,6 +470,10 @@ broken "a Judge row without its dev precision" docs/eval/report.charts.json \
 broken "a Judge row's Rule without its FN" docs/eval/report.charts.json \
   'del d["rows"][0]["rules"][0]["fn"]' "has no valid rows[0].rules[0].fn"
 broken "Judge chart data without its Rules" docs/eval/report.charts.json 'del d["rules"]' "has no valid rules"
+broken "a Judge row's Rule without its precision" docs/eval/report.charts.json \
+  'del d["rows"][0]["rules"][1]["precision"]' "has no valid rows[0].rules[1].precision"
+broken "a Judge row's Rule with a recall above 1" docs/eval/report.charts.json \
+  'd["rows"][0]["rules"][0]["recall"] = 2' "has no valid rows[0].rules[0].recall"
 broken "a case with an outcome that isn't one" docs/eval/chat-report.charts.json \
   'd["cases"][1]["outcomes"][0] = "maybe"' "has no valid cases[1].outcomes[0]"
 broken "a case with too few outcomes" docs/eval/chat-report.charts.json \

@@ -62,11 +62,16 @@ list, `docs/eval/runs.json`, and the results files it names in `docs/eval/result
 The numbers come from the results files; what each run changed, why, which model and change were kept, and what the
 runs conclude are written in the run list. After a new run, add it to the end of `runs.json` first (its results file,
 any `flip_reruns` files from `eval:regressions` below, its commit, its change and its notes) and bring its
-`conclusions` up to date with it, then render the report and commit both. A test
-fails when the committed report differs from a fresh render. `eval:report -- <runs.json> <report.md>` renders another
-run list, and its header names that run list. A wrong argument or a bad file exits 2 and writes nothing: so does a
-report path that is one of the files it reads, whether named as it is, through a link or through a hard link, an empty
-results file, and a run's results file missing a case for a model in it (a save that stopped partway).
+`conclusions` up to date with it, then render the report and commit both. It also writes the chart data the Pages
+site draws the report's charts from beside the report, `docs/eval/report.charts.json` (#1430), from the same scores:
+commit it with the report. A test fails when the committed report or its chart data differs from a fresh render.
+Ask Warden's report works the same way: `pnpm --filter @warden/server eval:chat-report` writes
+`docs/eval/chat-report.md` and its chart data beside it, `docs/eval/chat-report.charts.json`, to commit together.
+`eval:report -- <runs.json> <report.md>` renders another run list, and its header names that run list; its chart data
+goes beside that report, its `.md` swapped for `.charts.json`. A wrong argument or a bad file exits 2 and writes
+nothing: so does a report or chart data path that is one of the files it reads, whether named as it is, through a link
+or through a hard link, or that is a folder or can't be written (the two are written together or not at all), an
+empty results file, and a run's results file missing a case for a model in it (a save that stopped partway).
 
 **Regressions.** `pnpm --filter @warden/server eval:regressions -- <earlier.jsonl> <later.jsonl>` lists, for each
 model in both files, each case that passed in the earlier and fails in the later, with the Rules it missed or flagged

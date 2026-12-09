@@ -8,7 +8,6 @@ import {
   ChatReportRuns,
   chatReportCharts,
   renderChatReport,
-  renderChatReportCharts,
   signTest,
   type ChatReportInputs,
 } from "./report.ts";
@@ -1489,13 +1488,5 @@ describe("chatReportCharts: the Pages site's case grid data (#1430)", () => {
     expect(row(failed).outcomes).toEqual(["fail", "pass", "pass"]);
     expect(row(passed).outcomes).toEqual(["pass", "not graded", "pass"]);
     expect(row(added).outcomes).toEqual([null, "pass", "pass"]);
-  });
-
-  it("is written as JSON, two spaces deep, ending in a newline", () => {
-    const inputs = inputsOf(runs, files);
-
-    expect(renderChatReportCharts(inputs)).toBe(
-      `${JSON.stringify(chatReportCharts(inputs), null, 2)}\n`,
-    );
   });
 });
