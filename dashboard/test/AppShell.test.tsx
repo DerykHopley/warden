@@ -267,19 +267,34 @@ describe("the landing page by Role", () => {
   });
 
   // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
-  // The shell replaces /sso-callback whatever /api/me answers, so no Team stands for a 409 and a refusal too; what
-  // each of those says is the 409 test's below and the Clerk-unreachable test's.
-  it("signed in at /sso-callback with no Team, replaces the address with / without a new history entry", async () => {
-    window.history.replaceState(null, "", "/sso-callback");
-    clerk.auth.orgId = null;
-    serve({ me: () => me(null, null) });
-    const entries = history.length;
-    render(<App />);
+  it.each([
+    ["no Team", null, () => me(null, null), "Or create your own Team"],
+    [
+      "a 409",
+      "org_a",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+    ],
+    [
+      "a refused /api/me",
+      "org_a",
+      () => json(503, { error: "Clerk couldn't be reached; try again" }),
+      "Clerk couldn't be reached, so your Team couldn't be opened.",
+    ],
+  ])(
+    "signed in at /sso-callback with %s, replaces the address with / without a new history entry",
+    async (_answer, orgId, res, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = orgId;
+      serve({ me: res });
+      const entries = history.length;
+      render(<App />);
 
-    expect(await screen.findByText("Or create your own Team")).toBeInTheDocument();
-    expect(location.pathname).toBe("/");
-    expect(history.length).toBe(entries);
-  });
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe("/");
+      expect(history.length).toBe(entries);
+    },
+  );
 
   // The line names the Team switcher and the New Team link beside it, the ways out it gives (#878, #898, #966).
   it("on a 409 team_not_opened, says the Team wasn't set up on Warden beside the New Team link", async () => {

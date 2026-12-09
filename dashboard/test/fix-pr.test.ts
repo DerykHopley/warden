@@ -75,11 +75,13 @@ describe("openFixPr", () => {
     expect(await openFixPr(getToken, ID)).toEqual({ kind: "still-open", fixPr: FIX_PR });
   });
 
-  // A 200's body is parsed by the same line (the still-open test above).
-  it("reads a 201 whose body fails FixPrBody as not answering: a Fix PR may have been opened", async () => {
-    serve({ openFixPr: () => json(201, { ...FIX_PR, number: "twelve" }) });
-    expect(await openFixPr(getToken, ID)).toEqual({ kind: "maybe-opened" });
-  });
+  it.each([201, 200])(
+    "reads a %i whose body fails FixPrBody as not answering: a Fix PR may have been opened",
+    async (status) => {
+      serve({ openFixPr: () => json(status, { ...FIX_PR, number: "twelve" }) });
+      expect(await openFixPr(getToken, ID)).toEqual({ kind: "maybe-opened" });
+    },
+  );
 
   it("reads a 409 as a conflict, in the server's words", async () => {
     serve({ openFixPr: () => json(409, { error: "Grant write access on Setup to open Fix PRs" }) });
