@@ -1075,14 +1075,18 @@ h1,
   box-shadow: none;
 }
 
-/* ---------- One sans for everything (owner, 2026-12-09) ----------
-   Headings, figures and the small uppercase labels all use the body sans. Monospace stays only for code: Rule ids,
-   paths and commit ids. */
+/* ---------- One serif for everything (owner, 2026-12-09) ----------
+   Body text, headings, figures and the small uppercase labels all use Source Serif 4. Monospace stays only for
+   code: Rule ids, paths and commit ids. */
 :root[data-look="home"] {
-  --font-display: var(--font-body);
-  --font-head: var(--font-body);
-  --display-weight: 600;
-  --display-track: -0.02em;
+  --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+}
+:root[data-look="home"] body,
+:root[data-look="home"] button,
+:root[data-look="home"] input,
+:root[data-look="home"] select,
+:root[data-look="home"] textarea {
+  font-family: var(--font-body);
 }
 :root[data-look="home"] .page-links a,
 :root[data-look="home"] .page-links::before,
@@ -1090,14 +1094,11 @@ h1,
 :root[data-look="home"] th,
 :root[data-look="home"] .start-here h2::before,
 :root[data-look="home"] .field-label,
-.wc-totals dt,
-.what-checked .wc-line p,
+:root[data-look="home"] .wc-totals dt,
+:root[data-look="home"] .what-checked .wc-line p,
 :root[data-look="home"] .landing-modules a,
 :root[data-look="home"] .landing-pill,
 :root[data-look="home"] .landing-totals dt,
 :root[data-look="home"] .landing-totals-line {
   font-family: var(--font-body);
-}
-:root[data-look="home"] .page-links a {
-  font-weight: 600;
 }
