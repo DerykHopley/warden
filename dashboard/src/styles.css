@@ -1730,7 +1730,7 @@ html {
 
 /* A card is a button: Enter and Space select it. A dark panel card (spec #1448, story 6): light text on --panel, its
    border a --panel-line hairline that lightens to --panel-muted on hover. Chosen (aria-current), a thin --focus-line
-   outline, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it, and the Severity pill on its
+   outline and its title underlined, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it, and the Severity pill on its
    own tint: --gold is never text here. */
 .finding-card {
   display: flex;
@@ -1757,6 +1757,15 @@ html {
 .finding-card[aria-current="true"] {
   border-color: var(--focus-line);
   box-shadow: none;
+}
+
+/* Chosen, its title is underlined in its own --panel-fg as well (#1464), so the card isn't told by the outline's colour
+   alone: the current page link's cue. */
+.finding-card[aria-current="true"] .card-title {
+  text-decoration: underline;
+  text-decoration-color: var(--panel-fg);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
 }
 
 /* The rank at the card's left, the Severity pill at its right. */

@@ -517,6 +517,19 @@ const textColours = (card: Locator) =>
       })),
   );
 
+/** A Start here card's title decoration: its line, colour and thickness, as computed. */
+const titleDecoration = (card: Locator) =>
+  card.locator(".card-title").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      line: style.textDecorationLine,
+      colour: style.textDecorationColor,
+      thickness: style.textDecorationThickness,
+    };
+  });
+
+const titleUnderline = async (card: Locator) => (await titleDecoration(card)).line;
+
 const pillColours = (pill: Locator) =>
   pill.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -578,13 +591,14 @@ for (const scheme of ["light", "dark"] as const) {
     expect(rank.size).toBeGreaterThanOrEqual(32);
     expect(rank.family).toBe(token["--font-head"]);
 
-    // Hovered, a card stays on the panel and its border lightens.
+    // Hovered, a card stays on the panel and its border lightens; its title isn't underlined.
     const second = cards.nth(1);
     await second.hover();
     expect(await cardSurface(second)).toMatchObject({
       background: token["--panel"],
       border: token["--panel-muted"],
     });
+    expect(await titleUnderline(second)).toBe("none");
 
     // Chosen (and still under the pointer), a thin --focus-line outline and no ring.
     await first.click();
@@ -595,6 +609,21 @@ for (const scheme of ["light", "dark"] as const) {
       border: token["--focus-line"],
       shadow: "none",
     });
+
+    // #1464: the chosen card is told by more than its border's colour: its title is underlined in --panel-fg, and
+    // no other card's is, whether it was chosen by a click or by Enter.
+    const chosenTitle = {
+      line: "underline",
+      colour: token["--panel-fg"],
+      thickness: "2px",
+    };
+    expect(await titleDecoration(first)).toEqual(chosenTitle);
+    expect(await titleUnderline(second)).toBe("none");
+    await second.focus();
+    await page.keyboard.press("Enter");
+    await expect(second).toHaveAttribute("aria-current", "true");
+    expect(await titleDecoration(second)).toEqual(chosenTitle);
+    expect(await titleUnderline(first)).toBe("none");
 
     // The bronze eyebrow above the heading; the heading and the list are still named "Start here" alone.
     const eyebrow = page.locator(".start-here .eyebrow");
