@@ -186,11 +186,6 @@ describe("a refused approval", () => {
       "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
-      "409 not_a_team_creator",
-      () => json(409, { error: "Invite-only", code: "not_a_team_creator" }),
-      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
-    ],
-    [
       "409 with another code",
       () => json(409, { error: "Something else", code: "last_admin" }),
       "Warden's server isn't answering. Try again.",

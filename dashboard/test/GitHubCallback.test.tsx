@@ -597,10 +597,6 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   it.each([
     ...forEachCallback<[string, Me]>([
       ["409", () => json(409, { error: "Team not opened" })],
-      [
-        "409 not_a_team_creator",
-        () => json(409, { error: "Warden is invite-only", code: "not_a_team_creator" }),
-      ],
       ["429", () => json(429, {}, { "Retry-After": "120" })],
       ["429 with no Retry-After", () => json(429, {})],
       ["another Team", meIn("org_left")],

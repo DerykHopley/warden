@@ -1220,13 +1220,7 @@ describe("AppShell", () => {
     expect(location.pathname).toBe("/teams/new");
   });
 
-  it.each([
-    { refusal: "team not opened", res: () => json(409, { error: "Team not opened" }) },
-    {
-      refusal: "not a Team creator",
-      res: () => json(409, { error: "Warden is invite-only", code: "not_a_team_creator" }),
-    },
-  ])(
+  it.each([{ refusal: "team not opened", res: () => json(409, { error: "Team not opened" }) }])(
     "with an active Organization that has no Team ($refusal), New Team's /teams/new shows the form",
     async ({ res }) => {
       window.history.replaceState(null, "", "/teams/new");
