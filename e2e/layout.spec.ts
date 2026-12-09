@@ -28,7 +28,6 @@ import {
   MAPLE,
   ROSALIND,
   signInEachTest,
-  signInOn,
   SIGNS_IN_ITSELF,
   test,
   type Person,
@@ -637,41 +636,43 @@ for (const [state, shown] of [
 }
 
 // A classic scroll bar takes its width from the document's, not the window's, so the cap follows the document's width
-// as the bar comes or goes. Playwright's Chromium hides scroll bars unless launched without `--hide-scrollbars`, which
-// the test does in a browser of its own (a launch option can't be set for one test); Firefox and WebKit here draw them
-// over the page, taking no room, so only Chromium can show it.
+// as the bar comes or goes. Whether a browser draws one that takes room depends on its platform and launch flags (the
+// CI runner's Chromium drew none, #1503), so the test takes a 17px bar's room with a border on the root instead: the
+// frame lays out in what's left, and the root's box resizes without the window resizing, as when a bar comes. The
+// root's `clientWidth` is the window's less a bar, never less a border (CSSOM View), so a stand-in on the root leaves
+// its right border out as it would a bar; the shell's ResizeObserver and its read are the real ones. Every browser.
 test(
   "/people as an Admin at 1100px with the panel pinned, stored 680px wide: when a scroll bar comes, the panel narrows so the column keeps 390px (#1503)",
   SIGNS_IN_ITSELF,
-  async ({ playwright, browserName, baseURL }) => {
-    test.skip(browserName !== "chromium", "only Chromium gives a scroll bar room here");
-    const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
-    try {
-      const page = await browser.newPage({ baseURL });
-      await signInOn(page, baseURL!, ADA, ACME);
-      await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
-        page.locator(".people .role-picker").first(),
-      );
-      const widths = () =>
-        page.evaluate(() => ({
-          document: document.documentElement.clientWidth,
-          panel: document.querySelector(".ask-warden")!.getBoundingClientRect().width,
-          column: document.querySelector(".app-column")!.getBoundingClientRect().width,
-        }));
-      const before = await widths();
-      // The column's box holds the 248px sidebar's room and the page column.
-      expect(before.column).toBe(248 + 390);
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
+      page.locator(".people .role-picker").first(),
+    );
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!.get!;
+      Object.defineProperty(root, "clientWidth", {
+        configurable: true,
+        get: () => clientWidth.call(root) - parseFloat(getComputedStyle(root).borderRightWidth),
+      });
+    });
+    const widths = () =>
+      page.evaluate(() => ({
+        document: document.documentElement.clientWidth,
+        panel: document.querySelector(".ask-warden")!.getBoundingClientRect().width,
+        column: document.querySelector(".app-column")!.getBoundingClientRect().width,
+      }));
+    const before = await widths();
+    // The column's box holds the 248px sidebar's room and the page column.
+    expect(before.column).toBe(248 + 390);
 
-      // A scroll bar comes without the window resizing.
-      await page.addStyleTag({ content: "html { overflow-y: scroll; }" });
+    // A 17px scroll bar's room goes, and the window doesn't resize.
+    await page.addStyleTag({ content: "html { border-right: 17px solid transparent; }" });
 
-      await expect.poll(async () => (await widths()).document).toBeLessThan(before.document);
-      const after = await widths();
-      await expect.poll(async () => (await widths()).column).toBe(248 + 390);
-      expect((await widths()).panel).toBe(after.document - 248 - 390);
-    } finally {
-      await browser.close();
-    }
+    await expect.poll(async () => (await widths()).document).toBe(before.document - 17);
+    await expect.poll(async () => (await widths()).column).toBe(248 + 390);
+    expect((await widths()).panel).toBe(before.document - 17 - 248 - 390);
   },
 );
 
