@@ -114,6 +114,8 @@ export type Routes = {
   setPrivacyTier?: (body: unknown) => Answer;
   /** GET /api/judge/model: the Team's own Judge model, or null (spec #225, story 10). */
   judgeModel?: () => Answer;
+  /** PUT /api/judge/model, with the parsed body: sets the Team's own model, or clears it with null. */
+  setJudgeModel?: (body: unknown) => Answer;
   /** GET /api/team/laptop-profiles: the Team's Laptop profiles and who has each (Admin only, #807). */
   laptopProfiles?: () => Answer;
   /** POST /api/team/laptop-profiles (id null) or PUT /api/team/laptop-profiles/:id, with the id and the parsed body. */
@@ -292,6 +294,9 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/judge/model" && method === "GET" && routes.judgeModel) {
       return routes.judgeModel();
+    }
+    if (url === "/api/judge/model" && method === "PUT" && routes.setJudgeModel) {
+      return routes.setJudgeModel(sentBody(init));
     }
     if (url === "/api/team/laptop-profiles" && method === "GET" && routes.laptopProfiles) {
       return routes.laptopProfiles();

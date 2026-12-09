@@ -30,7 +30,13 @@ export async function fetchHookSettings(getToken: GetToken): Promise<HookSetting
   return body === undefined ? { kind: "not-answering" } : { kind: "settings", settings: body };
 }
 
-export type IssueResult = { kind: "issued"; issued: HookTokenBody } | ChangeRefused;
+/**
+ * 400: the server refused what was sent. A hook change has no field typed to name (#1232), so Setup says it in its own
+ * line, never the server's words.
+ */
+type Invalid = { kind: "invalid" };
+
+export type IssueResult = { kind: "issued"; issued: HookTokenBody } | Invalid | ChangeRefused;
 
 /**
  * `POST /api/hook/token`, once /api/me says the session is in `team` and with the token that answer was asked with
@@ -44,13 +50,14 @@ export async function issueHookToken(
   if (inTeam.kind !== "confirmed") return inTeam;
   const res = await callWarden(inTeam.getToken, "/api/hook/token", { method: "POST" });
   if (!(res instanceof Response)) return res;
+  if (res.status === 400) return { kind: "invalid" };
   const refusal = await refusalOf(res, "No hook token was issued.");
   if (refusal !== undefined) return refusal;
   const issued = await parsed(res, HookTokenBody);
   return issued === undefined ? { kind: "not-answering" } : { kind: "issued", issued };
 }
 
-export type TierResult = { kind: "set"; settings: HookSettingsBody } | ChangeRefused;
+export type TierResult = { kind: "set"; settings: HookSettingsBody } | Invalid | ChangeRefused;
 
 /** `PUT /api/hook/privacy-tier`, in `team` as `issueHookToken` is; the answer is the Team's settings at the new tier. */
 export async function setPrivacyTier(
@@ -65,6 +72,7 @@ export async function setPrivacyTier(
     body: { privacy_tier: tier },
   });
   if (!(res instanceof Response)) return res;
+  if (res.status === 400) return { kind: "invalid" };
   const refusal = await refusalOf(res, "The Privacy tier wasn't changed.");
   if (refusal !== undefined) return refusal;
   const settings = await parsed(res, HookSettingsBody);
