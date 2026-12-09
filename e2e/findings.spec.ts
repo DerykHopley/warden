@@ -1,7 +1,7 @@
 // Story 9, end to end: a Member opening Warden lands on the Findings page with their Team's seeded Findings, the
 // top 5 in order, filters that change the table and step back with Back, and a selection a reload keeps.
-import type { Page } from "@playwright/test";
-import type { FindingsBody, MeBody } from "@warden/contracts";
+import type { Locator, Page } from "@playwright/test";
+import type { CoverageSummaryBody, FindingsBody, MeBody, RuleTopic } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import { expectSmallLabel, labelColours } from "./label-look.ts";
@@ -235,6 +235,165 @@ for (const width of [390, 1024, 1600]) {
     await expectRings(page, [toggle]);
   });
 }
+
+// #1469: from 640px of the page's column the Scan's line and its button share one row, the line wrapping its own words
+// to make room; under 640px (390px) the button sits under the line. Windows under 900px have no sidebar, so the
+// column is the window; from 900px the sidebar takes its share, so a 910px window's column is just past 640px.
+
+/** Fails unless nothing scrolls sideways and nothing in the block reaches past its own right edge. */
+async function expectBlockFits(page: Page, block: Locator, where: string) {
+  await expectNoSidewaysScroll(page);
+  const overflow = await block.evaluate((region) => region.scrollWidth - region.clientWidth);
+  expect(overflow, `the block's overflow ${where}`).toBeLessThanOrEqual(0);
+}
+
+/** Fails unless `button` sits right of the Scan's line on the same row, its right edge on the block's right edge. */
+async function expectBesideLine(block: Locator, button: Locator, where: string) {
+  const line = (await block.locator(".checked-line p").boundingBox())!;
+  const box = (await button.boundingBox())!;
+  const region = (await block.boundingBox())!;
+  expect(box.x, `the button right of the line ${where}`).toBeGreaterThanOrEqual(
+    line.x + line.width,
+  );
+  expect(box.y, `the button on the line's row ${where}`).toBeLessThan(line.y + line.height);
+  expect(box.y + box.height, `the button on the line's row ${where}`).toBeGreaterThan(line.y);
+  expect(
+    Math.abs(box.x + box.width - (region.x + region.width)),
+    `the button at the block's right edge ${where}`,
+  ).toBeLessThanOrEqual(1);
+}
+
+/** How many lines the Scan's line takes: its text's line boxes, by their tops. */
+const lineCount = (block: Locator) =>
+  block.locator(".checked-line p").evaluate((p) => {
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  });
+
+const REF = (name: string) => `https://github.com/acme/${name}`;
+const REPO = (name: string) => ({ kind: "repo" as const, ref: REF(name) });
+const REPOS = ["robot-arm", "planner", "docs-site"];
+const coverageRule = (
+  id: string,
+  topic: RuleTopic,
+  title: string,
+  parts: { found?: string[]; passed?: string[]; not_checked?: string[] },
+) => ({
+  rule_id: `guard/${id}`,
+  topic,
+  title,
+  found: (parts.found ?? []).map(REPO),
+  passed: (parts.passed ?? []).map(REPO),
+  not_checked: (parts.not_checked ?? []).map(REPO),
+});
+/** Two topics, one Rule found, one passed, and one passed on two Repos but not checked on the third. */
+const NOT_FULLY_CHECKED = [
+  coverageRule("secret-in-repo", "secrets", "A secret is committed to the repo", {
+    found: ["robot-arm"],
+    passed: ["planner", "docs-site"],
+  }),
+  coverageRule("agent-can-read-env", "agent_permissions", "The agent can read .env files", {
+    passed: REPOS,
+  }),
+  coverageRule("agent-can-run-shell", "agent_permissions", "The agent can run any shell command", {
+    passed: ["robot-arm", "docs-site"],
+    not_checked: ["planner"],
+  }),
+];
+/** The longest line: the three topics and the not-fully-checked count. Four-figure counts ("1234 Repos, 1234 Rules")
+ * add fewer characters than "agent tools" and the not-fully-checked sentence, so this line covers that row too. */
+const THREE_TOPICS = [
+  ...NOT_FULLY_CHECKED,
+  coverageRule("mcp-server-unpinned", "agent_tools", "An MCP server isn't pinned", {
+    passed: REPOS,
+  }),
+];
+
+test("from 640px of column the Scan's line wraps beside Show the Rules by topic, and under 640px the button sits under it (#1469)", async ({
+  page,
+  signIn,
+}) => {
+  let rules = NOT_FULLY_CHECKED;
+  // Answered in the browser, as Me's Scan progress test does, keeping the real answer's Team.
+  await page.route("**/api/guard/coverage", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as CoverageSummaryBody;
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        last_scan: {
+          id: "5d0c8a8e-6c39-4f7e-9f0b-8d1f4c3a2b10",
+          started_at: "2026-12-08T09:00:20.000Z",
+          repos: REPOS.map(REPO),
+          rules,
+        },
+      } satisfies CoverageSummaryBody,
+    });
+  });
+  await signIn(GRACE);
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  const show = block.getByRole("button", { name: "Show the Rules by topic" });
+  const hide = block.getByRole("button", { name: "Hide the Rules" });
+  const line = block.locator(".checked-line p");
+
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/findings");
+    await expect(line).toHaveText(
+      "Last Scan: 3 Repos, 3 Rules in secrets and agent permissions. 1 not fully checked.",
+    );
+    await expectBesideLine(block, show, `at ${width}px`);
+    await expectBlockFits(page, block, `at ${width}px`);
+    await show.click();
+    await expect(hide).toHaveAttribute("aria-expanded", "true");
+    await expectBesideLine(block, hide, `at ${width}px, open`);
+    await expectBlockFits(page, block, `at ${width}px, open`);
+  }
+
+  // Under 640px of column the button sits under the line, at the block's left edge.
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/findings");
+  await expect(line).toHaveText(/1 not fully checked\.$/);
+  const lineBox = (await line.boundingBox())!;
+  const showBox = (await show.boundingBox())!;
+  const region = (await block.boundingBox())!;
+  expect(showBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height);
+  expect(Math.abs(showBox.x - region.x)).toBeLessThanOrEqual(1);
+  await expectBlockFits(page, block, "at 390px");
+
+  // The longest line: it wraps where it must, the button still beside it.
+  rules = THREE_TOPICS;
+  for (const width of [660, 768, 1024, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/findings");
+    await expect(line).toHaveText(
+      "Last Scan: 3 Repos, 4 Rules in secrets, agent permissions and agent tools. 1 not fully checked.",
+    );
+    await expectBesideLine(block, show, `at ${width}px, three topics`);
+    await expectBlockFits(page, block, `at ${width}px, three topics`);
+    if (width === 660) expect(await lineCount(block), "the line wraps at 660px").toBeGreaterThan(1);
+  }
+});
+
+test("the seeded Scan's line keeps Show the Rules by topic beside it in the narrow four-a-row windows (#1469)", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(GRACE);
+  const block = page.getByRole("region", { name: "What Warden checked" });
+  const show = block.getByRole("button", { name: "Show the Rules by topic" });
+  for (const width of [660, 910]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/findings");
+    await expect(block.locator(".checked-line p")).toHaveText(
+      "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions.",
+    );
+    await expectBesideLine(block, show, `at ${width}px`);
+    await expectBlockFits(page, block, `at ${width}px`);
+  }
+});
 
 // #1297: the repos line under the summary answers inside the page's wait, so nothing below it moves when it arrives.
 // GET /api/repos is held REPOS_DELAY_MS, well under the wait (READ_WAIT_MS, 1 s), and answers one linked repo. Ada

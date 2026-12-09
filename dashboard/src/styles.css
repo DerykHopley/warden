@@ -1669,7 +1669,8 @@ html {
    "Start here", as the landing page's totals in the app's serif. Its h2 is the section headings' type over a --line
    rule; then four ruled cells with no outer border, each a Small label (in --muted) over a big figure (.card-rank's),
    two a row under 640px of the page's column and four from 640px; then the Scan's line over a --line rule, with its
-   button (the secondary Button) on the right where both fit, under the line where they don't. The Rules by topic a
+   button (the secondary Button) on its right from 640px of column, the line wrapping to make room, and under the
+   line below 640px. The Rules by topic a
    quiet list, a Repo's long ref wrapping rather than the page scrolling sideways. */
 .what-checked {
   margin-top: 24px;
@@ -1748,6 +1749,23 @@ html {
   color: var(--muted);
   font-family: var(--font-body);
   font-size: 0.875rem;
+}
+
+/* From 640px of column the line and its button always share a row (#1469): the button keeps its width and one line of
+   words at the row's right, and the line wraps its own words to make room, rather than the row wrapping the button
+   under it. Under 640px the button still wraps under the line. */
+@container app-column (min-width: 640px) {
+  .checked-line {
+    flex-wrap: nowrap;
+  }
+
+  .checked-line p {
+    min-width: 0;
+  }
+
+  .checked-line button {
+    flex: none;
+  }
 }
 
 .what-checked h3 {
