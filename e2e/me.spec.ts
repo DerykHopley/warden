@@ -9,9 +9,10 @@
 // Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3); with Fir answered as never scanned, she
 // follows step 1's Scan now to Setup and starts one (story 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
-// Last, a new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13).
+// A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). Last, the
+// sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413).
 import { randomUUID } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type {
   CoverageSummaryBody,
   FirstDayBody,
@@ -27,6 +28,7 @@ import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
   ADA,
   e2eDatabase,
+  EMMY,
   expect,
   FIR,
   FIR_REPO,
@@ -37,6 +39,7 @@ import {
   HAZEL_VERDICT,
   hazelFindings,
   MAE,
+  MAPLE,
   sendHazelSession,
   test,
 } from "./session.ts";
@@ -94,6 +97,48 @@ function firstDayPath(page: Page) {
     setUp: firstDay.getByRole("region", { name: "You're set up" }),
   };
 }
+
+/**
+ * Me's sections under the path sit in the step card's column at `width` (#1413): each part's left edge at the card's
+ * (within 1px), its right edge no further right than the card's, and its top below the card's foot. From 760px that's
+ * the path's right-hand column; under 760px, where the column stacks above the card, the card's own left edge.
+ */
+async function expectInCardColumn(card: Locator, parts: Record<string, Locator>, width: number) {
+  const column = (await card.boundingBox())!;
+  for (const [what, part] of Object.entries(parts)) {
+    const box = (await part.boundingBox())!;
+    expect(Math.abs(box.x - column.x), `${what}'s left edge at ${width}px`).toBeLessThanOrEqual(1);
+    expect(box.x + box.width, `${what}'s right edge at ${width}px`).toBeLessThanOrEqual(
+      column.x + column.width + 1,
+    );
+    expect(box.y, `${what}'s top at ${width}px`).toBeGreaterThanOrEqual(column.y + column.height);
+  }
+}
+
+/** Your sessions on Me: its region, its h2, and its line under the h2 once it has answered. */
+function yourSessions(page: Page) {
+  const section = page.getByRole("region", { name: "Your sessions" });
+  return {
+    section,
+    heading: section.getByRole("heading", { level: 2, name: "Your sessions" }),
+    line: section.locator(":scope > h2 + *"),
+    loaded: () => expect(section.getByText("Loading your sessions…")).toHaveCount(0),
+  };
+}
+
+/** An Admin's path's start with steps 1 to 3 Done and step 4, Invite your Team, not. */
+const ADMIN_STEP_4: FirstDayStartBody = {
+  productAdded: false,
+  scanRun: true,
+  hasFinding: true,
+  githubConnected: true,
+  reposChosen: true,
+  invited: false,
+};
+
+/** The path's start answered in the browser at an Admin's step 4. */
+const atAdminStep4 = (page: Page) =>
+  page.route("**/api/me/first-day/start", (route) => route.fulfill({ json: ADMIN_STEP_4 }));
 
 /**
  * Shows Ada's first day: her stored one is hidden (the global setup), so the page's read and /api/me answer it shown,
@@ -384,9 +429,13 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
   await means.locator("summary", { hasText: "What does this mean?" }).click();
   await expect(means).toHaveAttribute("open", "");
   await expect(means.getByText(/^Warden checks with rules, not an AI model\./)).toBeVisible();
+  // Your sessions sits in the step card's column, from 760px right of the steps (#1413).
+  const sessions = yourSessions(page);
+  await expect(sessions.heading).toBeVisible();
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+    await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, width);
   }
 });
 
@@ -670,10 +719,24 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
   );
   expect(below).toBe(true);
 
+  // You're set up, Your modules and Your sessions each sit in the step card's column, from 760px right of the steps
+  // (#1413).
+  const sessions = yourSessions(page);
+  await expect(sessions.heading).toBeVisible();
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
     await expectTargets(await next.all());
+    await expectInCardColumn(
+      card,
+      {
+        "You're set up": setUp,
+        "Your modules' h2": modules.getByRole("heading", { level: 2, name: "Your modules" }),
+        "Your modules": modules,
+        "Your sessions' h2": sessions.heading,
+      },
+      width,
+    );
   }
   await expectRings(page, await next.all());
 });
@@ -734,4 +797,119 @@ test("a new Admin sees under her steps what Warden reads and keeps, linked to th
     }
   }
   await expectRings(page, [link]);
+});
+
+// #1413, the owner's Ready feedback: Ada, Acme's Admin, at step 4 of 4, her path not done. Your sessions, its h2 and
+// its line, sits in the step card's column, from 760px right of the steps, not at the page's left edge under them.
+test("an Admin at step 4 of her path sees Your sessions in the step card's column, at three widths (#1413)", async ({
+  page,
+  signIn,
+}) => {
+  await atAdminStep4(page);
+  await showFirstDay(page);
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const { card } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Invite your Team");
+  await expect(card.getByText(/^Step 4 of 4/)).toBeVisible();
+  const sessions = yourSessions(page);
+  await sessions.loaded();
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+    await expectInCardColumn(
+      card,
+      {
+        "Your sessions' h2": sessions.heading,
+        "Your sessions' line": sessions.line,
+        "Your sessions": sessions.section,
+      },
+      width,
+    );
+  }
+});
+
+// #1413: Emmy, Maple's Admin with a Laptop profile, at step 4 of 4: the card under Your sessions with her Connect step
+// sits in the step card's column too. The path's start is answered in the browser; her stored first day is hidden.
+test("an Admin with a Laptop profile at step 4 of her path sees her Connect step's card in the step card's column, at three widths (#1413)", async ({
+  page,
+  signIn,
+}) => {
+  await atAdminStep4(page);
+  await showFirstDay(page);
+  await signIn(EMMY, MAPLE);
+  await page.goto("/me");
+
+  const { card } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Invite your Team");
+  const connect = page.getByRole("heading", { level: 3, name: "Connect your laptop" });
+  await expect(connect).toBeVisible();
+  // The card the Connect step's heading opens.
+  const connectCard = connect.locator("..");
+  const sessions = yourSessions(page);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+    await expectInCardColumn(
+      card,
+      { "the Connect step's card": connectCard, "Your sessions' h2": sessions.heading },
+      width,
+    );
+  }
+});
+
+// #1413: with the first day hidden there's no column to line up with, so Your sessions keeps the page's left edge.
+test("with the first day hidden, Your sessions starts at the page's left edge, under Me, at 1600px (#1413)", async ({
+  page,
+  signIn,
+}) => {
+  await atAdminStep4(page);
+  await showFirstDay(page);
+  await signIn(ADA);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/me");
+
+  // Ada's stored first day is hidden already, so hiding it here stores what was stored.
+  await page.getByRole("button", { name: "I know my way around: show every page" }).click();
+  await expect(page.getByRole("button", { name: "Show your first day again" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Your first day" })).toHaveCount(0);
+  const me = (await page.getByRole("heading", { level: 1, name: "Me" }).boundingBox())!;
+  const heading = (await yourSessions(page).heading.boundingBox())!;
+  expect(Math.abs(heading.x - me.x)).toBeLessThanOrEqual(1);
+});
+
+// #1413: while the path's start read is unanswered ("Loading your page…"), Your sessions already sits where it will
+// once the path shows, so it doesn't jump sideways when the read answers.
+test("while the path's start read is held, Your sessions already sits in the step card's column, at 1600px (#1413)", async ({
+  page,
+  signIn,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/me/first-day/start", async (route) => {
+    await held;
+    await route.fulfill({ json: ADMIN_STEP_4 });
+  });
+  await showFirstDay(page);
+  await signIn(ADA);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/me");
+
+  const { card } = firstDayPath(page);
+  const sessions = yourSessions(page);
+  await expect(page.getByText("Loading your page…")).toBeVisible();
+  await expect(sessions.heading).toBeVisible();
+  await expect(card).toHaveCount(0);
+  const loading = (await sessions.heading.boundingBox())!;
+
+  release();
+  await expect(card).toHaveAccessibleName("Invite your Team");
+  await expect(page.getByText("Loading your page…")).toHaveCount(0);
+  const shown = (await sessions.heading.boundingBox())!;
+  expect(
+    Math.abs(shown.x - loading.x),
+    "Your sessions' left edge, before and after",
+  ).toBeLessThanOrEqual(1);
+  await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, 1600);
 });
