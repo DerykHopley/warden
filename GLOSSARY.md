@@ -260,8 +260,10 @@ A requirement in one Catalogue, such as ISA2027 1.3.3. Vouch maps a Finding to C
 different Catalogues, or different versions of one, aren't linked.
 
 **Agent session**:
-One run of an AI coding agent, made of Agent events. It's the Asset when the Judge flags agent behaviour; the
-masked Agent events the Judge relied on are the evidence. It never changes, so its Findings are never Fixed: they
+One run of an AI coding agent, made of Agent events. It's the Asset when a Judge run flags agent behaviour. A
+Finding's evidence is the masked Agent events it cites, with the count and hash of the events read. The Judge's
+Findings cite the events it relied on; Warden's own checks, such as a flagged SafeAgents check, cite the events
+Warden found itself, whatever the model answered. A session never changes, so its Findings are never Fixed: they
 end as Accepted or False positive. Every session leaves a record, judged or not, after its events are dropped. It
 names its Team and a pseudonymous developer, not a person, unless the Team turns names on.
 _Avoid_: trace (as the Asset)
