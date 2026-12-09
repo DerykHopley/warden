@@ -424,6 +424,12 @@ const CHAT_BUTTONS = [
   ["clear", "Clear chat", "bin"],
 ] as const satisfies readonly (readonly [ChatChange, string, PanelToolIconName])[];
 
+/** The header's Pin button, by whether the panel is pinned: its name, its icon and the mode a press chooses. */
+const PIN_BUTTON = {
+  pinned: { name: "Unpin", icon: "pushpin-filled", target: "floating" },
+  unpinned: { name: "Pin", icon: "pushpin", target: "pinned" },
+} as const satisfies Record<string, { name: string; icon: PanelToolIconName; target: PanelMode }>;
+
 /** Not asked: the Proposals load while the detail card shows. */
 const NOT_ASKED = { kind: "not-asked" } as const;
 
@@ -620,7 +626,7 @@ export function AskWardenPanel(props: {
       ? "loading"
       : proposals.result;
   const style = { "--panel-width": `${panel.state.width}px` } as CSSProperties;
-  const pinName = shownAs === "pinned" ? "Unpin" : "Pin";
+  const pin = PIN_BUTTON[shownAs === "pinned" ? "pinned" : "unpinned"];
 
   return (
     <aside
@@ -638,7 +644,7 @@ export function AskWardenPanel(props: {
           <button
             key={which}
             type="button"
-            className="secondary panel-tool"
+            className="secondary icon-button panel-tool"
             aria-label={name}
             title={name}
             aria-busy={chat.changing === which}
@@ -656,12 +662,12 @@ export function AskWardenPanel(props: {
         {windowWidth >= PIN_FROM && (
           <button
             type="button"
-            className="secondary panel-tool"
-            aria-label={pinName}
-            title={pinName}
-            onClick={() => choose(shownAs === "pinned" ? "floating" : "pinned")}
+            className="secondary icon-button panel-tool"
+            aria-label={pin.name}
+            title={pin.name}
+            onClick={() => choose(pin.target)}
           >
-            <PanelToolIcon name={shownAs === "pinned" ? "pushpin-filled" : "pushpin"} />
+            <PanelToolIcon name={pin.icon} />
           </button>
         )}
         <button type="button" className="icon-button" aria-label="Close Ask Warden" onClick={close}>

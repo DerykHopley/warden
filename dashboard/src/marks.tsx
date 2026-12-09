@@ -72,11 +72,11 @@ const PAGE_ICONS = {
 /** A page icon's name. */
 export type PageIconName = keyof typeof PAGE_ICONS;
 
-/** The icon before a page link's label. */
-export function PageIcon({ name }: { name: PageIconName }) {
+/** An 18px line icon, drawn in its text's colour on a 24-unit grid, as the page and panel tool icons are. */
+function StrokeIcon({ className, children }: { className: string; children: ReactNode }) {
   return (
     <svg
-      className="page-icon"
+      className={className}
       width="18"
       height="18"
       viewBox="0 0 24 24"
@@ -87,9 +87,14 @@ export function PageIcon({ name }: { name: PageIconName }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {PAGE_ICONS[name]}
+      {children}
     </svg>
   );
+}
+
+/** The icon before a page link's label. */
+export function PageIcon({ name }: { name: PageIconName }) {
+  return <StrokeIcon className="page-icon">{PAGE_ICONS[name]}</StrokeIcon>;
 }
 
 /**
@@ -97,6 +102,13 @@ export function PageIcon({ name }: { name: PageIconName }) {
  * findings.html`, branch prototype/job-board-design): New chat a pencil, Clear chat a bin, Pin a pushpin. Pinned, the
  * pushpin's head is filled, so pinned and floating differ by shape, not only by the button's name.
  */
+const pushpin = (head: "none" | "currentColor") => (
+  <>
+    <path d="M9 4h6l-1 6 3 3H7l3-3z" fill={head} />
+    <path d="M12 13v7" />
+  </>
+);
+
 const PANEL_TOOL_ICONS = {
   pencil: (
     <>
@@ -112,18 +124,8 @@ const PANEL_TOOL_ICONS = {
       <path d="M10 11v5M14 11v5" />
     </>
   ),
-  pushpin: (
-    <>
-      <path d="M9 4h6l-1 6 3 3H7l3-3z" />
-      <path d="M12 13v7" />
-    </>
-  ),
-  "pushpin-filled": (
-    <>
-      <path d="M9 4h6l-1 6 3 3H7l3-3z" fill="currentColor" />
-      <path d="M12 13v7" />
-    </>
-  ),
+  pushpin: pushpin("none"),
+  "pushpin-filled": pushpin("currentColor"),
 } satisfies Record<string, ReactNode>;
 
 /** A panel tool icon's name. */
@@ -131,20 +133,5 @@ export type PanelToolIconName = keyof typeof PANEL_TOOL_ICONS;
 
 /** The icon a panel header's tool button shows in place of its name, which the button carries as its label. */
 export function PanelToolIcon({ name }: { name: PanelToolIconName }) {
-  return (
-    <svg
-      className="panel-tool-icon"
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {PANEL_TOOL_ICONS[name]}
-    </svg>
-  );
+  return <StrokeIcon className="panel-tool-icon">{PANEL_TOOL_ICONS[name]}</StrokeIcon>;
 }
