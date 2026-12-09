@@ -622,21 +622,6 @@ h1,
   min-width: 0;
   padding: 0;
 }
-.start-here .sev-pill {
-  background: transparent;
-}
-.start-here .sev-critical {
-  color: #ff8a80;
-}
-.start-here .sev-high {
-  color: #fec84b;
-}
-.start-here .sev-medium {
-  color: #84adff;
-}
-.start-here .sev-low {
-  color: #d0d5dd;
-}
 .start-here .card-title {
   font-size: 1.02rem;
 }
@@ -761,18 +746,6 @@ h1,
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-}
-:root[data-palette="warm"] .start-here .sev-critical {
-  color: #f4a08f;
-}
-:root[data-palette="warm"] .start-here .sev-high {
-  color: #e9b46a;
-}
-:root[data-palette="warm"] .start-here .sev-medium {
-  color: #d9bd85;
-}
-:root[data-palette="warm"] .start-here .sev-low {
-  color: #cfc5b5;
 }
 
 /* Ask Warden's header tools (owner, 2026-12-09): New chat, Clear chat and Pin as icon buttons, named by their
