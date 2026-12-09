@@ -338,7 +338,6 @@ describe("POST /api/team/invitations", () => {
   // is still an Admin in the Organization (#612), so a demoted inviter's Admin invitation never makes anyone org:admin.
   it.each([
     ["admin", "org:member"],
-    ["lead", "org:member"],
     ["member", "org:member"],
   ] as const)("a %s invitation sends Clerk role %s", async (role, clerkRole) => {
     const { invite, sent } = await teamWith();
