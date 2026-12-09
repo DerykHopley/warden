@@ -23,6 +23,18 @@ const PAIRS: [string, string][] = [
   ["--panel-muted", "--panel"],
 ];
 
+/**
+ * The text the dark panel cards put on screen (spec #1448, stories 6 and 7: Start here's cards and Overview's journey
+ * cards): the cards' own text on `--panel`, each Severity pill's word on its tint, and the bronze "Fix these first"
+ * eyebrow on the page. Never `--gold` on `--panel`: bronze is only a bar's fill there, not text.
+ */
+const PANEL_CARD_PAIRS: [string, string][] = [
+  ["--panel-fg", "--panel"],
+  ["--panel-muted", "--panel"],
+  ...SEVERITIES.map((s): [string, string] => [`--sev-${s}`, `--tint-${s}`]),
+  ["--gold", "--bg"],
+];
+
 /** A pair meant to stay below the floor, keyed "text on background", with its reason. None today. */
 const BELOW_ON_PURPOSE: Record<string, string> = {};
 
@@ -77,5 +89,10 @@ describe("token contrast", () => {
 
   it("keeps every text pair at 4.5:1 or more in dark", () => {
     expect(belowFloor(dark)).toEqual([]);
+  });
+
+  it("holds the dark panel cards' text pairs, and no --gold on --panel", () => {
+    for (const pair of PANEL_CARD_PAIRS) expect(PAIRS).toContainEqual(pair);
+    expect(PAIRS).not.toContainEqual(["--gold", "--panel"]);
   });
 });

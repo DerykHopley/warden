@@ -428,15 +428,16 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* The small label (docs/design.md, Components, Small label; spec #1448, story 5): the sidebar's "Pages" and "Teams",
-   the page links and New Team at every width, the table headers and the form field labels, in small uppercase Source
-   Serif 4, never monospace. Only the case on screen changes: the markup's words and accessible names stay as written.
-   Each rule below that names one of these sets its colour, never its type. */
+   the page links and New Team at every width, the table headers, the form field labels and Start here's eyebrow, in
+   small uppercase Source Serif 4, never monospace. Only the case on screen changes: the markup's words and accessible
+   names stay as written. Each rule below that names one of these sets its colour, never its type. */
 .side-label,
 .page-links a,
 .new-team,
 .findings-table th,
 .people th,
-.field-label {
+.field-label,
+.eyebrow {
   font-family: var(--font-body);
   font-size: 0.72rem;
   font-weight: 500;
@@ -1714,8 +1715,21 @@ html {
   min-width: 0;
 }
 
-/* A card is a button: Enter and Space select it. Selected (aria-current): the accent border, drawn a second pixel
-   thick with a ring so the card doesn't shift. */
+/* "Fix these first" (spec #1448, story 6): a bronze Small label on the page, just above Start here's heading. Its own
+   element, so the heading and the list keep the name "Start here" alone. */
+.start-here .eyebrow {
+  margin: 32px 0 0;
+  color: var(--gold);
+}
+
+.start-here .eyebrow + h2 {
+  margin-top: 4px;
+}
+
+/* A card is a button: Enter and Space select it. A dark panel card (spec #1448, story 6): light text on --panel, its
+   border a --panel-line hairline that lightens to --panel-muted on hover. Chosen (aria-current), a thin --focus-line
+   outline, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it, and the Severity pill on its
+   own tint: --gold is never text here. */
 .finding-card {
   display: flex;
   flex-direction: column;
@@ -1725,34 +1739,39 @@ html {
   height: 100%;
   min-height: 44px;
   padding: 16px;
-  color: var(--fg);
+  color: var(--panel-fg);
   text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
 
 .finding-card:hover {
-  background: var(--chip);
+  border-color: var(--panel-muted);
 }
 
+/* After the hover rule, so a chosen card under the pointer keeps its outline. */
 .finding-card[aria-current="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--focus-line);
+  box-shadow: none;
 }
 
+/* The rank at the card's left, the Severity pill at its right. */
 .card-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 8px;
+  width: 100%;
 }
 
+/* The rank as a big figure. */
 .card-rank {
-  min-width: 1.5em;
   font-family: var(--font-head);
   font-weight: 600;
-  font-size: 1.125rem;
+  font-size: 2.4rem;
+  line-height: 1;
 }
 
 .card-title {
@@ -1760,8 +1779,13 @@ html {
 }
 
 .card-summary,
+.card-asset,
+.card-asset .asset-kind {
+  color: var(--panel-muted);
+}
+
+.card-summary,
 .card-asset {
-  color: var(--muted);
   font-size: 0.875rem;
 }
 
@@ -2536,23 +2560,24 @@ html {
   }
 }
 
-/* A journey card says its state in words; current adds the accent border, drawn a second pixel thick with a ring as a
-   selected Finding card's is. */
+/* A journey card says its state in words. A dark panel card, as a Start here card is (spec #1448, story 7): the
+   current Level has the chosen card's thin --focus-line outline, with no ring. */
 .journey-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
   padding: 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  color: var(--panel-fg);
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
 
 .journey-card[data-state="current"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--focus-line);
+  box-shadow: none;
 }
 
 .journey-level {
@@ -2563,24 +2588,25 @@ html {
 
 .journey-adds,
 .journey-note {
-  color: var(--muted);
+  color: var(--panel-muted);
   font-size: 0.875rem;
 }
 
-/* The bar: a quiet track, filled with the accent as far as the Level has come. Its value is also in aria-valuenow. */
+/* The bar: a --panel-line track, filled bronze as far as the Level has come. Bronze is only a fill here, never text on
+   the panel. Its value is also in aria-valuenow. */
 .journey-bar {
   display: block;
   height: 6px;
   margin-top: 4px;
   overflow: hidden;
-  background: var(--chip);
+  background: var(--panel-line);
   border-radius: 999px;
 }
 
 .journey-bar-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--gold);
 }
 
 .journey-state {
