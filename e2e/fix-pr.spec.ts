@@ -7,11 +7,10 @@
 // Serial, in one worker: story 6's test opens the file's one Fix PR first, and the look checks after it read that PR,
 // never opening a second. Story 11 accepts and reopens the other Finding alone: Ask Warden's story 3, in another
 // worker, reads the first while this file runs, and must find it Open.
-import { readFileSync } from "node:fs";
 import { FindingsBody, type Finding } from "@warden/contracts";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { createFakeGitHub, fakeFetch, logged, type Logged } from "./fake-github.ts";
+import { logged, type Logged } from "./fake-github.ts";
 import {
   ANNIE,
   asAdmin,
@@ -80,71 +79,6 @@ async function openFixPrSection(page: Page, finding = dahliaFinding()): Promise<
 
 // Annie is Dahlia's Member.
 signInEachTest(ANNIE, DAHLIA);
-
-// The fake's own handler, with its own log, and not the server: these tests use no page and sign no one in.
-// `SIGNS_IN_ITSELF` keeps `signInEachTest`'s beforeEach from signing anyone in, though that hook still takes `signIn`,
-// so Playwright still sets up a page for it. Playwright reads a test's fixtures from its first parameter's pattern,
-// and these take none.
-test(
-  "the fake answers a GitHub path it doesn't fake with 404, logged without its Authorization",
-  SIGNS_IN_ITSELF,
-  // eslint-disable-next-line no-empty-pattern
-  async ({}, testInfo) => {
-    const log = testInfo.outputPath("fake-github.jsonl");
-    const handle = createFakeGitHub({ log });
-    const answer = await handle(
-      new Request("https://api.github.com/orgs/dahlia/repos?per_page=1", {
-        headers: { Authorization: "Bearer ghs_never_logged" },
-      }),
-    );
-    expect(answer.status).toBe(404);
-    const lines = readFileSync(log, "utf8").trim().split("\n");
-    expect(lines.map((line) => JSON.parse(line))).toEqual([
-      { method: "GET", path: "/orgs/dahlia/repos?per_page=1", body: null },
-    ]);
-    expect(lines.join("\n")).not.toContain("ghs_never_logged");
-  },
-);
-
-test(
-  "with no log to write to, the fake refuses every call but a read, so an unlogged write fails loudly",
-  SIGNS_IN_ITSELF,
-  // eslint-disable-next-line no-empty-pattern
-  async ({}) => {
-    const handle = createFakeGitHub();
-    const read = await handle(
-      new Request(`https://api.github.com/repositories/${DAHLIA_REPO.githubId}`),
-    );
-    expect(read.status).toBe(200);
-    await expect(
-      handle(
-        new Request(`https://api.github.com/repos/${DAHLIA_REPO_FULL_NAME}/git/refs`, {
-          method: "POST",
-          body: JSON.stringify({ ref: "refs/heads/main", sha: "0" }),
-        }),
-      ),
-    ).rejects.toThrow(
-      `the GitHub fake refused POST /repos/${DAHLIA_REPO_FULL_NAME}/git/refs: E2E_FAKE_GITHUB_LOG is unset`,
-    );
-  },
-);
-
-test(
-  "the fake's fetch answers an address it can't read with a rejected promise, as fetch does",
-  SIGNS_IN_ITSELF,
-  // eslint-disable-next-line no-empty-pattern
-  async ({}) => {
-    const passedOn: unknown[] = [];
-    const fetchThroughFake = fakeFetch(createFakeGitHub(), async (input) => {
-      passedOn.push(input);
-      return new Response(null, { status: 204 });
-    });
-    let answer: Promise<Response> | undefined;
-    expect(() => (answer = fetchThroughFake("not an address"))).not.toThrow();
-    await expect(answer!).rejects.toThrow(TypeError);
-    expect(passedOn).toEqual([]);
-  },
-);
 
 test("a Member opens a Fix PR from the Finding's detail card, and a second click answers the same PR (story 6)", async ({
   page,

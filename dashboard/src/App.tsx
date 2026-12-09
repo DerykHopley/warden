@@ -45,6 +45,7 @@ import { useWardenAuth, waitsOnClerkTask } from "./session-task.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
 import {
   EmailSignInPage,
+  emailFormLinksHome,
   opensEmailForm,
   SignedOutOverview,
   SSO_CALLBACK_PATH,
@@ -136,7 +137,7 @@ function ClerkLoadFailed() {
  * (`clerkTask`, #937), whose sign-in finishes it; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's
  * sign-in strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render
  * mid-sign-up must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened
- * at, worked out then for the same reason.
+ * at, worked out then for the same reason, as is whether the email form's h1 links home (#1338).
  */
 function SignedOut({ sessionEnded, clerkTask }: { sessionEnded: boolean; clerkTask: boolean }) {
   const [shown] = useState(() =>
@@ -149,9 +150,12 @@ function SignedOut({ sessionEnded, clerkTask }: { sessionEnded: boolean; clerkTa
           : "overview",
   );
   const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
+  const [linksHome] = useState(() => emailFormLinksHome(location.search));
   if (shown === "callback") return <SSOCallbackPage />;
   if (shown === "email") {
-    return <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} />;
+    return (
+      <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} linksHome={linksHome} />
+    );
   }
   if (shown === "landing") return <SignedOutLanding />;
   return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;

@@ -2,7 +2,7 @@
 // `fake-github-preload.ts`, loaded with `--import` into the server and each Scan Job it starts (the global setup's
 // NODE_OPTIONS), installs it there, in place of `globalThis.fetch` for https://api.github.com and https://github.com,
 // passing every other address on. The browser tests' own processes never install it: they only ever call the server,
-// and fix-pr.spec.ts calls the fake's handler directly.
+// and read the fake's log (`logged`).
 //
 // It answers the write app's calls on the one repo it knows, `DAHLIA_REPO` (`github-writer.ts`), and the app's own
 // read (`GET /app`, which a Setup page's install link is built from); anything else on those hosts answers 404. It
