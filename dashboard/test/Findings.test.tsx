@@ -668,14 +668,27 @@ describe("the table", () => {
 });
 
 describe("the filter tabs", () => {
+  it("offers each group's choices, the defaults chosen", async () => {
+    open();
+    await screen.findByRole("table");
+    const names = (group: string) =>
+      within(screen.getByRole("group", { name: group }))
+        .getAllByRole("button")
+        .map((b) => `${b.textContent}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
+    expect(names("Status")).toEqual([
+      "Open*",
+      "Accepted",
+      "Fixed",
+      "False positive",
+      "Every status",
+    ]);
+    expect(names("Severity")).toEqual(["Any severity*", "Critical", "High", "Medium", "Low"]);
+    expect(names("Module")).toEqual(["Any module*", "Guard", "Patch", "Vouch"]);
+  });
+
   it("swaps the table and pushes the URL at once, and shows the new view path at the right", async () => {
     open();
     await screen.findByRole("table");
-    // A bare /findings opens on the defaults, and Every status is one of Status's tabs.
-    expect(tab("Status", "Open")).toHaveAttribute("aria-pressed", "true");
-    expect(tab("Status", "Every status")).toHaveAttribute("aria-pressed", "false");
-    expect(tab("Severity", "Any severity")).toHaveAttribute("aria-pressed", "true");
-    expect(tab("Module", "Any module")).toHaveAttribute("aria-pressed", "true");
     const entries = history.length;
 
     await userEvent.click(tab("Severity", "High"));
