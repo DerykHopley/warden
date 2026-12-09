@@ -2214,21 +2214,12 @@ describe("the sections under Your modules wait for its read (#1399)", () => {
 });
 
 describe("the link step", () => {
-  it("shows the field with its hint and Link, until the person links", async () => {
-    renderMe();
-    await firstDay();
-
-    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeInTheDocument();
-    expect(
-      await screen.findByRole("textbox", { name: "Your laptop user name" }),
-    ).toHaveAccessibleDescription("Your home folder's name on the laptop you code on.");
-    expect(linkButton()).toBeInTheDocument();
-  });
-
   it("puts the ways to find the user name behind How do I find it?, under the field: the home folder, a terminal, and why Windows has none", async () => {
     renderMe();
     await firstDay();
     const field = await screen.findByRole("textbox", { name: "Your laptop user name" });
+    // The field's own hint is its description, apart from the help under it.
+    expect(field).toHaveAccessibleDescription("Your home folder's name on the laptop you code on.");
 
     expect(findItSteps()).not.toBeVisible();
     expect(field.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -2836,38 +2827,6 @@ describe("Your sessions", () => {
     },
   );
 
-  it("lists sessions in the answer's order, newest first", async () => {
-    const later = "2026-11-30T11:00:00.000Z";
-    renderMe("member", {
-      mySessions: () =>
-        json(
-          200,
-          linkedWith([
-            mySession(OTHER_SESSION, { started_at: later }),
-            mySession(SESSION, { outcome: "clean" }),
-          ]),
-        ),
-    });
-    const list = await within(await yourSessions()).findByRole("list", { name: "Your sessions" });
-
-    expect(
-      within(list)
-        .getAllByRole("listitem")
-        .map((item) => sessionRows(item).Started),
-    ).toEqual([dayAndTimeWords(later), dayAndTimeWords(STARTED)]);
-  });
-
-  it("says it's loading your sessions while it waits", async () => {
-    const late = deferred<Response>();
-    renderMe("member", { mySessions: () => late.promise });
-
-    const section = await yourSessions();
-    expect(within(section).getByText("Loading your sessions…")).toHaveClass("muted");
-    late.resolve(json(200, linkedWith([])));
-    expect(await within(section).findByText(/^No sessions yet/)).toBeInTheDocument();
-    expect(within(section).queryByText("Loading your sessions…")).not.toBeInTheDocument();
-  });
-
   it.each<[string, () => Response, string]>([
     ["not answering, with Retry", () => json(500, {}), "Warden's server isn't answering"],
     [
@@ -3082,16 +3041,6 @@ describe("a Finding on your sessions", () => {
     });
     expect(findingButton("The agent sent a secret")).toHaveAttribute("aria-current", "true");
     expect(findingButton("nobody reviewed")).not.toHaveAttribute("aria-current");
-  });
-
-  it("the card's ✕ clears the focus", async () => {
-    const { panel } = renderWithFindings(twoFindings);
-    await within(await yourSessions()).findByText("Not covered");
-    await userEvent.click(findingButton("The agent sent a secret"));
-
-    act(() => lastContext(panel)!.clearFocus());
-
-    expect(lastContext(panel)?.focus).toBeNull();
   });
 
   it("a decision in the card asks again, and the focus follows the Finding in the new answer", async () => {

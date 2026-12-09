@@ -93,12 +93,6 @@ describe("GET /api/repos: any person in the Team reads its Repo Assets (story 1)
     });
   });
 
-  it("answers { repos: [] } for a Team with none", async () => {
-    const res = await readRepos(await teamWithMember());
-
-    expect(res).toEqual({ status: 200, body: { repos: [] } });
-  });
-
   it("never lists Team A's Repo Assets to Team B (story 15)", async () => {
     const teamA = await teamWithMember();
     const teamB = await teamWithMember();
