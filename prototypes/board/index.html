@@ -2290,6 +2290,352 @@
         margin-right: 2px;
       }
 
+      /* ---------- variant H: D's lanes as soft cards on a grey canvas (owner's reference, 2026-12-09) ---------- */
+      .v-H {
+        --bg: #f3f4f8;
+        --surface: #ffffff;
+        --fg: #1d2233;
+        --muted: #5f6578;
+        --line: #e1e4ec;
+        --chip: #eceef4;
+        --accent: #3a66e8;
+        --accent-fg: #ffffff;
+        --focus-bg: #f7f8fc;
+        --focus-line: #c9d3f2;
+        --band: #f3f4f8;
+        --rail: #ffffff;
+        --radius: 6px;
+        --h-nav: #1c2a5e;
+        --h-nav-fg: #ffffff;
+        --h-shadow: 0 1px 2px rgba(25, 35, 70, 0.07), 0 2px 8px rgba(25, 35, 70, 0.05);
+        --h-crit: #c4262e;
+        --h-high: #e23d7b;
+        --h-med: #3a66e8;
+        --h-low: #12a39e;
+        --h-person: #f08a24;
+        --font-head: var(--font-body);
+        background: var(--bg);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) .v-H {
+          --bg: #0d0f14;
+          --surface: #191c24;
+          --fg: #eef0f6;
+          --muted: #a4a9b8;
+          --line: #2a2e39;
+          --chip: #232733;
+          --accent: #86a6ff;
+          --accent-fg: #0d0f14;
+          --focus-bg: #20242f;
+          --focus-line: #3c4660;
+          --band: #0d0f14;
+          --rail: #14161d;
+          --h-nav: #dfe5ff;
+          --h-nav-fg: #0d0f14;
+          --h-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+          --h-crit: #e5484d;
+          --h-high: #f0558f;
+          --h-med: #5b82f0;
+          --h-low: #1cb5ae;
+        }
+      }
+      :root[data-theme="dark"] .v-H {
+        --bg: #0d0f14;
+        --surface: #191c24;
+        --fg: #eef0f6;
+        --muted: #a4a9b8;
+        --line: #2a2e39;
+        --chip: #232733;
+        --accent: #86a6ff;
+        --accent-fg: #0d0f14;
+        --focus-bg: #20242f;
+        --focus-line: #3c4660;
+        --band: #0d0f14;
+        --rail: #14161d;
+        --h-nav: #dfe5ff;
+        --h-nav-fg: #0d0f14;
+        --h-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+        --h-crit: #e5484d;
+        --h-high: #f0558f;
+        --h-med: #5b82f0;
+        --h-low: #1cb5ae;
+      }
+      body:has(.v-H) {
+        background: var(--bg);
+      }
+      .v-H .main {
+        background: var(--bg);
+      }
+      .v-H .rail {
+        background: var(--rail);
+        border-right: 0;
+        box-shadow: 1px 0 0 var(--line);
+      }
+      .v-H .rail .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .v-H .rail nav a {
+        border-radius: 6px;
+        font-weight: 600;
+      }
+      .v-H .rail nav a.current {
+        background: var(--h-nav);
+        color: var(--h-nav-fg);
+      }
+      .v-H .rail nav a.current .count {
+        color: var(--h-nav-fg);
+      }
+      /* Round avatars, as in the reference. */
+      .v-H .av2,
+      .v-H .av2::before,
+      .v-H .av2::after {
+        border-radius: 50%;
+      }
+      .v-H .h-avs {
+        display: flex;
+        align-items: center;
+      }
+      .v-H .h-avs > * {
+        box-shadow: 0 0 0 2px var(--surface);
+      }
+      .v-H .h-avs > * + * {
+        margin-left: -7px;
+      }
+      .v-H .h-person {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--h-person);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 700;
+        flex: none;
+      }
+      /* The header: title, team avatars, then a row of underlined filter fields. */
+      .v-H .band {
+        background: var(--bg);
+        border-bottom: 0;
+      }
+      .v-H .band h1 {
+        font-family: var(--font-body);
+        font-weight: 500;
+      }
+      .v-H .h-band {
+        background: var(--bg);
+        border-bottom: 0;
+        padding: 22px 24px 8px;
+      }
+      .v-H .h-band .row1 {
+        align-items: center;
+      }
+      .v-H .h-band h1 {
+        font-family: var(--font-body);
+        font-size: 28px;
+        font-weight: 500;
+      }
+      .v-H .h-team > * {
+        box-shadow: 0 0 0 2px var(--bg);
+      }
+      .v-H .h-filters {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px 32px;
+        margin: 18px 0 8px;
+        max-width: 1000px;
+      }
+      .v-H .h-field {
+        display: grid;
+        gap: 6px;
+      }
+      .v-H .h-flabel {
+        font-weight: 600;
+        font-size: 15px;
+      }
+      .v-H .h-input {
+        border-bottom: 2px solid var(--fg);
+        padding: 4px 0 6px;
+        min-height: 38px;
+        display: flex;
+        align-items: center;
+      }
+      .v-H .h-input select {
+        font: inherit;
+        font-size: 15px;
+        color: var(--fg);
+        background: transparent;
+        border: 0;
+        width: 100%;
+        cursor: pointer;
+      }
+      .v-H .h-input select option {
+        background: var(--surface);
+        color: var(--fg);
+      }
+      .v-H .h-pick {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        border: 0;
+        border-radius: 999px;
+        padding: 4px 12px 4px 6px;
+        font: inherit;
+        font-size: 14.5px;
+        color: #fff;
+        cursor: pointer;
+        background: var(--agent-guard);
+      }
+      .v-H .h-pick.patch {
+        background: var(--agent-patch);
+      }
+      .v-H .h-pick .av2 {
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7);
+      }
+      /* Lanes: no frames, just columns of cards with a big uppercase heading. */
+      .v-H .lanes {
+        border-top: 0;
+        gap: 14px;
+        padding: 6px 24px 28px;
+        grid-auto-columns: minmax(188px, 1fr);
+      }
+      .v-H .lane {
+        background: transparent;
+        border-right: 0;
+      }
+      .v-H .lane h3 {
+        background: var(--bg);
+        border-bottom: 0;
+        padding: 10px 2px 12px;
+        font-size: 18px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .v-H .lane h3 .st {
+        color: var(--fg);
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.01em;
+      }
+      .v-H .lane h3 .st svg {
+        display: none;
+      }
+      .v-H .lane h3 .n {
+        color: var(--muted);
+        font-weight: 500;
+        font-size: 14px;
+      }
+      .v-H .lane h3::after {
+        content: "⋮";
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 18px;
+      }
+      .v-H .lane > .muted {
+        background: var(--surface);
+        box-shadow: var(--h-shadow);
+      }
+      .v-H .card {
+        background: var(--surface);
+        border: 0;
+        border-left: 0;
+        border-radius: 0;
+        box-shadow: var(--h-shadow);
+        margin: 0 0 2px;
+        padding: 14px 16px 12px;
+        display: grid;
+        gap: 10px;
+        justify-items: start;
+      }
+      .v-H .card:first-of-type {
+        border-radius: 4px 4px 0 0;
+      }
+      .v-H .card:last-child {
+        border-radius: 0 0 4px 4px;
+      }
+      .v-H .card:hover {
+        background: var(--focus-bg);
+      }
+      .v-H .card.sel {
+        background: var(--surface);
+        box-shadow:
+          inset 0 0 0 2px var(--fg),
+          var(--h-shadow);
+      }
+      .v-H .card .title {
+        font-size: 17px;
+        font-weight: 600;
+        line-height: 1.3;
+        margin: 0;
+      }
+      .v-H .h-sev {
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        border-radius: 4px;
+        padding: 2px 7px;
+      }
+      .v-H .h-sev.critical {
+        background: var(--h-crit);
+      }
+      .v-H .h-sev.high {
+        background: var(--h-high);
+      }
+      .v-H .h-sev.medium {
+        background: var(--h-med);
+      }
+      .v-H .h-sev.low {
+        background: var(--h-low);
+      }
+      .v-H .h-label {
+        font-size: 11.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-top: 2px;
+      }
+      .v-H .h-line {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: -6px;
+        overflow-wrap: anywhere;
+      }
+      .v-H .h-foot {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .v-H .h-foot span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .v-H .h-foot svg {
+        width: 14px;
+        height: 14px;
+      }
+      @media (max-width: 899px) {
+        .v-H .h-band {
+          padding: 16px 16px 4px;
+        }
+        .v-H .h-band h1 {
+          font-size: 22px;
+        }
+        .v-H .lanes {
+          padding: 6px 16px 24px;
+          grid-auto-columns: minmax(78vw, 1fr);
+        }
+      }
+
       /* ---------- the Me page (all board variants; F adds the avatars) ---------- */
       .me-wrap {
         padding: 18px 24px 80px;
@@ -3120,6 +3466,7 @@
         overriding: false,
         fixBusy: false,
         theme: q.get("theme") || "",
+        hsev: "all",
         // G's font trial: mono (the first G), inter, mixed (Inter with mono ids and tags), geist, plex.
         font: G_FONTS.includes(q.get("font")) ? q.get("font") : "mixed",
         agent: q.get("agent") || "warden",
@@ -3142,12 +3489,16 @@
         E: "Module agents",
         F: "Lanes with agents",
         G: "Dense list",
+        H: "Soft cards",
       };
       // F is D's layout with E's agent avatars and more contrast: it shares D's code paths.
-      const isD = () => S.variant === "D" || S.variant === "F" || S.variant === "G";
+      const isD = () =>
+        S.variant === "D" || S.variant === "F" || S.variant === "G" || S.variant === "H";
       // G (the acme-db look, owner 2026-12-07) builds on F: its avatars and high contrast, with a dense row list.
       const isF = () => S.variant === "F" || S.variant === "G";
       const isG = () => S.variant === "G";
+      // H: D's lanes as soft cards on a grey canvas (owner's reference, 2026-12-09).
+      const isH = () => S.variant === "H";
       if (isD() && !q.get("tab")) S.tab = "all";
       if (!S.sel && window.innerWidth >= 1280)
         S.sel =
@@ -3215,11 +3566,11 @@
       const st = (s) => `<span class="st ${s.k}">${s.i}${esc(s.w)}</span>`;
       const sevp = (s) => `<span class="sev ${s}">${SEVW[s]}</span>`;
       const modt = (m) =>
-        isF()
+        isF() || isH()
           ? `<span class="agt ag-${m}">${eAvatar(m, "xs")}${MODW[m]}</span>`
           : `<span class="tag ${m}">${MODW[m]}</span>`;
       // A module's marker: E's square avatar in F, the coloured dot elsewhere.
-      const modDot = (m) => (isF() ? eAvatar(m, "xs") : `<span class="dot ${m}"></span>`);
+      const modDot = (m) => (isF() || isH() ? eAvatar(m, "xs") : `<span class="dot ${m}"></span>`);
       const waitingF = () => F.filter((f) => f.proposal || f.unconfirmed);
       const waitingC = () => C.filter((c) => c.review !== "Reviewed");
       const TABS = [
@@ -3256,7 +3607,7 @@
       function rail() {
         const by = (m) => F.filter((f) => f.mod === m && f.status === "open").length;
         return `<aside class="rail">
-    <div class="brand">${isF() ? eAvatar("warden", "sm") : ""}<b>Warden</b></div>
+    <div class="brand">${isF() || isH() ? eAvatar("warden", "sm") : ""}<b>Warden</b></div>
     <div class="team"><div class="who"><b>Elm</b><div class="muted" style="font-size:12.5px">Level: Quick</div></div><span class="pill role">Admin</span></div>
     <nav aria-label="Pages">${pageLinks()}
       <div class="sect">Modules</div>
@@ -3294,7 +3645,7 @@
       <div class="line">${esc(f.ev)}</div></div>
     <div class="right">${sevp(f.sev)}<span class="age"><span class="mono">${f.id}</span> · ${f.age}</span></div></li>`;
       }
-      function fcard(f) {
+      function fcardD(f) {
         return `<div class="card ${f.mod} ${S.sel === f.id ? "sel" : ""}" data-sel="${f.id}" tabindex="0">
     <div class="meta">${sevp(f.sev)}${modt(f.mod)}<span class="age" style="margin-left:auto">${f.age}</span></div>
     <div class="title">${esc(f.title)}</div>
@@ -3347,9 +3698,12 @@
         const list = visibleF();
         if (S.variant === "B" || isD()) {
           const tabFn = isD() ? (TABS.find((t) => t[0] === S.tab) || TABS[0])[2] : () => true;
-          const pool = F.filter((f) => S.mod === "all" || f.mod === S.mod).filter(tabFn);
+          const pool = F.filter((f) => S.mod === "all" || f.mod === S.mod)
+            .filter(tabFn)
+            .filter((f) => !isH() || S.hsev === "all" || f.sev === S.hsev);
+          const fcard = isH() ? hcard : fcardD;
           return (
-            findingsBand() +
+            (isH() ? hBand() : findingsBand()) +
             lanes([
               ["Waiting on a Lead", "wait", pool.filter((f) => f.proposal || f.unconfirmed), fcard],
               [
@@ -3704,6 +4058,66 @@
         }
       });
 
+      // ---------------- H: soft cards ----------------
+      const H_ICON = {
+        clock:
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="9" r="5.5"/><path d="M8 6.5V9l1.8 1.2M6.5 2h3"/></svg>',
+        file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 1.8h6l3 3v9.4h-9z"/><path d="M5.8 8h4.4M5.8 10.5h4.4"/></svg>',
+        talk: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h12v8H7l-3 2.5V11H2z"/></svg>',
+        pr: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5v6M12 11V6.5a2 2 0 0 0-2-2H8"/></svg>',
+      };
+      // Who is on a Finding: the module that found it, then whoever proposed a decision.
+      function hPeople(f) {
+        const out = [eAvatar(f.mod, "sm")];
+        const by = f.proposal?.by;
+        if (by && by.startsWith("Warden")) out.push(eAvatar("warden", "sm"));
+        else if (by)
+          out.push(
+            `<span class="h-person" title="${esc(by)}">${esc(
+              by.split(" ")[0].slice(0, 2).toUpperCase(),
+            )}</span>`,
+          );
+        return `<div class="h-avs">${out.join("")}</div>`;
+      }
+      function hcard(f) {
+        const msgs = 1 + (f.proposal ? 1 : 0) + (S.chat[f.id]?.length || 0);
+        const s = fstate(f);
+        return `<div class="card h-card ${f.mod} ${S.sel === f.id ? "sel" : ""}" data-sel="${f.id}" tabindex="0">
+    <span class="h-sev ${f.sev}">${SEVW[f.sev]}</span>
+    <div class="title">${esc(f.title)}</div>
+    ${hPeople(f)}
+    <div class="h-label"><span>${esc(s.w)}</span></div>
+    <div class="h-line">${esc(f.loc || f.ev)}</div>
+    <div class="h-foot"><span>${H_ICON.clock}${f.age}</span><span title="${esc(f.ref)}">${H_ICON.file}${esc(f.ref.split("/").pop())}</span><span>${H_ICON.talk}${msgs} message${msgs === 1 ? "" : "s"}</span>${f.fix === "open" ? `<span>${H_ICON.pr}Fix PR</span>` : ""}</div></div>`;
+      }
+      function hBand() {
+        const open = F.filter((f) => f.status === "open");
+        const crit = open.filter((f) => f.sev === "critical").length;
+        const modField =
+          S.mod === "all"
+            ? `<select data-hmod aria-label="Module"><option value="all">Any module</option>${["guard", "patch"].map((m) => `<option value="${m}">${MODW[m]}</option>`).join("")}</select>`
+            : `<button class="h-pick ${S.mod}" data-modf="all" aria-label="Clear the module filter">${eAvatar(S.mod, "xs")}${MODW[S.mod]}<span aria-hidden="true">×</span></button>`;
+        return `<div class="band h-band"><div class="row1">${eAvatar("warden", "sm")}<h1>Findings</h1><span class="spacer"></span><div class="h-avs h-team" title="Who works on Elm's Findings">${["guard", "patch", "vouch"].map((m) => eAvatar(m, "sm")).join("")}<span class="h-person" title="Evelyn (Member)">EV</span></div></div>
+    <div class="summary">${open.length} open Findings, ${crit} Critical${waitingF().length ? ` · <span style="color:var(--st-wait)">${waitingF().length} waiting on a Lead</span>` : ""}</div>
+    <div class="h-filters">
+      <div class="h-field"><span class="h-flabel">Module</span><div class="h-input">${modField}</div></div>
+      <label class="h-field"><span class="h-flabel">Status</span><div class="h-input"><select data-hstatus>${TABS.map(([id, w]) => `<option value="${id}" ${S.tab === id ? "selected" : ""}>${w}</option>`).join("")}</select></div></label>
+      <label class="h-field"><span class="h-flabel">Severity</span><div class="h-input"><select data-hsev><option value="all">All severities</option>${Object.keys(
+        SEVW,
+      )
+        .map((k) => `<option value="${k}" ${S.hsev === k ? "selected" : ""}>${SEVW[k]}</option>`)
+        .join("")}</select></div></label>
+    </div></div>`;
+      }
+      document.addEventListener("change", (e) => {
+        const t = e.target;
+        if (t.matches("[data-hstatus]")) S.tab = t.value;
+        else if (t.matches("[data-hsev]")) S.hsev = t.value;
+        else if (t.matches("[data-hmod]")) S.mod = t.value;
+        else return;
+        render();
+      });
+
       function stubMain(w) {
         return `<div class="band" style="padding-bottom:14px"><h1>${w}</h1></div><div class="empty">Not in this prototype: it would follow the same rail, list and detail pattern.</div>`;
       }
@@ -3867,7 +4281,7 @@
         const det = detail();
         const noRail = S.variant === "C";
         document.getElementById("root").innerHTML =
-          `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${isG() ? `v-F gf-${S.font}` : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
+          `<div class="app v-${S.variant} ${isF() || isH() ? "v-D" : ""} ${isG() ? `v-F gf-${S.font}` : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
     ${noRail ? topbar() : (isG() ? gRail() : rail()) + mobbar()}<main class="main">${main}</main>${det}</div>
     <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button>${isG() ? `<button class="theme" data-font-t>font: ${S.font}</button>` : ""}</div>`;
         // On a phone the page tabs scroll sideways: keep the current one in view (Me is the last).
