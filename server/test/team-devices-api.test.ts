@@ -292,6 +292,56 @@ describe("who lists Devices", () => {
       expect(TeamDevicesBody.parse(asStays.body).devices.map((d) => d.id)).toEqual([device_id]);
     },
   );
+
+  it("asks Clerk about the reader alone, at most once a minute, never for the Team's whole list (#1357)", async () => {
+    const asked: string[] = [];
+    const listsRead = { count: 0 };
+    const { app, clock } = appWith({
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        memberIds: (organizationId) => {
+          listsRead.count += 1;
+          return clerk.memberIds(organizationId);
+        },
+        invitedRole: (organizationId, userId) => {
+          asked.push(userId);
+          return clerk.invitedRole(organizationId, userId);
+        },
+      }),
+    });
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    asked.length = 0;
+    listsRead.count = 0;
+
+    for (let read = 0; read < 3; read += 1) {
+      expect((await listed(app, t)).map((d) => d.id)).toEqual([device_id]);
+      clock.at += 5_000;
+    }
+
+    expect(asked).toEqual([LEAD]);
+    expect(listsRead.count).toBe(0);
+  });
+
+  it("lets a Lead through while Clerk can't be read, as the members list does (#1357)", async () => {
+    const down = { on: false };
+    const { app, clock } = appWith({
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        memberIds: (organizationId) =>
+          down.on ? Promise.reject(new Error("Clerk is down")) : clerk.memberIds(organizationId),
+        invitedRole: (organizationId, userId) =>
+          down.on
+            ? Promise.reject(new Error("Clerk is down"))
+            : clerk.invitedRole(organizationId, userId),
+      }),
+    });
+    const t = await team();
+    const { device_id } = await linked(suite, app, clock, t);
+    down.on = true;
+
+    expect((await listed(app, t)).map((d) => d.id)).toEqual([device_id]);
+  });
 });
 
 describe("a Device's kind", () => {

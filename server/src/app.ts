@@ -26,7 +26,7 @@ import {
   type HistoryBody,
   type InvitationsBody,
   type MeBody,
-  type NoTeamBody,
+  NO_TEAM,
   type MembersBody,
   type OverviewBody,
   type PrivacyTier,
@@ -178,8 +178,6 @@ export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 const TEAM_NOT_CREATED =
   "This Team wasn't created on Warden: create your own Team, or ask for an Invitation";
 const ROLE_TOO_LOW = "Your Role can't do this";
-/** No Team, or Clerk's list doesn't hold them; coded, so the dashboard tells it from a Role's 403 without matching words. */
-const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satisfies NoTeamBody;
 const NO_SUCH_INVITATION = "No such invitation";
 /** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
 const CLERK_ID = /^[A-Za-z0-9_]+$/;

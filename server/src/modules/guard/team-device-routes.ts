@@ -4,7 +4,7 @@
 // its Findings again under the new kind's Standing acceptances, the Admin as a reopen's Actor (#887). The Team is
 // always the session's, never the request's. No answer carries a token or its hash. Nothing here logs: the app's
 // request line is the only line.
-import { DeviceKindChangeBody, type NoTeamBody, type TeamDevicesBody } from "@warden/contracts";
+import { DeviceKindChangeBody, NO_TEAM, type TeamDevicesBody } from "@warden/contracts";
 import { z } from "zod";
 import type { MountRoutes } from "../../app.ts";
 import { isoDateTime } from "../../findings/index.ts";
@@ -21,18 +21,17 @@ export function teamDeviceRoutes({
   members,
 }: {
   devices: Pick<Devices, "list" | "setKind">;
-  /** The Team's people, whose read refuses someone Clerk's membership list no longer holds (#1357). */
-  members: Pick<Members, "list">;
+  /** Whether the reader is still in the Team's Clerk Organization (#1357), as a Device request asks it (#1160). */
+  members: Pick<Members, "stillInTeam">;
 }): MountRoutes {
   return (app, requireRole) => {
     // A session token can outlive its person's membership, and the leave step keeps the last Admin's Role row (threat
-    // A8), so requireRole alone lets them in. They're checked as `GET /api/team/members` checks them: when Clerk's list
-    // doesn't hold them, they're answered as no Team, with no Device (#1357). It runs the leave step as a People read
-    // does.
+    // A8), so requireRole alone lets them in. Clerk is asked about the reader alone, kept a minute as a Device's
+    // person's answer is: one who has left is answered as no Team, with no Device, and the leave step runs (#1357).
+    // While Clerk can't be read, they're let through, as `GET /api/team/members` lets them through.
     app.get(TEAM_DEVICES_PATH, requireRole("lead"), async (c) => {
-      const people = await members.list(c.get("team"), c.get("session").userId);
-      if (people.kind === "not_in_team") {
-        return c.json({ error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody, 403);
+      if ((await members.stillInTeam(c.get("team"), c.get("session").userId)) === "left") {
+        return c.json(NO_TEAM, 403);
       }
       const listed = await devices.list(c.get("team"));
       const body: TeamDevicesBody = {
