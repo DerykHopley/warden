@@ -65,14 +65,14 @@ test("a Member sees What Warden checked above Start here, and opens the Rules by
   const block = page.getByRole("region", { name: "What Warden checked" });
   // Its four cells (spec #1448, story 8), each a name over its figure, then the Scan's line under them.
   await expect(block.locator("dl > div")).toHaveCount(4);
-  const cells = await block
-    .locator("dl > div")
-    .evaluateAll((all) =>
-      all.map((cell) => [
-        cell.querySelector("dt")?.textContent,
-        cell.querySelector("dd")?.textContent,
-      ]),
-    );
+  // Read with `evaluate` on the block's list, as every read inside the block is: `evaluateAll` under the named region
+  // crashes Firefox's page process (#285, #1480; `checkedTotals`, at the end of this file).
+  const cells = await checkedTotals(page).evaluate((dl) =>
+    [...dl.children].map((cell) => [
+      cell.querySelector("dt")?.textContent,
+      cell.querySelector("dd")?.textContent,
+    ]),
+  );
   expect(cells).toEqual([
     ["Repos", "1"],
     ["Rules", "3"],
@@ -148,8 +148,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       probe.remove();
       return family;
     });
-    const figures = await block.locator("dd").evaluateAll((all) =>
-      all.map((dd) => {
+    // In the block, `evaluate` on its list, never `evaluateAll`: that crashes Firefox (#285, #1480).
+    const figures = await checkedTotals(page).evaluate((dl) =>
+      [...dl.querySelectorAll("dd")].map((dd) => {
         const style = getComputedStyle(dd);
         return { family: style.fontFamily, size: parseFloat(style.fontSize) };
       }),
@@ -169,8 +170,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(button!.y).toBeLessThan(line!.y + line!.height);
     expect(button!.y + button!.height).toBeGreaterThan(line!.y);
 
-    const tops = () =>
-      cells.evaluateAll((all) => all.map((cell) => Math.round(cell.getBoundingClientRect().top)));
+    const tops = () => checkedTops(page);
     const wide = await tops();
     expect(new Set(wide).size).toBe(1);
 
@@ -197,8 +197,8 @@ test("from 640 to 700px of column, What Warden checked's four figures line up wh
   await expect(cells).toHaveCount(4);
   for (const width of [640, 660, 680, 700]) {
     await page.setViewportSize({ width, height: 900 });
-    const measured = await cells.evaluateAll((all) =>
-      all.map((cell) => ({
+    const measured = await checkedTotals(page).evaluate((dl) =>
+      [...dl.children].map((cell) => ({
         top: Math.round(cell.getBoundingClientRect().top),
         label: Math.round(cell.querySelector("dt")!.getBoundingClientRect().height),
         figure: Math.round(cell.querySelector("dd")!.getBoundingClientRect().bottom),
@@ -584,3 +584,20 @@ test("at 390px, Enter on Propose keeps focus on the busy submit; the gone notice
   await expect(panel).toHaveCount(0);
   expect(await isOnTop(notice)).toBe(true);
 });
+
+/**
+ * What Warden checked's list of cells. Each read inside the block uses `evaluate` on this list and walks its children,
+ * never `evaluateAll` or `allTextContents`: Playwright runs those in the page's own world, where naming the region
+ * (`ariaLabelledByElements`) crashes Firefox's page process; `evaluate` finds the list in Playwright's isolated world
+ * first (#285, #1480). Declared down here, hoisted, so the tests above keep the lines their tickets name.
+ */
+function checkedTotals(page: Page): Locator {
+  return page.getByRole("region", { name: "What Warden checked" }).locator("dl");
+}
+
+/** Each of What Warden checked's cells' top, rounded: one value per row the cells sit on. */
+function checkedTops(page: Page): Promise<number[]> {
+  return checkedTotals(page).evaluate((dl) =>
+    [...dl.children].map((cell) => Math.round(cell.getBoundingClientRect().top)),
+  );
+}
