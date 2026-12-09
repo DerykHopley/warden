@@ -1,3 +1,4 @@
+/* global document, location, localStorage, URLSearchParams */
 // The restyle prototype's switcher: the new styling or today's (?style=old), and the new styling's theme (?theme=).
 // Each page is a snapshot of the real dashboard (main, Acme's demo seed, signed in as its Admin), with its script
 // removed, so nothing on it does anything: this compares looks only.
