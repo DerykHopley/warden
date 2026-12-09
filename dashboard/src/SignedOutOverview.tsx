@@ -38,6 +38,15 @@ export function opensEmailForm(search: string): boolean {
 }
 
 /**
+ * Whether the email form, opened at an address with this query, gives its h1 a link to `/` (#1292): not when an
+ * invitation's ticket (`__clerk_ticket`) opened it, as following the link would drop the ticket and strand the invitee
+ * (#1338). Read once, from the address the form opened at: Clerk strips the ticket once it has used it.
+ */
+export function emailFormLinksHome(search: string): boolean {
+  return !new URLSearchParams(search).has("__clerk_ticket");
+}
+
+/**
  * `returnPath` is where either sign-in comes back to: the address the signed-out page opened at (`returnPathOf`), so
  * a deep link survives signing in (#892).
  */
@@ -224,22 +233,29 @@ async function continueHeldSession(
  * invitation's link always comes to `/`.
  *
  * Its h1, "Warden", links to `/` (#1292), so a visitor whom the landing page's Sign up brought here has a way
- * back to it without the browser's Back.
+ * back to it without the browser's Back. Without `linksHome` (an invitation's link opened it, `emailFormLinksHome`),
+ * the h1 is plain text, so an invitee can't leave their ticket behind (#1338).
  */
 export function EmailSignInPage({
   sessionEnded,
   returnPath,
+  linksHome,
 }: {
   sessionEnded: boolean;
   returnPath: string;
+  linksHome: boolean;
 }) {
   const comesBack =
     returnPath === "/" ? {} : { forceRedirectUrl: returnPath, signUpForceRedirectUrl: returnPath };
   return (
     <main className="page">
-      <h1 className="email-form-home">
-        <a href="/">Warden</a>
-      </h1>
+      {linksHome ? (
+        <h1 className="email-form-home">
+          <a href="/">Warden</a>
+        </h1>
+      ) : (
+        <h1>Warden</h1>
+      )}
       {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
       <SignIn withSignUp {...comesBack} />
     </main>

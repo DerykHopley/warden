@@ -9,7 +9,16 @@ import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { invitationsTo, logged } from "./fake-clerk.ts";
 import type { Logged as DiscordLogged } from "./fake-discord.ts";
-import { expect, IRENE, IVY, KAREN, signInEachTest, signInOn, test } from "./session.ts";
+import {
+  expect,
+  IRENE,
+  IVY,
+  KAREN,
+  SIGNS_IN_ITSELF,
+  signInEachTest,
+  signInOn,
+  test,
+} from "./session.ts";
 
 signInEachTest(IRENE, IVY);
 
@@ -120,6 +129,26 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
       .filter((call) => call.userId === null),
   ).toEqual([]);
 });
+
+// An invitee who hasn't signed up yet keeps their invitation (#1338): the email form's h1 links home only when no
+// invitation opened it, as going home would drop the ticket.
+test(
+  "an invitation's link opens the email form with its h1 'Warden' as plain text, no link home, at each width",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(SIGN_UP_LANDING);
+      await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+
+      const heading = page.getByRole("heading", { level: 1, name: "Warden" });
+      await expect(heading).toBeVisible();
+      await expect(heading.getByRole("link")).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Warden", exact: true })).toHaveCount(0);
+      await expectNoSidewaysScroll(page);
+    }
+  },
+);
 
 test("an Admin sees an invitation not accepted yet under the form, and revokes it (story 2)", async ({
   page,

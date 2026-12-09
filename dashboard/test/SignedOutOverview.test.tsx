@@ -6,7 +6,12 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goTo } from "../src/navigate.ts";
-import { DISCORD_FAILED, SignedOutOverview, SSO_CALLBACK_PATH } from "../src/SignedOutOverview.tsx";
+import {
+  DISCORD_FAILED,
+  emailFormLinksHome,
+  SignedOutOverview,
+  SSO_CALLBACK_PATH,
+} from "../src/SignedOutOverview.tsx";
 import { deferred } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
@@ -23,6 +28,21 @@ const discordButton = () => screen.getByRole("button", { name: "Sign in with Dis
 /** The browser's `pageshow`; `persisted` is true when the page comes back from the back/forward cache. */
 const pageShow = (persisted: boolean) =>
   Object.assign(new Event("pageshow"), { persisted }) as PageTransitionEvent;
+
+// The email form's h1 links home only when no invitation opened it (#1338): following it from an invitation's link
+// would drop the ticket, and with it the invitee's way to accept.
+describe("whether the email form's h1 links home", () => {
+  it.each([
+    ["an invitation's link", "?__clerk_ticket=e2e-ticket&__clerk_status=sign_up", false],
+    ["a ticket alone", "?__clerk_ticket=e2e-ticket", false],
+    ["a ticket beside the form's own query", "?sign-in=email&__clerk_ticket=e2e-ticket", false],
+    ["the form's own query", "?sign-in=email", true],
+    ["a Clerk status alone", "?__clerk_status=sign_up", true],
+    ["no query", "", true],
+  ])("opened from %s (%j), links home: %s", (_name, search, linksHome) => {
+    expect(emailFormLinksHome(search)).toBe(linksHome);
+  });
+});
 
 describe("the signed-out overview's cards", () => {
   it("shows the four cards in order: read-only app, write app, agent hook, sign-in", () => {
