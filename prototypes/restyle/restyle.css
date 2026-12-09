@@ -990,19 +990,19 @@ h1,
   font-weight: 600;
 }
 
-/* What Warden checked as the landing page's totals: an open box of ruled cells, a small monospace name over a big
+/* What Warden checked as the landing page's totals: open ruled cells with no outer border, a small monospace name over a big
    serif figure, and the Scan's line under it. The cells are new markup (wc-totals): today the counts sit in a sentence. */
 .what-checked.card {
   max-width: none;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 0;
   box-shadow: none;
   padding: 0;
 }
 .what-checked h2 {
   margin: 0;
-  padding: 14px 20px;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
 :root[data-look="home"] .what-checked h2 {
@@ -1058,7 +1058,7 @@ h1,
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 12px 20px;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
 }
 .what-checked .wc-line p {
