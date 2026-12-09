@@ -6,6 +6,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HEADER_NOTHING_STARTED } from "../src/first-day.ts";
 import { MePage } from "../src/Me.tsx";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
@@ -32,7 +33,9 @@ const HAS_PROFILE_409 = {
 
 /**
  * Renders MePage as a Member, in the Team `at.team` names (org_a to start), with the first day shown, no link and no
- * sessions unless `routes` says otherwise; the function it returns moves the page to another Team.
+ * sessions unless `routes` says otherwise; the function it returns moves the page to another Team. The first-day start
+ * is given as the shell gives it: for an Admin, nothing started (#1358); for a Member, a Team that has run a Scan, so
+ * their path opens at step 2, where the Connect step is (#1378).
  */
 function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member") {
   serve({
@@ -48,6 +51,8 @@ function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member")
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    firstDayStart:
+      role === "admin" ? HEADER_NOTHING_STARTED : { ...HEADER_NOTHING_STARTED, scanRun: true },
   };
   const { rerender } = render(<MePage {...props} />);
   return (team: string) => {
@@ -57,18 +62,23 @@ function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member")
 }
 
 const firstDay = async () => within(await screen.findByRole("region", { name: "Your first day" }));
-const connectHeading = () =>
-  screen.queryByRole("heading", { level: 3, name: "Connect your laptop" });
+/** The Connect step's heading: an h4 inside a Member's step 2 (#1378), an h3 in an Admin's card under Your sessions. */
+const connectHeading = () => screen.queryByRole("heading", { name: "Connect your laptop" });
+/** The first-day path's step card: the one region inside Your first day, named by its step's title. */
+const stepCard = async () => within((await firstDay()).getAllByRole("region")[0]!);
 const userNameField = () => screen.queryByRole("textbox", { name: "Your laptop user name" });
 const yourSessions = () => screen.findByRole("region", { name: "Your sessions" });
 
 describe("the Connect step", () => {
-  it("shows a person with a Laptop profile the install and login commands, with the page's origin and their Team's id, and the /device link", async () => {
+  it("shows a person with a Laptop profile the install and login commands in the path's step 2, with the page's origin and their Team's id, and the /device link", async () => {
     renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE) });
-    const section = await firstDay();
+    await firstDay();
+    // The Connect step sits in step 2's card (#1378), under the card's title.
+    const section = await stepCard();
 
+    expect(section.getByRole("heading", { level: 3 })).toHaveTextContent("Link your laptop");
     expect(
-      await section.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+      await section.findByRole("heading", { name: "Connect your laptop" }),
     ).toBeInTheDocument();
     expect(
       section.getByText(
@@ -96,26 +106,17 @@ describe("the Connect step", () => {
       "href",
       "/device",
     );
-    // It sits after what Warden collects and before where to go next.
-    const headings = section.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual([
-      "What Warden collects about you",
-      "Connect your laptop",
-      "Where to go next",
-    ]);
   });
 
-  it("shows a person with a profile and no link no typed-link form, no How do I find it?, and no Link your laptop heading", async () => {
+  it("shows a person with a profile and no link no typed-link form, no How do I find it?, and no Link your laptop heading but the card's title", async () => {
     renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE) });
     await firstDay();
-    await screen.findByRole("heading", { level: 3, name: "Connect your laptop" });
+    await screen.findByRole("heading", { name: "Connect your laptop" });
 
     expect(userNameField()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Link" })).not.toBeInTheDocument();
     expect(screen.queryByText("How do I find it?")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { level: 3, name: "Link your laptop" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "Link your laptop" })).toHaveLength(1);
   });
 
   it("still shows a person with a profile their typed link and its Unverified line, with no form", async () => {
@@ -176,9 +177,7 @@ describe("a typed link from someone given a profile while Me is open", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Link" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Connect your laptop" })).toBeInTheDocument();
     expect(userNameField()).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(callsTo("/api/me/laptop-profile")).toHaveLength(2);
@@ -209,9 +208,7 @@ describe("a typed link from someone given a profile while Me is open", () => {
     );
 
     reread.resolve(json(200, HAS_PROFILE));
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
-    ).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "Connect your laptop" })).toHaveFocus();
     expect(userNameField()).not.toBeInTheDocument();
   });
 
@@ -340,13 +337,12 @@ describe("an Admin's Connect step, under Your sessions", () => {
     invitations: () => json(200, { invitations: [] }),
     laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     devices: () => json(200, { devices: [] }),
-    saveFirstDayPlace: (body) => json(200, body),
   };
   const firstDayAnswer = (dismissed: boolean) => () =>
     json(200, { dismissed, privacyTier: "details", place: null });
   const VERIFIED = { ...TYPED_LINK, verified: true };
 
-  /** Renders Me as an Admin with the conversation shown or hidden, the profile answer and the link given. */
+  /** Renders Me as an Admin with the first-day path shown or hidden, the profile answer and the link given. */
   async function renderAdmin(dismissed: boolean, profile: object, link: object | null = null) {
     renderMe(
       {
@@ -359,19 +355,19 @@ describe("an Admin's Connect step, under Your sessions", () => {
       "admin",
     );
     await within(await yourSessions()).findByText(/^(No sessions|Connect|Link)/);
-    if (!dismissed) await screen.findByRole("list", { name: "Conversation" });
+    if (!dismissed) await screen.findByRole("list", { name: "Your steps" });
     else await screen.findByRole("button", { name: "Show your first day again" });
   }
   const linkHeading = () => screen.queryByRole("heading", { level: 3, name: "Link your laptop" });
 
-  // The last column: whether the typed link's lines show beside it, only with the conversation hidden, as #945's did.
+  // The last column: whether the typed link's lines show beside it, only with the first day hidden, as #945's did.
   it.each<[string, boolean, object | null, boolean]>([
-    ["the conversation shown, no link", false, null, false],
-    ["the conversation hidden, no link", true, null, false],
-    ["the conversation shown, a verified link", false, VERIFIED, false],
-    ["the conversation hidden, a verified link", true, VERIFIED, false],
-    ["the conversation shown, a typed link", false, TYPED_LINK, false],
-    ["the conversation hidden, a typed link", true, TYPED_LINK, true],
+    ["the first-day path shown, no link", false, null, false],
+    ["the first day hidden, no link", true, null, false],
+    ["the first-day path shown, a verified link", false, VERIFIED, false],
+    ["the first day hidden, a verified link", true, VERIFIED, false],
+    ["the first-day path shown, a typed link", false, TYPED_LINK, false],
+    ["the first day hidden, a typed link", true, TYPED_LINK, true],
   ])(
     "shows an Admin with a profile the Connect step under Your sessions, with %s",
     async (_, dismissed, link, linkedLines) => {
@@ -389,7 +385,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     },
   );
 
-  it("tells an Admin with a profile to connect below while the conversation shows", async () => {
+  it("tells an Admin with a profile to connect below while the first-day path shows", async () => {
     await renderAdmin(false, HAS_PROFILE);
 
     expect(
@@ -416,7 +412,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
       latestReport: null,
     });
 
-    /** Renders Me as an Admin (user_1) with a profile and the conversation shown, the Devices and sessions answers given. */
+    /** Renders Me as an Admin (user_1) with a profile and the first-day path shown, the Devices and sessions answers given. */
     function renderWithDevices(devices: () => Response, mySessions = () => json(200, NOT_LINKED)) {
       renderMe(
         {
@@ -481,7 +477,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     });
   });
 
-  it("shows an Admin without a profile no Connect step and no link card while the conversation shows", async () => {
+  it("shows an Admin without a profile no Connect step and no link card while the first-day path shows", async () => {
     await renderAdmin(false, NO_PROFILE);
 
     expect(connectHeading()).not.toBeInTheDocument();
@@ -489,7 +485,7 @@ describe("an Admin's Connect step, under Your sessions", () => {
     expect(document.querySelector(".admin-link")).toBeNull();
   });
 
-  it("shows an Admin without a profile the typed-link card once the conversation is hidden, with no verified link", async () => {
+  it("shows an Admin without a profile the typed-link card once the first day is hidden, with no verified link", async () => {
     await renderAdmin(true, NO_PROFILE);
 
     expect(linkHeading()).toBeInTheDocument();

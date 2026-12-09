@@ -4,6 +4,7 @@ import {
   assetKey,
   MAX_SCAN_ASSETS,
   type Asset,
+  type CoverageSummaryBody,
   type LinkedInstallationBody,
   type ReadInstallationsBody,
   type RepoAssetBody,
@@ -11,9 +12,10 @@ import {
   type ScanBody,
 } from "@warden/contracts";
 import type { MountRoutes } from "../../app.ts";
+import type { Findings, LastScanCoverage } from "../../findings/index.ts";
 import type { Logger } from "../../log.ts";
 import { startScan, type ScanJobStarter, type Scans } from "../../scans.ts";
-import { DEFAULT_PACK_RULE_IDS } from "./default-pack.ts";
+import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "./default-pack.ts";
 import {
   gitHubAppRoute,
   gitHubLinkRoute,
@@ -41,8 +43,62 @@ function repoAssetBody(repo: RepoAsset): RepoAssetBody {
 }
 
 /**
+ * What the last Guard Scan checked (spec #1275, story 10): its Repos, by ref, being those it covered and those the
+ * queued Scan named, skipped ones too; and each Default Pack Rule the queued Scan named, or it covered on one of them,
+ * or saw a Finding of there, in the Pack's order, with each Repo found, passed or not checked. A pair it covered but
+ * left an Open or Accepted Finding on unseen (in a file it couldn't read) is not checked, never passed. Other Assets
+ * and Rules aren't answered. A pair whose Finding a later Spot run saw is found as the stored data allows (see
+ * `LastScanCoverage.found`): one with a False positive Finding the Scan covered but didn't see reads found too, as
+ * reconcile never marks a False positive Fixed (#1298).
+ */
+function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["last_scan"]> {
+  const onRepo = (pairs: LastScanCoverage["covered"]) =>
+    pairs.filter((pair) => pair.asset.kind === "repo");
+  const covered = onRepo(read.covered);
+  const found = onRepo(read.found);
+  const refs = new Set([
+    ...(read.queued?.assets ?? [])
+      .filter((asset) => asset.kind === "repo")
+      .map((asset) => asset.ref),
+    ...covered.map((pair) => pair.asset.ref),
+  ]);
+  const repos = [...refs].sort().map((ref): Asset => ({ kind: "repo", ref }));
+  const pairKey = (ruleId: string, asset: Asset) => `${ruleId} ${assetKey(asset)}`;
+  const keys = (pairs: LastScanCoverage["covered"]) =>
+    new Set(pairs.map((pair) => pairKey(pair.rule_id, pair.asset)));
+  const coveredKeys = keys(covered);
+  const foundKeys = keys(found);
+  const keptKeys = keys(onRepo(read.kept));
+  const ruleIds = new Set([
+    ...(read.queued?.rules ?? []),
+    ...[...covered, ...found].map((pair) => pair.rule_id),
+  ]);
+  return {
+    id: read.id,
+    started_at: read.started_at,
+    repos,
+    rules: DEFAULT_PACK.filter((rule) => ruleIds.has(rule.ruleId)).map((rule) => {
+      const state = (repo: Asset) => {
+        const key = pairKey(rule.ruleId, repo);
+        if (foundKeys.has(key)) return "found";
+        return coveredKeys.has(key) && !keptKeys.has(key) ? "passed" : "not_checked";
+      };
+      return {
+        rule_id: rule.ruleId,
+        topic: rule.topic,
+        title: rule.title,
+        found: repos.filter((repo) => state(repo) === "found"),
+        passed: repos.filter((repo) => state(repo) === "passed"),
+        not_checked: repos.filter((repo) => state(repo) === "not_checked"),
+      };
+    }),
+  };
+}
+
+/**
  * Guard's routes; linking needs `github`, which comes with the logger its failures are written to. `now` is the clock
- * the kept slug ages by. With `scans` and `startScanJob`, a link starts the first Scan of its repos.
+ * the kept slug ages by. With `scans` and `startScanJob`, a link starts the first Scan of its repos. `findings` answers
+ * what the last Guard Scan checked; without it, that read answers 503.
  */
 export function guardRoutes(
   deps: {
@@ -50,6 +106,7 @@ export function guardRoutes(
     now?: () => number;
     scans?: Scans;
     startScanJob?: ScanJobStarter;
+    findings?: Pick<Findings, "lastScanCoverage">;
   } & GitHubClient,
 ): MountRoutes {
   const { repoAssets, now = Date.now } = deps;
@@ -138,6 +195,18 @@ export function guardRoutes(
           last_scan: last.get(assetKey(repo.asset)) ?? null,
         })),
       } satisfies ReposBody);
+    });
+
+    // Any person in the Team reads what its last Guard Scan checked (spec #1275, story 10): null before its first. With
+    // no `findings` here it answers 503, as "never scanned" would be untrue.
+    app.get("/api/guard/coverage", requireRole("member"), async (c) => {
+      if (deps.findings === undefined) return c.json({ error: "Findings aren't set up here" }, 503);
+      const team = c.get("team");
+      const read = await deps.findings.lastScanCoverage(team, "guard");
+      return c.json({
+        team,
+        last_scan: read === null ? null : lastScanBody(read),
+      } satisfies CoverageSummaryBody);
     });
 
     // Any person in the Team reads which installations are linked, and when (#413), as the write grant is read.

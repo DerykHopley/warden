@@ -8,7 +8,7 @@ import type { Finding, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { FINDING_GONE } from "../src/decisions.ts";
-import { FindingsPage } from "../src/Findings.tsx";
+import { COVERAGE_WAIT_MS, FindingsPage } from "../src/Findings.tsx";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -78,6 +78,23 @@ const current = () =>
   screen.queryAllByRole("button").filter((b) => b.getAttribute("aria-current") === "true");
 /** Waits long enough for an answer the page asked for to be read and rendered, or for a call it made to be seen. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+/**
+ * As `settle`, under fake timeouts: lets the answers already given be read and rendered without moving the fake clock,
+ * by waiting on a few turns of the real event loop (`setImmediate` isn't faked).
+ */
+const answersRead = () =>
+  act(async () => {
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  });
+/** Fakes only the timeouts for the rest of the test, so the reads still answer at once and the test moves the clock. */
+function fakeTimeouts() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+/** A GET /api/guard/coverage that never answers. */
+const coverageNeverAnswers = () => new Promise<Response>(() => {});
 
 describe("the summary line and the top 5", () => {
   it("shows the summary as the page's heading", async () => {
@@ -296,6 +313,228 @@ describe("the Scan now line (#342)", () => {
   );
 });
 
+describe("What Warden checked (spec #1275, story 10)", () => {
+  const SHOP = { kind: "repo", ref: "https://github.com/acme/shop-web" };
+  /** The demo seed's last Guard Scan: one Repo, three Rules, each found there. */
+  const DEMO_SCAN = {
+    id: "scan-1",
+    started_at: "2026-12-08T09:00:00.000Z",
+    repos: [SHOP],
+    rules: [
+      {
+        rule_id: "guard/secret-in-repo",
+        topic: "secrets",
+        title: "A secret is committed to the repo",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+      {
+        rule_id: "guard/blanket-bash-allow",
+        topic: "agent_permissions",
+        title: "A broad Bash allow gets round the agent's deny rules",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+      {
+        rule_id: "guard/agent-can-read-env",
+        topic: "agent_permissions",
+        title: "The agent can read .env files",
+        found: [SHOP],
+        passed: [],
+        not_checked: [],
+      },
+    ],
+  };
+  /** The same Scan, had it found nothing. */
+  const CLEAN_SCAN = {
+    ...DEMO_SCAN,
+    rules: DEMO_SCAN.rules.map((rule) => ({ ...rule, found: [], passed: [SHOP] })),
+  };
+  const coverage =
+    (last_scan: unknown, team = TEAM) =>
+    () =>
+      json(200, { team, last_scan });
+  const block = () => screen.queryByRole("region", { name: "What Warden checked" });
+  /** Waits for `count` GET /api/guard/coverage calls, then for the last answer to be read and rendered. */
+  const coverageAnswered = async (count = 1) => {
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(count), {
+      timeout: 3000,
+    });
+    await settle();
+  };
+  /** The page as it reads with the demo Findings, whatever the block does. */
+  const expectRestOfPage = () => {
+    expect(
+      screen.getByRole("heading", { level: 1, name: "7 open Findings, 2 Critical" }),
+    ).toBeInTheDocument();
+    expect(cards()).toHaveLength(5);
+    expect(rows()).toHaveLength(7);
+  };
+
+  it("asks for the coverage beside the Findings list, and shows the block with the list, never above it later", async () => {
+    const list = deferred<Response>();
+    const late = deferred<Response>();
+    open("/findings", demoFindings, {
+      findings: () => list.promise,
+      guardCoverage: () => late.promise,
+    });
+    // Both reads start at once: the coverage doesn't wait for the list.
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(1));
+    expect(callsTo("/api/findings")).toHaveLength(1);
+
+    // The list answers first: the page keeps loading rather than show Start here, which the block would push down.
+    list.resolve(answer());
+    await settle();
+    expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Start here" })).not.toBeInTheDocument();
+
+    late.resolve(coverage(DEMO_SCAN)());
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+    const summary = screen.getByRole("heading", { level: 1 });
+    const startHere = screen.getByRole("heading", { level: 2, name: "Start here" });
+    expect(summary.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      region.compareDocumentPosition(startHere) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  // The page waits for the coverage read at most COVERAGE_WAIT_MS after the list answers (#1293): only the timeouts are
+  // fake, so the reads' answers still arrive at once, and the wait moves only when the test moves it.
+  describe("a coverage read slower than the wait (#1293)", () => {
+    beforeEach(fakeTimeouts);
+
+    it("shows the summary, Start here and the table, with no block, alert or Retry, once the wait runs out", async () => {
+      open("/findings", demoFindings, { guardCoverage: coverageNeverAnswers });
+      await answersRead();
+      expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+
+      expectRestOfPage();
+      expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
+      expect(block()).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    });
+
+    it("shows no block for an answer that comes after the wait, so Start here stays where it was", async () => {
+      const late = deferred<Response>();
+      open("/findings", demoFindings, { guardCoverage: () => late.promise });
+      await answersRead();
+      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+      const startHere = screen.getByRole("heading", { level: 2, name: "Start here" });
+
+      late.resolve(coverage(DEMO_SCAN)());
+      await answersRead();
+
+      expect(block()).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Start here" })).toBe(startHere);
+      expectRestOfPage();
+    });
+  });
+
+  it("shows no block before the first Guard Scan, and the summary, Start here and the table still show", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(null) });
+    await screen.findByRole("table");
+    await coverageAnswered();
+
+    expect(block()).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Last Scan:/)).not.toBeInTheDocument();
+    expectRestOfPage();
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => json(500, { error: "Internal Server Error" })],
+    ["a body that doesn't parse", () => json(200, { team: TEAM, last_scan: { id: "scan-1" } })],
+  ])(
+    "shows no block when the coverage read answers %s, and the rest of the page is unchanged",
+    async (_, guardCoverage) => {
+      open("/findings", demoFindings, { guardCoverage });
+      await screen.findByRole("table");
+      await coverageAnswered();
+
+      expect(block()).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expectRestOfPage();
+    },
+  );
+
+  it("shows no block for an answer about another Team", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(DEMO_SCAN, "org_b") });
+    await screen.findByRole("table");
+    // Asked again three times, as every read on the page is, then counted as not answering.
+    await coverageAnswered(4);
+
+    expect(block()).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expectRestOfPage();
+  });
+
+  it("ends the session when the coverage read answers 401", async () => {
+    const { onSessionEnded } = open("/findings", demoFindings, {
+      guardCoverage: () => json(401, { error: "Unauthorized" }),
+    });
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows a Team with no Findings, whose last Guard Scan found nothing, the block with 0 found something", async () => {
+    open("/findings", [], {
+      guardCoverage: coverage(CLEAN_SCAN),
+      repos: () => json(200, { repos: [] }),
+    });
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+
+    expect(
+      within(region).getByText(
+        "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 3 passed, 0 found something.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No Findings yet: they appear after the first Scan or Spot run."),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the Rules by topic with Show the Rules by topic, which becomes Hide the Rules, aria-expanded following it", async () => {
+    open("/findings", demoFindings, { guardCoverage: coverage(DEMO_SCAN) });
+    const region = await screen.findByRole("region", { name: "What Warden checked" });
+    const toggle = within(region).getByRole("button", { name: "Show the Rules by topic" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveClass("secondary");
+    expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAccessibleName("Hide the Rules");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(region)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["Secrets", "Agent permissions"]);
+    const secrets = within(region).getByRole("list", { name: "Secrets" });
+    expect(
+      within(secrets)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["A secret is committed to the repo: found on https://github.com/acme/shop-web"]);
+    expect(
+      within(within(region).getByRole("list", { name: "Agent permissions" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(2);
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAccessibleName("Show the Rules by topic");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(region).queryByRole("list")).not.toBeInTheDocument();
+  });
+});
+
 describe("the Level line", () => {
   it("reads Level: Quick · see the journey above the summary line, from /api/me's answer, with no call of its own", async () => {
     open();
@@ -503,6 +742,23 @@ describe("a link that names a Finding", () => {
     await screen.findByRole("table");
 
     expect(panel.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("with the coverage read never answering, selects its row and opens the panel once the wait runs out (#1293)", async () => {
+    fakeTimeouts();
+    const { panel } = open(`/findings?finding=${ID.lodash}`, demoFindings, {
+      guardCoverage: coverageNeverAnswers,
+    });
+    await answersRead();
+    await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+
+    expect(current()).toEqual([
+      cardOf("lodash 4.17.20 has a known vulnerability"),
+      rowButton("lodash 4.17.20"),
+    ]);
+    expect(rowButton("lodash 4.17.20").closest("tr")).toHaveClass("selected");
+    expect(panel.open).toHaveBeenCalledTimes(1);
+    expect(address()).toBe(`/findings?finding=${ID.lodash}`);
   });
 
   it("doesn't open it for a page load that names no Finding", async () => {
@@ -967,6 +1223,19 @@ describe("waiting and refusals", () => {
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("table")).toBeInTheDocument();
+  });
+
+  it("says the server isn't answering, with Retry, without waiting for a coverage read that never answers (#1293)", async () => {
+    fakeTimeouts();
+    open("/findings", demoFindings, {
+      findings: () => json(500, { error: "Internal Server Error" }),
+      guardCoverage: coverageNeverAnswers,
+    });
+    await answersRead();
+
+    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
   });
 
   it("counts a body that doesn't parse as not answering", async () => {

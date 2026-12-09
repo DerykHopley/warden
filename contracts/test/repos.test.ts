@@ -26,6 +26,7 @@ const scan = {
   queued_at: "2026-11-25T09:00:01.000Z",
   started_at: null,
   ended_at: null,
+  progress: { current: null, done: [] },
 } as const;
 
 describe("LinkedInstallationBody", () => {

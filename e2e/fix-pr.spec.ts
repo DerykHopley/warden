@@ -1,10 +1,12 @@
 // Story 6 (#224): a Member opens a Fix PR from an Open Guard Finding's detail card, through the real server's route
 // and the write app's calls, which reach the GitHub fake (`fake-github.ts`) and never GitHub. In Dahlia, whose one
-// Repo Asset holds a write grant and an Open `guard/agent-can-read-env` Finding (the global setup's
-// `seedDahliaFixPr`). The fake logs each call it answers (`E2E_FAKE_GITHUB_LOG`), which these tests read.
+// Repo Asset holds a write grant and two fixable Open Findings, `guard/agent-can-read-env` and
+// `guard/blanket-bash-allow` (the global setup's `seedDahliaFixPr`). The fake logs each call it answers
+// (`E2E_FAKE_GITHUB_LOG`), which these tests read.
 //
 // Serial, in one worker: story 6's test opens the file's one Fix PR first, and the look checks after it read that PR,
-// never opening a second.
+// never opening a second. Story 11 accepts and reopens the other Finding alone: Ask Warden's story 3, in another
+// worker, reads the first while this file runs, and must find it Open.
 import { readFileSync } from "node:fs";
 import { FindingsBody, type Finding } from "@warden/contracts";
 import type { Locator, Page } from "@playwright/test";
@@ -16,6 +18,7 @@ import {
   DAHLIA,
   DAHLIA_REPO,
   DAHLIA_REPO_FULL_NAME,
+  DOROTHY,
   expect,
   signInEachTest,
   SIGNS_IN_ITSELF,
@@ -24,18 +27,27 @@ import {
 
 test.describe.configure({ mode: "serial" });
 
-let read: Promise<Finding> | undefined;
+const read = new Map<string, Promise<Finding>>();
 /** Dahlia's Open `guard/agent-can-read-env` Finding, read through the API as its Admin once a worker. */
-const dahliaFinding = () => (read ??= readDahliaFinding());
+const dahliaFinding = () => dahliaFindingUnder("guard/agent-can-read-env");
+/** Dahlia's Open `guard/blanket-bash-allow` Finding, story 11's alone (#1326). */
+const storyElevenFinding = () => dahliaFindingUnder("guard/blanket-bash-allow");
 
-async function readDahliaFinding(): Promise<Finding> {
+function dahliaFindingUnder(ruleId: string): Promise<Finding> {
+  let finding = read.get(ruleId);
+  if (finding === undefined) {
+    finding = readDahliaFinding(ruleId);
+    read.set(ruleId, finding);
+  }
+  return finding;
+}
+
+async function readDahliaFinding(ruleId: string): Promise<Finding> {
   const { origin, headers } = await asAdmin(DAHLIA);
   const res = await fetch(`${origin}/api/findings`, { headers });
   if (!res.ok) throw new Error(`listing Dahlia's Findings: ${res.status} ${await res.text()}`);
-  const finding = FindingsBody.parse(await res.json()).findings.find(
-    (f) => f.rule_id === "guard/agent-can-read-env",
-  );
-  if (finding === undefined) throw new Error("Dahlia has no agent-can-read-env Finding");
+  const finding = FindingsBody.parse(await res.json()).findings.find((f) => f.rule_id === ruleId);
+  if (finding === undefined) throw new Error(`Dahlia has no ${ruleId} Finding`);
   return finding;
 }
 
@@ -55,9 +67,12 @@ const isOnDahliasRepo = (call: Logged) =>
   call.path.startsWith(repoPath("")) ||
   call.path.split("?")[0] === `/repositories/${DAHLIA_REPO.githubId}`;
 
-/** Opens Dahlia's Finding's detail card from its Start here card on Findings, and answers its Fix PR section. */
-async function openFixPrSection(page: Page): Promise<Locator> {
-  const { id } = await dahliaFinding();
+/**
+ * Opens Dahlia's Finding's detail card (story 6's, unless `finding` names another) from its Start here card on
+ * Findings, and answers its Fix PR section.
+ */
+async function openFixPrSection(page: Page, finding = dahliaFinding()): Promise<Locator> {
+  const { id } = await finding;
   await page.goto("/findings");
   await page.locator(`.finding-card[data-finding="${id}"]`).click();
   return page.locator(".detail-card").getByRole("region", { name: "Fix PR" });
@@ -179,6 +194,43 @@ test("a Member opens a Fix PR from the Finding's detail card, and a second click
   await expect(reloaded.locator(".fix-pr-opened")).toContainText("Opened by you");
 });
 
+// Story 11 (#1326): a card with no "Open a Fix PR" says why. On Dahlia's other fixable Finding, never story 6's, which
+// Ask Warden's story 3 reads in another worker and needs Open; it's left Open too. Dorothy, Dahlia's Admin, can accept
+// and reopen.
+test(
+  "an Admin accepts the fixable Finding and its card says to reopen it, with no button; after Reopen, Open a Fix PR shows again (story 11)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(DOROTHY, DAHLIA);
+    const fixPr = await openFixPrSection(page, storyElevenFinding());
+    const card = page.locator(".detail-card");
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toBeVisible();
+
+    await card.getByRole("button", { name: "Accept" }).click();
+    const accept = card.getByRole("form", { name: "Accept" });
+    await accept
+      .getByRole("textbox", { name: "Why accept this risk?" })
+      .fill("Story 11: the card says why there's no Fix PR");
+    await accept.getByLabel("Reopens on").fill("2099-01-15");
+    await accept.getByRole("button", { name: "Accept" }).click();
+    await expect(card.locator(".detail-status")).toContainText("Accepted");
+
+    await expect(fixPr.getByText("Reopen it to get a Fix PR.")).toBeVisible();
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
+
+    await card.getByRole("button", { name: "Reopen" }).click();
+    const reopen = card.getByRole("form", { name: "Reopen" });
+    await reopen
+      .getByRole("textbox", { name: "Reason" })
+      .fill("Story 11: open the Fix PR after all");
+    await reopen.getByRole("button", { name: "Reopen" }).click();
+    await expect(card.locator(".detail-status")).toContainText("Open");
+
+    await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toBeVisible();
+    await expect(fixPr.getByText("Reopen it to get a Fix PR.")).toHaveCount(0);
+  },
+);
+
 // #585: at 1024px, Enter on "Open a Fix PR" keeps focus on the busy button while the POST waits (a disabled one would
 // drop it to <body>, which jsdom doesn't show), and a second Enter sends nothing. After story 6 the PR is open, so the
 // held POST, let through once looked at, answers "still open" and writes nothing.
@@ -256,6 +308,26 @@ for (const width of WIDTHS) {
     await expectTargets(targets);
     await expectRings(page, targets);
   });
+
+  // Dahlia holds a write grant, so the grants' read answers none here: the Admin's card then links to Setup (#1326).
+  test(
+    `at ${width}px, with no write grant, the Admin's link to Setup is a 44px target with a focus ring, and nothing scrolls sideways`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(DOROTHY, DAHLIA);
+      await page.setViewportSize({ width, height: 900 });
+      await page.route("**/api/github/write-grant", (route) =>
+        route.fulfill({ status: 200, json: { installations: [] } }),
+      );
+      const fixPr = await openFixPrSection(page);
+      const link = fixPr.getByRole("link", { name: "Let Warden open Fix PRs on Setup" });
+      await expect(link).toHaveAttribute("href", "/setup#setup-write");
+      await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
+      await expectNoSidewaysScroll(page);
+      await expectTargets([link]);
+      await expectRings(page, [link]);
+    },
+  );
 }
 
 test("with reduced motion, the detail card holding the Fix PR appears without moving", async ({

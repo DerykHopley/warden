@@ -17,6 +17,7 @@ const queuedScan: ScanBody = {
   queued_at: "2026-11-25T09:00:00.000Z",
   started_at: null,
   ended_at: null,
+  progress: { current: null, done: [] },
 };
 
 const START_FAILED = "The Scan Job couldn't be started; marking the Scan failed";
@@ -39,6 +40,7 @@ describe("startScan", () => {
         get: async () => undefined,
         lastFor: async () => new Map(),
         move,
+        recordProgress: async () => undefined,
       };
 
       const outcome = await startScan(

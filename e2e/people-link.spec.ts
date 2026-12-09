@@ -58,17 +58,19 @@ test("an Admin clears a person's laptop link on People, and their Me asks for th
   await expect(lois.getByText(/^Laptop linked on /)).toHaveCount(0);
   await expect(clear).toHaveCount(0);
 
-  // Lois's own Me, in a browser of her own: the link step is back.
+  // Lois's own Me, in a browser of her own: her first-day path's step 2 is no longer done, and its link form is back.
   const context = await browser.newContext();
   try {
     const hers = await context.newPage();
     await signInOn(hers, baseURL!, LOIS, JUNIPER);
     await hers.goto("/me");
-    await expect(
-      hers
-        .getByRole("region", { name: "Your first day" })
-        .getByRole("textbox", { name: "Your laptop user name" }),
-    ).toBeVisible();
+    const firstDay = hers.getByRole("region", { name: "Your first day" });
+    const stepTwo = firstDay
+      .getByRole("list", { name: "Your steps" })
+      .getByRole("button", { name: /^Link your laptop/ });
+    await expect(stepTwo).toHaveText("Link your laptop (optional)");
+    await stepTwo.click();
+    await expect(firstDay.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
   } finally {
     await context.close();
   }

@@ -219,8 +219,15 @@ const appDeps: AppDeps = {
   moduleRoutes: [
     guardRoutes(
       config.github
-        ? { repoAssets, scans, startScanJob, github: createGitHub(config.github), logger }
-        : { repoAssets, scans, startScanJob },
+        ? {
+            repoAssets,
+            scans,
+            startScanJob,
+            findings,
+            github: createGitHub(config.github),
+            logger,
+          }
+        : { repoAssets, scans, startScanJob, findings },
     ),
     // The write grant, through the write app's own client when its settings are set; without them, both Admin routes
     // (the write app's Connect step and linking) answer 503, and the grant is still read.

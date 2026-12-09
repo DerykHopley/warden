@@ -137,7 +137,7 @@ describe("readFixPrInTeam", () => {
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: () => json(200, { installations: [GRANT] }),
     });
-    expect(await readFixPrInTeam(freshTokens, TEAM, ID, "open")).toEqual({
+    expect(await readFixPrInTeam(freshTokens, TEAM, ID, "open", "repo")).toEqual({
       kind: "read",
       fixable: true,
       fixPr: null,
@@ -154,7 +154,9 @@ describe("readFixPrInTeam", () => {
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: () => json(200, { installations: [] }),
     });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toMatchObject({ granted: false });
+    expect(await readFixPrInTeam(getToken, TEAM, ID, "open", "repo")).toMatchObject({
+      granted: false,
+    });
   });
 
   it.each<[string, Finding["status"], boolean]>([
@@ -162,7 +164,7 @@ describe("readFixPrInTeam", () => {
     ["a fixable Finding that isn't Open", "accepted", true],
   ])("on %s, asks no write grant", async (_, status, fixable) => {
     serve({ me: meIn(TEAM, "member"), fixPr: () => json(200, { fixable, fix_pr: FIX_PR }) });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, status)).toEqual({
+    expect(await readFixPrInTeam(getToken, TEAM, ID, status, "repo")).toEqual({
       kind: "read",
       fixable,
       fixPr: FIX_PR,
@@ -170,6 +172,20 @@ describe("readFixPrInTeam", () => {
     });
     expect(callsTo("/api/github/write-grant")).toHaveLength(0);
   });
+
+  it.each<Finding["asset"]["kind"]>(["device", "agent_session"])(
+    "on a fixable Open Finding whose Asset is a %s, asks no write grant: only a Repo gets a Fix PR",
+    async (assetKind) => {
+      serve({ me: meIn(TEAM, "member"), fixPr: () => json(200, { fixable: true, fix_pr: null }) });
+      expect(await readFixPrInTeam(getToken, TEAM, ID, "open", assetKind)).toEqual({
+        kind: "read",
+        fixable: true,
+        fixPr: null,
+        granted: null,
+      });
+      expect(callsTo("/api/github/write-grant")).toHaveLength(0);
+    },
+  );
 
   it.each<[string, () => Response]>([
     ["a 403", () => json(403, { error: "no Team" })],
@@ -181,12 +197,16 @@ describe("readFixPrInTeam", () => {
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: answer,
     });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toEqual({ kind: "not-answering" });
+    expect(await readFixPrInTeam(getToken, TEAM, ID, "open", "repo")).toEqual({
+      kind: "not-answering",
+    });
   });
 
   it("reads the Fix PR read's 404 as not found, and asks no write grant", async () => {
     serve({ me: meIn(TEAM, "member"), fixPr: () => json(404, { error: "No such Finding" }) });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toEqual({ kind: "not-found" });
+    expect(await readFixPrInTeam(getToken, TEAM, ID, "open", "repo")).toEqual({
+      kind: "not-found",
+    });
     expect(callsTo("/api/github/write-grant")).toHaveLength(0);
   });
 
@@ -194,7 +214,7 @@ describe("readFixPrInTeam", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       serve({ me: meIn("org_left", "member"), fixPr: () => json(404, {}) });
-      const answer = readFixPrInTeam(getToken, TEAM, ID, "open");
+      const answer = readFixPrInTeam(getToken, TEAM, ID, "open", "repo");
       await vi.runAllTimersAsync();
       expect(await answer).toEqual({ kind: "not-answering" });
       expect(callsTo(FIX_PR_PATH)).toHaveLength(0);
@@ -205,12 +225,14 @@ describe("readFixPrInTeam", () => {
 
   it("reads /api/me's 429 as too many sign-in attempts, and its 409 as not answering", async () => {
     serve({ me: () => json(429, {}, { "Retry-After": "30" }) });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toEqual({
+    expect(await readFixPrInTeam(getToken, TEAM, ID, "open", "repo")).toEqual({
       kind: "too-many-attempts",
       retryAfter: 30,
     });
     serve({ me: () => json(409, { error: "not opened" }) });
-    expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toEqual({ kind: "not-answering" });
+    expect(await readFixPrInTeam(getToken, TEAM, ID, "open", "repo")).toEqual({
+      kind: "not-answering",
+    });
     expect(callsTo(FIX_PR_PATH)).toHaveLength(0);
   });
 });

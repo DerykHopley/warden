@@ -25,9 +25,7 @@ export type Routes = {
   firstDay?: () => Answer;
   /** PUT /api/me/first-day, with the parsed body. */
   setFirstDay?: (body: unknown) => Answer;
-  /** PUT /api/me/first-day/place, with the parsed body: an Admin's place in their first day (#945). */
-  saveFirstDayPlace?: (body: unknown) => Answer;
-  /** GET /api/me/first-day/start: whether the Team has a Product and a Scan ran, for the header (#945). */
+  /** GET /api/me/first-day/start: each check every Role's first day needs (`FirstDayStartBody`, #945, #1336). */
   firstDayStart?: () => Answer;
   /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
   pseudonymLink?: () => Answer;
@@ -47,6 +45,8 @@ export type Routes = {
   overview?: () => Answer;
   githubApp?: () => Answer;
   repos?: () => Answer;
+  /** GET /api/guard/coverage: what the Team's last Guard Scan checked (spec #1275, story 10). */
+  guardCoverage?: () => Answer;
   /** GET /api/github/installations: the Team's linked read-only installations (#413). */
   installations?: () => Answer;
   /** POST /api/github/installations, with the parsed body. */
@@ -154,9 +154,6 @@ export function serve(routes: Routes) {
     if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {
       return routes.setFirstDay(sentBody(init));
     }
-    if (url === "/api/me/first-day/place" && method === "PUT" && routes.saveFirstDayPlace) {
-      return routes.saveFirstDayPlace(sentBody(init));
-    }
     if (url === "/api/me/first-day/start" && method === "GET" && routes.firstDayStart) {
       return routes.firstDayStart();
     }
@@ -186,6 +183,9 @@ export function serve(routes: Routes) {
       return routes.githubApp();
     }
     if (url === "/api/repos" && method === "GET" && routes.repos) return routes.repos();
+    if (url === "/api/guard/coverage" && method === "GET" && routes.guardCoverage) {
+      return routes.guardCoverage();
+    }
     if (url === "/api/github/installations" && method === "GET" && routes.installations) {
       return routes.installations();
     }

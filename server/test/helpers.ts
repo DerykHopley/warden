@@ -692,7 +692,6 @@ const noMembers: Members = {
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
-  setFirstDayPlace: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,
@@ -705,6 +704,7 @@ const noFindings: Findings = {
   listByRules: noDatabase,
   coverageSince: noDatabase,
   lastSpotRunAt: noDatabase,
+  lastScanCoverage: noDatabase,
   history: noDatabase,
   overview: noDatabase,
   accept: noDatabase,
@@ -727,6 +727,7 @@ const noScans: Scans = {
   get: noDatabase,
   lastFor: noDatabase,
   move: noDatabase,
+  recordProgress: noDatabase,
 };
 
 /** Vouch's answer for a Team with no Catalogue on. */
@@ -762,6 +763,24 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   });
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
+
+/** The `created_team` Role history row `writeCreatedTeam` writes for the Team's Admin, first in its history. */
+export const createdRow = (user_id: string) => ({
+  user_id,
+  role_before: null,
+  role_after: "admin" as const,
+  change: "created_team" as const,
+  actor_id: user_id,
+});
+
+/** The `joined` Role history row a person's first visit writes, with the Role they joined as and by whose hand. */
+export const joinedRow = (user_id: string, role_after: Role, actor_id: string) => ({
+  user_id,
+  role_before: null,
+  role_after,
+  change: "joined" as const,
+  actor_id,
+});
 
 /** The `left` Role history row a People read writes for someone who left the Clerk Organization, as a test reads it. */
 export const leftRow = (user_id: string, role_before: Role) => ({

@@ -467,7 +467,7 @@ for (const { path, ready } of SETUP_PAGES) {
           route.fulfill({
             json: {
               repos: [
-                listedRepo(`acme/${"long-repo-name".repeat(6)}`, started ? "running" : "failed"),
+                listedRepo(LONG_REPO, started ? "running" : "failed"),
                 listedRepo("acme/web", null),
               ],
             },
@@ -514,21 +514,31 @@ for (const { path, ready } of SETUP_PAGES) {
         await expectRings(page, targets);
 
         if (path === "/setup") {
-          // The refusal line, and the button beside "A Scan is under way.", at this width too. Their words and the
-          // button's state are Setup.test.tsx's.
+          // The refusal line, and the Scan progress panel under the button (spec #1275, story 8) with the long ref
+          // being read, at this width too. Their words and the button's state are Setup.test.tsx's.
           const scanNow = page.getByRole("button", { name: "Scan now" });
           await scanNow.click();
           await expect(page.getByRole("alert")).toBeVisible();
-          await expect(page.getByText("A Scan is under way.")).toBeVisible();
+          await expect(page.getByRole("status")).toHaveText(`Checking ${LONG_REF} · 1 of 1 Repo`);
+          await expect(page.getByRole("progressbar", { name: "Scan progress" })).toBeVisible();
+          await expect(page.getByText("A Scan is under way.")).toHaveCount(0);
           await expectNoSidewaysScroll(page);
           await expectTargets([scanNow]);
+          await expectRings(page, [scanNow]);
         }
       },
     );
   }
 }
 
-/** One of `GET /api/repos`'s repos, with its last Scan in `state` (null: never scanned). */
+/** Setup's repo with a ref long enough to wrap, and its ref. */
+const LONG_REPO = `acme/${"long-repo-name".repeat(6)}`;
+const LONG_REF = `https://github.com/${LONG_REPO}`;
+
+/**
+ * One of `GET /api/repos`'s repos, with its last Scan in `state` (null: never scanned). A running Scan is reading it, so
+ * the Scan progress panel names it (spec #1275, story 8).
+ */
 function listedRepo(name: string, state: "running" | "failed" | null) {
   const ref = `https://github.com/${name}`;
   return {
@@ -547,6 +557,10 @@ function listedRepo(name: string, state: "running" | "failed" | null) {
             queued_at: "2026-11-25T09:00:00.000Z",
             started_at: "2026-11-25T09:00:20.000Z",
             ended_at: state === "failed" ? "2026-11-25T09:14:00.000Z" : null,
+            progress: {
+              current: state === "running" ? { kind: "repo", ref } : null,
+              done: [],
+            },
           },
   };
 }

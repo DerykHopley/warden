@@ -98,7 +98,8 @@ export const ANNIE: Person = {
 
 /**
  * A fourth Team for story 6's Fix PR (e2e/fix-pr.spec.ts), apart from the other three so its write grant and Fix PR
- * change none of their Setup or Findings tests: one Repo Asset, `DAHLIA_REPO`, a write grant, and one Open Finding.
+ * change none of their Setup or Findings tests: one Repo Asset, `DAHLIA_REPO`, a write grant, and two Open Findings
+ * (story 6's, and the one story 11 accepts and reopens, #1326).
  */
 export const DAHLIA = {
   id: "org_e2e_dahlia",
@@ -147,15 +148,27 @@ export const JOAN: Person = {
 };
 
 /**
+ * Fir's Lead, opened by the global setup as a Member and made a Lead by Frances, her first day still showing: her Me is
+ * a Lead's first-day path in a Team with a Scan (e2e/me.spec.ts, spec #1275 story 3). She reads Me only.
+ */
+export const GRETE: Person = {
+  userId: "user_e2e_grete",
+  firstName: "Grete",
+  lastName: "Hermann",
+  email: "grete@fir.test",
+};
+
+/**
  * A sixth Team for spec #341's Control card (e2e/control-card.spec.ts): one Repo Asset, `FIR_REPO`, and a Guard Scan
  * of it under both of 1.3.3's Rules with one Open `guard/unapproved-ai-tool` Finding, so 1.3.3 is Partly evidenced.
- * Its review and its Finding's False positive can't be undone, so no other spec reads Fir.
+ * Its review and its Finding's False positive can't be undone, so no other spec reads Fir's Controls or Findings;
+ * e2e/me.spec.ts reads its Lead's Me.
  */
 export const FIR = {
   id: "org_e2e_fir",
   name: "Fir",
   admin: FRANCES,
-  people: [FRANCES, JOAN],
+  people: [FRANCES, JOAN, GRETE],
 };
 
 export const BARBARA: Person = {

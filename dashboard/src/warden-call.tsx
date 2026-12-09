@@ -19,6 +19,11 @@ export type WardenCall<T> = {
   refresh: () => void;
   /** Ask again from scratch: the page shows loading until the new answer. */
   retry: () => void;
+  /**
+   * How many answers `call` has given, each counted, however alike: a page that asks again (`refresh`) knows its answer
+   * came when this moves on, even when it says what the last one did (two refusals in a row, #1395).
+   */
+  answers: number;
 };
 
 /**
@@ -32,6 +37,7 @@ export function useWardenCall<T extends { kind: string }>(
 ): WardenCall<T> {
   const [result, setResult] = useState<T | "loading">("loading");
   const [attempt, setAttempt] = useState(0);
+  const [answers, setAnswers] = useState(0);
   const [askedBy, setAskedBy] = useState(() => call);
   if (askedBy !== call) {
     setAskedBy(() => call);
@@ -43,6 +49,7 @@ export function useWardenCall<T extends { kind: string }>(
     void call(asking.signal).then((answer) => {
       if (asking.signal.aborted) return;
       setResult(answer);
+      setAnswers((n) => n + 1);
       if (answer.kind === "session-ended") onSessionEnded();
     });
     return () => asking.abort();
@@ -53,7 +60,7 @@ export function useWardenCall<T extends { kind: string }>(
     setResult("loading");
     refresh();
   }, [refresh]);
-  return { result, setResult, refresh, retry };
+  return { result, setResult, refresh, retry, answers };
 }
 
 /**

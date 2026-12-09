@@ -82,7 +82,7 @@ async function create(page: Page, name: string) {
   await button.click();
 }
 
-/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day at its first question. */
+/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first-day path at step 1 (#1358). */
 async function expectMeOf(page: Page, baseURL: string, teamName: string) {
   await expect(page).toHaveURL(new URL("/me", baseURL).href);
   const banner = page.getByRole("banner");
@@ -91,32 +91,72 @@ async function expectMeOf(page: Page, baseURL: string, teamName: string) {
   await expectFirstDayStart(page);
 }
 
-/** Warden's conversation in the first day, at its first question, its answers as tiles. */
-async function expectFirstDayStart(page: Page) {
-  const conversation = page.getByRole("list", { name: "Conversation" });
-  await expect(conversation.getByText("Do you build with AI coding agents?")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText([
-    "Yes",
-    "Not now",
-  ]);
+/** An Admin's first-day path on Me (#1358): the section, its column of steps, and the card of the step it shows. */
+function firstDayPath(page: Page) {
+  const firstDay = page.getByRole("region", { name: "Your first day" });
+  return {
+    firstDay,
+    column: firstDay.getByRole("list", { name: "Your steps" }),
+    // The card is the one section inside the first day's, named by its step's title.
+    card: firstDay.getByRole("region"),
+  };
 }
 
-/**
- * The PUT that saves the conversation at `step`: the conversation's links load a new page, so a test waits for it before one. Saves
- * go one after another, so the step is matched: an earlier answer's save can still be on its way.
- */
-const placeSaved = (page: Page, step: string) =>
-  page.waitForResponse((res) => {
-    const req = res.request();
-    if (new URL(res.url()).pathname !== "/api/me/first-day/place") return false;
-    if (req.method() !== "PUT") return false;
-    const { place } = req.postDataJSON() as { place: { at: { at: string; step?: string } } };
-    return place.at.at === "step" && place.at.step === step;
-  });
+/** A new Team's path at step 1 (#1358): the four steps in order, and step 1's card with its trust box. */
+async function expectFirstDayStart(page: Page) {
+  const { column, card } = firstDayPath(page);
+  await expect(column.getByRole("button")).toHaveText([
+    "Connect GitHub",
+    "Choose Repos",
+    "Run your first Scan",
+    "Invite your Team",
+  ]);
+  await expect(column.getByRole("button", { name: "Connect GitHub" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await expect(card).toHaveAccessibleName("Connect GitHub");
+  await expect(card.getByText("Step 1 of 4", { exact: true })).toBeVisible();
+  await expect(
+    card.getByText(
+      "Install Warden's GitHub app on your Organization. Warden only reads: it never changes your code.",
+    ),
+  ).toBeVisible();
+  await expect(card.getByText("What you'll get: Warden can see your Repos.")).toBeVisible();
+  await expect(card.getByRole("link", { name: "Connect GitHub on Setup" })).toHaveAttribute(
+    "href",
+    "/setup#setup-github",
+  );
+  // Story 2's trust box, always shown on step 1, and no "What does this mean?" there.
+  await expect(card.getByRole("term")).toHaveText([
+    "Warden can:",
+    "Warden can't:",
+    "It keeps:",
+    "You choose:",
+  ]);
+  await expect(card.getByRole("definition")).toHaveText([
+    "read your Repos' code to check it.",
+    "change your code, or see issues, pull requests, settings or your Organization's members.",
+    "no copy of your code. A Finding keeps only the file, the line and a masked snippet, never a secret's value.",
+    'which Repos it sees: on GitHub, pick "Only select repositories". Uninstall it any time on GitHub, and access ends at once.',
+  ]);
+  await expect(
+    card.getByText(
+      "You need to be an owner of your GitHub Organization. If you're not, GitHub asks an owner to approve it, and this step shows done once they have.",
+    ),
+  ).toBeVisible();
+  await expect(card.getByText("What does this mean?")).toHaveCount(0);
+}
+
+/** Ask Warden on the page: its closed button, or its open panel. */
+const askWarden = (page: Page) =>
+  page
+    .getByRole("button", { name: "Ask Warden", exact: true })
+    .or(page.getByRole("complementary", { name: "Ask Warden" }));
 
 test.describe("Name your Team (spec #845)", () => {
   test(
-    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the conversation as Admin, then creates a second from New Team",
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the first-day path as Admin, then creates a second from New Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(RUTH.userId).length;
@@ -131,6 +171,19 @@ test.describe("Name your Team (spec #845)", () => {
       const creates = createsBy(RUTH.userId).slice(createsBefore);
       expect(creates).toHaveLength(1);
       expect(creates[0]!.body).toMatchObject({ name: first, created_by: RUTH.userId });
+
+      // Spec #1275's story 3 (#1358): step 3's "What does this mean?" starts closed and opens to the facts behind it.
+      const { column, card } = firstDayPath(page);
+      await column.getByRole("button", { name: "Run your first Scan" }).click();
+      await expect(card).toHaveAccessibleName("Run your first Scan");
+      const means = card.locator("details");
+      await expect(means).not.toHaveAttribute("open");
+      await means.getByText("What does this mean?").click();
+      await expect(
+        means.getByText(
+          "Warden checks with rules, not an AI model. It changes nothing in your Repos. Only your Team sees the Findings.",
+        ),
+      ).toBeVisible();
 
       // Story 10: in a Team now, she follows New Team from the header and creates another.
       await page.getByRole("banner").getByRole("link", { name: "New Team" }).click();
@@ -199,107 +252,126 @@ test.describe("Name your Team (spec #845)", () => {
       await expectMeOf(page, baseURL!, "Ruth's first-day Team");
       const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
       const links = pages.getByRole("link");
-      // A new Team has no Product and no Scan yet.
-      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      // A new Team's path is at step 1, Connect GitHub on Setup (spec #1275, story 5).
+      await expect(links).toHaveText(["Setup", "Me"]);
 
-      // The conversation's answers and its quiet other ways: each a target, each ringed.
-      const firstDay = page.getByRole("region", { name: "Your first day" });
-      const answers = firstDay
-        .getByRole("group", { name: "Your answer" })
-        .getByRole("button")
-        .or(firstDay.getByRole("group", { name: "Or" }).getByRole("button"));
-      await expect(answers).toHaveCount(5);
-      await expectTargets(await answers.all());
-      await expectRings(page, await answers.all());
-      for (const width of [390, 1024, 1600]) {
-        await page.setViewportSize({ width, height: 900 });
-        expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
-      }
-
-      await firstDay.getByRole("button", { name: "Hide this" }).click();
+      // Spec #1275's story 6 (#1358): show every page hides the path, focus on Show your first day again.
+      const { firstDay } = firstDayPath(page);
+      await firstDay.getByRole("button", { name: "I know my way around: show every page" }).click();
+      const showAgain = page.getByRole("button", { name: "Show your first day again" });
+      await expect(showAgain).toBeFocused();
+      await expect(firstDay).toHaveCount(0);
       await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
       await page.reload();
+      await expect(showAgain).toBeVisible();
+      await expect(firstDay).toHaveCount(0);
       await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
 
-      await page.getByRole("button", { name: "Show your first day again" }).click();
-      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      await showAgain.click();
+      await expect(links).toHaveText(["Setup", "Me"]);
       await expectFirstDayStart(page);
+      await expect(page.getByRole("heading", { level: 2, name: "Your first day" })).toBeFocused();
     },
   );
 
   // Ruth's fourth Team in this file, under the 5 tries an hour the Team creation limit allows one person.
   test(
-    "#945: an Admin answers the conversation, takes a step's page, comes back, and the conversation carries on where she was",
+    "spec #1275 story 7 (#1358): an Admin walks the first-day path with Next, Previous and the column, sends nothing, and a reload opens at the current step",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       await signInWithNoTeamOn(page, baseURL!, RUTH);
       await page.goto("/");
       await create(page, "Ruth's first-day Team");
       await expectMeOf(page, baseURL!, "Ruth's first-day Team");
-      // The conversation is a chat of its own: no Ask Warden panel beside it.
-      await expect(page.getByRole("button", { name: "Ask Warden" })).toHaveCount(0);
+      // Looking at a step is never stored: nothing but reads of the first day.
+      const sent: string[] = [];
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname === "/api/me/first-day" && request.method() !== "GET") {
+          sent.push(`${request.method()} ${pathname}`);
+        }
+      });
+      // While the path shows, Me has no Ask Warden (the chat's rule, kept for the path).
+      await expect(askWarden(page)).toHaveCount(0);
 
-      const conversation = page.getByRole("list", { name: "Conversation" });
-      const answers = page.getByRole("group", { name: "Your answer" });
-      await answers.getByRole("button", { name: "Yes", exact: true }).click();
-      await expect(conversation.getByText("Shall we install it?")).toBeVisible();
-      const saved = placeSaved(page, "connect-github");
-      await answers.getByRole("button", { name: "Yes, install Guard" }).click();
-      await saved;
+      const { firstDay, column, card } = firstDayPath(page);
+      const title = card.getByRole("heading", { level: 3 });
+      const previous = card.getByRole("button", { name: "← Previous step" });
+      const next = card.getByRole("button", { name: "Next step →" });
+      await expect(previous).toHaveCount(0);
+      await next.click();
+      await expect(card).toHaveAccessibleName("Choose Repos");
+      await expect(card.getByText("Step 2 of 4", { exact: true })).toBeVisible();
+      await expect(title).toBeFocused();
+      await expect(column.getByRole("button", { name: "Choose Repos" })).toHaveAttribute(
+        "aria-current",
+        "step",
+      );
+      await previous.click();
+      await expect(card).toHaveAccessibleName("Connect GitHub");
+      await expect(previous).toHaveCount(0);
 
-      // A new Team has done none of Guard's steps: the conversation starts at the first, current in Guard's card under it.
-      // The conversation walks Guard's 4 steps; the card has a 5th, the Admin's own laptop, which it doesn't (#1214).
-      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
-      const yourModules = page.getByRole("region", { name: "Your modules" });
-      const guard = yourModules.getByRole("region", { name: "Guard" });
-      await expect(guard.getByText("0 of 5 done")).toBeVisible();
-      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
+      const invite = column.getByRole("button", { name: "Invite your Team" });
+      await invite.click();
+      await expect(card).toHaveAccessibleName("Invite your Team");
+      await expect(invite).toHaveAttribute("aria-current", "step");
+      await expect(column.locator('[aria-current="step"]')).toHaveCount(1);
+      await expect(next).toHaveCount(0);
+      await expect(card.getByRole("link", { name: "Invite on People" })).toHaveAttribute(
+        "href",
+        /^\/people/,
+      );
 
-      // Me's full width: at 1600px Your modules is a column beside the chat, reaching the content's right edge (1480px,
-      // centred), with no empty strip; at 1024 and 390px it stacks under the chat.
-      const firstDay = page.getByRole("region", { name: "Your first day" });
+      // Step 3 shows every kind of control the path has: the column, its link, its disclosure, Back, Previous and Next,
+      // and the link under the column to what Warden reads and keeps (#1401).
+      await column.getByRole("button", { name: "Run your first Scan" }).click();
+      await expect(card).toHaveAccessibleName("Run your first Scan");
+      const controls = firstDay
+        .getByRole("button")
+        .or(firstDay.getByRole("link"))
+        .or(firstDay.locator("summary"));
+      await expect(controls).toHaveCount(11);
+      await expectTargets(await controls.all());
+      await expectRings(page, await controls.all());
+
+      // From 760px the column sits left of the card; under it, above the card. Nothing scrolls sideways.
       for (const { width, beside } of [
         { width: 1600, beside: true },
-        { width: 1024, beside: false },
+        { width: 1024, beside: true },
         { width: 390, beside: false },
       ]) {
         await page.setViewportSize({ width, height: 900 });
-        const chat = (await firstDay.boundingBox())!;
-        const modules = (await yourModules.boundingBox())!;
+        const steps = (await column.boundingBox())!;
+        const shown = (await card.boundingBox())!;
         if (beside) {
-          expect(modules.x, `at ${width}px`).toBeGreaterThanOrEqual(chat.x + chat.width);
-          expect(modules.x + modules.width, `at ${width}px`).toBeCloseTo(
-            (width + 1480) / 2 - 16,
-            0,
-          );
+          expect(steps.x + steps.width, `at ${width}px`).toBeLessThanOrEqual(shown.x);
+          expect(steps.y, `at ${width}px`).toBeLessThan(shown.y + shown.height);
         } else {
-          expect(modules.y, `at ${width}px`).toBeGreaterThanOrEqual(chat.y + chat.height);
+          expect(steps.y + steps.height, `at ${width}px`).toBeLessThanOrEqual(shown.y);
         }
         expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
       }
       await page.setViewportSize({ width: 1280, height: 720 });
 
-      await answers.getByRole("link", { name: "Take me there" }).click();
-      await expect(page).toHaveURL(new URL("/setup#setup-github", baseURL).href);
-      await page.goBack();
-
-      await expect(
-        conversation.getByText("Welcome back. Let's carry on where you left off."),
-      ).toBeVisible();
-      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
-      const next = placeSaved(page, "choose-repos");
-      await answers.getByRole("button", { name: "Skip to the next step" }).click();
-      await next;
-      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
-
+      // A reload opens at the current step, step 1 for a new Team, whatever step was shown.
       await page.reload();
-      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
-      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
+      await expect(card).toHaveAccessibleName("Connect GitHub");
+      await expect(column.getByRole("button", { name: "Connect GitHub" })).toHaveAttribute(
+        "aria-current",
+        "step",
+      );
+      expect(sent).toEqual([]);
 
-      // Start over drops Guard from the place, and the new Team has done none of its steps: no module is started.
-      await page.getByRole("button", { name: "Start over" }).click();
-      await expectFirstDayStart(page);
-      await expect(yourModules).toHaveCount(0);
+      // Ask Warden is on every other page while the first day shows, and back on Me once it's hidden.
+      await page.goto("/setup");
+      await expect(page.getByRole("heading", { level: 1, name: "Setup" })).toBeVisible();
+      await expect(askWarden(page).first()).toBeVisible();
+      await page.goto("/me");
+      await expect(card).toHaveAccessibleName("Connect GitHub");
+      await expect(askWarden(page)).toHaveCount(0);
+      await firstDay.getByRole("button", { name: "I know my way around: show every page" }).click();
+      await expect(page.getByRole("button", { name: "Show your first day again" })).toBeFocused();
+      await expect(askWarden(page).first()).toBeVisible();
     },
   );
 
@@ -317,8 +389,8 @@ test.describe("Name your Team (spec #845)", () => {
       await page.goto("/");
       await expectMeOf(page, baseURL!, "Shafi's returning Team");
 
-      const firstDay = page.getByRole("region", { name: "Your first day" });
-      await firstDay.getByRole("button", { name: "Hide this" }).click();
+      const { firstDay } = firstDayPath(page);
+      await firstDay.getByRole("button", { name: "I know my way around: show every page" }).click();
       await expect(page.getByRole("button", { name: "Show your first day again" })).toBeVisible();
       await page.goto("/");
       await expect(page).toHaveURL(new URL("/overview", baseURL).href);

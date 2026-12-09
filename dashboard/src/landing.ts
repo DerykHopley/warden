@@ -25,16 +25,17 @@ export const DEVICE_APPROVAL_PAGE = "/device";
 export const CREATED_LANDING = ME_PAGE;
 
 /**
- * Whether this is an Admin whose first day shows on Me (#945), from /api/me: only an Admin's first day moves their
- * landing (#952) and trims the header's pages. No Role (no Team) is never one.
+ * Whether anyone's first day shows on Me, from /api/me: every Role's is a path on the first-day start (#1378), so the
+ * shell reads that start, and trims the header by it (#1379), while this holds. No Role (no Team) is never one.
  */
-export const adminFirstDayShows = (me: Pick<MeBody, "role" | "firstDayShown">): boolean =>
-  me.role === "admin" && me.firstDayShown;
+export const firstDayShows = (me: Pick<MeBody, "role" | "firstDayShown">): boolean =>
+  me.role !== null && me.firstDayShown;
 
 /**
- * A first visit to the Team opens Me, as does an Admin's return while their first day shows (#952: Me is where it
- * shows); otherwise the person's Role picks the page. The fields are /api/me's, once it has given a Role.
+ * A first visit to the Team opens Me, as does any Role's return while their first day shows (#952, spec #1275 story 5:
+ * Me is where it shows); once it's hidden, the person's Role picks the page. The fields are /api/me's, once it has
+ * given a Role.
  */
 export const landingPage = (
   me: Pick<MeBody, "firstVisit" | "firstDayShown"> & { role: Role },
-): string => (me.firstVisit || adminFirstDayShows(me) ? ME_PAGE : LANDING[me.role]);
+): string => (me.firstVisit || me.firstDayShown ? ME_PAGE : LANDING[me.role]);

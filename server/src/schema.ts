@@ -9,6 +9,7 @@ import type {
   AssetKind,
   CatalogueId,
   Control,
+  DoneAsset,
   Evidence,
   HistoryCauseKind,
   Location,
@@ -153,8 +154,8 @@ export interface Database {
     lands_on_me: boolean;
     dismissed_at: Date | null;
     /**
-     * An Admin's place in their first day (0027_first_day_place), or null with none. Read as `unknown`:
-     * the members module parses it as a `FirstDayPlace`, and one the first day's script no longer has reads as none.
+     * Where an Admin's first-day chat had got to (0027_first_day_place), or null with none. No longer read or written
+     * since the chat went (spec #1275): kept, with what it holds, as removing it would need a migration.
      */
     place: ColumnType<unknown, string | null | undefined, string | null>;
   };
@@ -288,7 +289,8 @@ export interface Database {
 
   /**
    * A queued Scan (0010_scan_requests): what a Lead asked to scan and where its Scan Job is. Written only by the Scans
-   * module. Each time is set by the database; a failed Scan stores no message.
+   * module. Each time is set by the database; a failed Scan stores no message. Its progress (0040_scan_progress): each
+   * Repo the Scan Job is done with, in order, and the Repo it's reading now.
    */
   scan_requests: {
     team_id: string;
@@ -301,6 +303,8 @@ export interface Database {
     queued_at: ColumnType<Date, Date | undefined, never>;
     started_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
     ended_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+    progress_done: JSONColumnType<DoneAsset[], string | undefined, string>;
+    progress_current: JSONColumnType<Asset | null, string | null | undefined, string | null>;
   };
 
   /**

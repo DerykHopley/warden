@@ -4,8 +4,14 @@
 import type { RuleId } from "@warden/contracts";
 import type { PackRule } from "./default-pack.ts";
 
+/**
+ * A Device Rule: a Pack Rule without a topic, as What Warden checked (spec #1275) groups only the Default Pack's Rules
+ * by topic.
+ */
+export type DeviceRule = Omit<PackRule, "topic">;
+
 /** An agent signed in to an org outside the Laptop profile's allowed orgs. */
-export const DEVICE_LOGIN_OUTSIDE_ORG_RULE: PackRule = {
+export const DEVICE_LOGIN_OUTSIDE_ORG_RULE: DeviceRule = {
   ruleId: "guard/device-login-outside-org",
   severity: "high",
   title: "An agent is signed in to an org outside the allowed orgs",
@@ -13,7 +19,7 @@ export const DEVICE_LOGIN_OUTSIDE_ORG_RULE: PackRule = {
 };
 
 /** Guard Local, SafeAgents or the plugin reported with a hash outside that component's accepted releases. */
-export const DEVICE_HASH_MISMATCH_RULE: PackRule = {
+export const DEVICE_HASH_MISMATCH_RULE: DeviceRule = {
   ruleId: "guard/device-hash-mismatch",
   severity: "high",
   title: "An installed Guard Local, SafeAgents or plugin isn't an accepted release",
@@ -24,14 +30,14 @@ export const DEVICE_HASH_MISMATCH_RULE: PackRule = {
  * Claude Code settings folders on a Company device besides the one Guard Local routes (#1053): Claude Code run from
  * one skips SafeAgents. A flag, never a block, and not a Standing acceptance Rule.
  */
-export const DEVICE_UNROUTED_CLAUDE_FOLDER_RULE: PackRule = {
+export const DEVICE_UNROUTED_CLAUDE_FOLDER_RULE: DeviceRule = {
   ruleId: "guard/device-unrouted-claude-folder",
   severity: "medium",
   title: "Claude Code has a settings folder Guard Local doesn't route",
   fix: "Run Claude Code from the routed settings folder only, and remove or merge the others.",
 };
 
-export const DEVICE_RULES: readonly PackRule[] = [
+export const DEVICE_RULES: readonly DeviceRule[] = [
   DEVICE_LOGIN_OUTSIDE_ORG_RULE,
   DEVICE_HASH_MISMATCH_RULE,
   DEVICE_UNROUTED_CLAUDE_FOLDER_RULE,

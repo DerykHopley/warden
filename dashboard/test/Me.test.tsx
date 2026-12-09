@@ -5,16 +5,25 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  CoverageSummaryBody,
   Finding,
-  FirstDayPlace,
+  FirstDayStartBody,
   MeSession,
   MeSessionsBody,
   Role,
+  RuleCoverage,
+  RuleTopic,
+  ScanBody,
+  ScanState,
   SessionOutcome,
 } from "@warden/contracts";
+import { useCallback } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
+import type { PageProps } from "../src/App.tsx";
 import { FINDING_GONE } from "../src/decisions.ts";
+import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
+import { useFirstDayStart } from "../src/first-day-start.ts";
 import { MePage } from "../src/Me.tsx";
 import { goTo } from "../src/navigate.ts";
 import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
@@ -38,14 +47,14 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
-const ADMIN = { userId: "user_1", role: "admin", joinedAt: "2026-11-24T09:00:00Z" };
-
 /** GET /api/team/laptop-profiles for a Team with none. */
 const NO_LAPTOP_PROFILES = { profiles: [], assignments: [], standingAcceptances: [] };
 
-/** The reads of an Admin's Team start (#945), for a Team that has started nothing: the module cards' facts. */
+/**
+ * An Admin's reads for a Team that has started nothing: the Repos, for the path's Scan step (#1390); the Overview, with
+ * the first-day start read below, for Your modules' facts (#1391).
+ */
 const NOTHING_STARTED_ROUTES: Routes = {
-  installations: () => json(200, { installations: [] }),
   repos: () => json(200, { repos: [] }),
   overview: () =>
     json(
@@ -56,18 +65,65 @@ const NOTHING_STARTED_ROUTES: Routes = {
         last_scan_at_by_module: { guard: null, patch: null, vouch: null },
       }),
     ),
-  products: () => json(200, { team: "org_a", products: [] }),
-  members: () => json(200, { members: [ADMIN], notOpened: [] }),
-  invitations: () => json(200, { invitations: [] }),
   // Guard's laptop step (#1214): the Team's Laptop profiles for an Admin without one, the Team's Devices for one with.
   laptopProfiles: () => json(200, NO_LAPTOP_PROFILES),
   devices: () => json(200, { devices: [] }),
-  saveFirstDayPlace: (body) => json(200, body),
+  // The first-day path's start (#1358): nothing started.
+  firstDayStart: () =>
+    json(200, {
+      productAdded: false,
+      scanRun: false,
+      hasFinding: false,
+      githubConnected: false,
+      reposChosen: false,
+      invited: false,
+    }),
 };
 
 /**
- * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
- * link and so no sessions answered unless `routes` says otherwise; for an Admin, a Team start with nothing started.
+ * MePage as the shell gives it (#1358, #1378): the first-day start read once, by the shell's own hook
+ * (`useFirstDayStart`), and handed to the page. The shell reads it only while /api/me says the first day shows; here,
+ * for every Role always, as the page's own read says whether the path shows.
+ */
+function MeInShell(props: PageProps) {
+  const { forPath, refresh, answers } = useFirstDayStart(
+    props.getToken,
+    props.me.team,
+    true,
+    props.onSessionEnded,
+  );
+  // The shell reads the start again when a page asks it to (a Scan seen under way on Me ends, #1390); the test's spy
+  // counts each ask.
+  const { refreshStart: spy } = props;
+  const refreshStart = useCallback(() => {
+    spy?.();
+    refresh();
+  }, [spy, refresh]);
+  return (
+    <MePage
+      {...props}
+      firstDayStart={forPath}
+      firstDayStartAnswers={answers}
+      refreshStart={refreshStart}
+    />
+  );
+}
+
+/** A Team that has run a Scan and nothing else: a Member's or a Lead's path opens at step 2, Link your laptop. */
+const SCANNED: FirstDayStartBody = {
+  productAdded: false,
+  scanRun: true,
+  hasFinding: false,
+  githubConnected: true,
+  reposChosen: true,
+  invited: true,
+};
+
+/**
+ * Renders MePage as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no link and
+ * so no sessions answered unless `routes` says otherwise, the Team's first-day start read as the shell reads it
+ * (`MeInShell`): for an Admin, nothing started; for a Lead or a Member, a Team that has run a Scan, so their path opens
+ * at step 2, where the link step is.
  */
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
@@ -76,7 +132,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     pseudonymLink: () => json(200, { link: null }),
     myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
-    ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
+    ...(role === "admin" ? NOTHING_STARTED_ROUTES : { firstDayStart: () => json(200, SCANNED) }),
     ...routes,
   });
   const props = {
@@ -84,13 +140,89 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
-    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    refreshStart: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
   };
-  const { unmount } = render(<MePage {...props} />);
+  const { unmount } = render(<MeInShell {...props} />);
   return { ...props, unmount };
 }
 
+/**
+ * Renders MePage alone as org_a's Admin, its first day hidden unless `shown`, with the first-day start given by the
+ * test as the shell gives it: none until `giveStart`. `moveTo` moves the page to another Team (whose /api/me then
+ * answers it), its start not given yet. The stored first day follows each hide and show.
+ */
+function renderAdminOnShell({ shown = false, routes = {} }: { shown?: boolean; routes?: Routes }) {
+  const at = { team: "org_a" };
+  let dismissed = !shown;
+  serve({
+    me: () => meIn(at.team, "admin")(),
+    firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
+    setFirstDay: (body) => {
+      dismissed = (body as { dismissed: boolean }).dismissed;
+      return json(200, { dismissed, privacyTier: "details", place: null });
+    },
+    pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...NOTHING_STARTED_ROUTES,
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: "org_a", role: "admin" as const, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
+  };
+  let given: Pick<PageProps, "me" | "firstDayStart"> = { me: props.me, firstDayStart: null };
+  const { rerender } = render(<MePage {...props} {...given} />);
+  const give = (next: Partial<typeof given>) => {
+    given = { ...given, ...next };
+    rerender(<MePage {...props} {...given} />);
+  };
+  return {
+    ...props,
+    giveStart: (start: Partial<HeaderStart> = {}) =>
+      give({ firstDayStart: { ...HEADER_NOTHING_STARTED, ...start } }),
+    moveTo: (team: string) => {
+      at.team = team;
+      give({ me: { ...props.me, team }, firstDayStart: null });
+    },
+  };
+}
+
 const firstDay = () => screen.findByRole("region", { name: "Your first day" });
+/** Each step in the path's column: its words (a done step adds a hidden "(done)") and whether the card shows it. */
+const column = () =>
+  within(screen.getByRole("list", { name: "Your steps" }))
+    .getAllByRole("button")
+    .map((button) => [button.textContent, button.getAttribute("aria-current")]);
+const columnStep = (title: string) =>
+  within(screen.getByRole("list", { name: "Your steps" })).getByRole("button", {
+    name: new RegExp(`^${title}`),
+  });
+/** The step card: the one region inside Your first day, named by its step's title. */
+const stepCard = () =>
+  within(screen.getByRole("region", { name: "Your first day" })).getAllByRole("region")[0]!;
+const hidePath = () =>
+  screen.getByRole("button", { name: "I know my way around: show every page" });
+/** Whether `a` comes before `b` in the page. */
+const before = (a: HTMLElement, b: HTMLElement) =>
+  (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+/** The start of a Team that has started nothing. */
+const START: FirstDayStartBody = {
+  productAdded: false,
+  scanRun: false,
+  hasFinding: false,
+  githubConnected: false,
+  reposChosen: false,
+  invited: false,
+};
+const startOf =
+  (more: Partial<FirstDayStartBody>): Routes["firstDayStart"] =>
+  () =>
+    json(200, { ...START, ...more });
 const userNameField = () => screen.getByRole("textbox", { name: "Your laptop user name" });
 const linkButton = () => screen.getByRole("button", { name: "Link" });
 /** The link step's How do I find it? disclosure, and its list of ways, named by the summary. */
@@ -110,7 +242,7 @@ async function linkAda(routes: Routes, role: Role = "member") {
 }
 
 describe("MePage", () => {
-  it("says it's loading, then shows Me, the first day and what Warden collects, at the Team's tier in Setup's words", async () => {
+  it("says it's loading, then shows Me and the first day", async () => {
     renderMe();
 
     expect(screen.getByRole("heading", { level: 1, name: "Me" })).toBeInTheDocument();
@@ -118,51 +250,8 @@ describe("MePage", () => {
     const section = within(await firstDay());
 
     expect(section.getByRole("heading", { level: 2, name: "Your first day" })).toBeInTheDocument();
-    const collects = section.getByRole("heading", {
-      level: 3,
-      name: "What Warden collects about you",
-    });
-    expect(collects).toBeInTheDocument();
-    const lines = within(section.getByRole("list", { name: "What Warden collects about you" }))
-      .getAllByRole("listitem")
-      .map((item) => item.textContent);
-    expect(lines).toEqual([
-      "When the agent hook is on, it sends what your coding agent does, at your Team's Privacy tier: Details: adds commands, file paths and URLs",
-      "Warden redacts what arrives, whatever the tier.",
-      "Your laptop user name is never stored. Warden keeps a pseudonym made from it, and other people in your Team see only the pseudonym.",
-      "A flag on a session means your agent's setup didn't cover something, not that you did wrong.",
-    ]);
     expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
     expect(callsTo("/api/me/first-day")).toHaveLength(1);
-  });
-
-  it.each<[Role, string[][]]>([
-    [
-      "member",
-      [
-        ["Findings: what's open in your Team's code", "/findings"],
-        ["Overview: where your Team is on the journey", "/overview"],
-      ],
-    ],
-    [
-      "lead",
-      [
-        ["Findings: what's open in your Team's code", "/findings"],
-        ["Overview: where your Team is on the journey", "/overview"],
-      ],
-    ],
-  ])("shows a %s today's where to go next, with no conversation", async (role, links) => {
-    renderMe(role);
-    await firstDay();
-
-    const next = within(screen.getByRole("list", { name: "Where to go next" }));
-    expect(next.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
-      links,
-    );
-    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
-    expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Your modules" })).not.toBeInTheDocument();
-    expect(callsTo("/api/repos")).toHaveLength(0);
   });
 
   it("reads the Team's start for an Admin whose first day is hidden, for Your modules: a module the Team started shows", async () => {
@@ -222,26 +311,7 @@ describe("MePage", () => {
   });
 });
 
-describe("an Admin's first day (#945)", () => {
-  const INSTALLED = () =>
-    json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
-  const GUARD_STEP: FirstDayPlace = {
-    at: { at: "step", module: "guard", step: "choose-repos" },
-    asked: ["guard"],
-    started: ["guard"],
-  };
-  const conversation = () =>
-    within(screen.getByRole("list", { name: "Conversation" }))
-      .getAllByRole("listitem")
-      .filter((item) => item.parentElement?.getAttribute("aria-label") === "Conversation")
-      .map((item) => [
-        item.className.includes("from-person") ? "person" : "warden",
-        item.textContent,
-      ]);
-  const labels = (group: string) =>
-    [...screen.getByRole("group", { name: group }).querySelectorAll("a, button")].map(
-      (choice) => choice.textContent,
-    );
+describe("an Admin's first day path (#1358)", () => {
   const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
   /** Each card in Your modules: its name, its one line and its state. */
   const moduleCards = () =>
@@ -252,304 +322,609 @@ describe("an Admin's first day (#945)", () => {
         card.querySelector(".module-gives")?.textContent,
         card.querySelector(".module-state")?.textContent,
       ]);
-  /** A module's steps in its card: the step's text, its link and whether the conversation is at it. */
+  /** A module's steps in its card: the step's text and its link. */
   const moduleSteps = (module: string) =>
     within(within(yourModules()!).getByRole("region", { name: module }))
       .getAllByRole("listitem")
-      .map((item) => [
-        item.textContent,
-        within(item).getByRole("link").getAttribute("href"),
-        item.getAttribute("aria-current"),
-      ]);
-  const catalogueOn = () =>
-    json(
-      200,
-      overviewBody("org_a", {
-        audit: isaOn(),
-        last_scan_at: null,
-        last_scan_at_by_module: { guard: null, patch: null, vouch: null },
-      }),
-    );
-  /** Whether `a` comes before `b` in the page. */
-  const before = (a: HTMLElement, b: HTMLElement) =>
-    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  const saved = () =>
-    callsTo("/api/me/first-day/place").map(([, init]) => JSON.parse(String(init?.body)));
+      .map((item) => [item.textContent, within(item).getByRole("link").getAttribute("href")]);
+  /** What the card says: its kicker, its title, what you'll get (or Done.), and its one link. */
+  const cardSays = () => {
+    const card = stepCard();
+    const link = within(card).getByRole("link");
+    return {
+      kicker: card.querySelector(".path-kicker")?.textContent,
+      title: within(card).getByRole("heading", { level: 3 }).textContent,
+      get: card.querySelector(".path-get")?.textContent,
+      link: [link.textContent, link.getAttribute("href")],
+    };
+  };
+  const STEP_ONE = {
+    kicker: "Step 1 of 4",
+    title: "Connect GitHub",
+    get: "What you'll get: Warden can see your Repos.",
+    link: ["Connect GitHub on Setup", "/setup#setup-github"],
+  };
 
-  it("asks an Admin Guard's question first, with tiles and the other ways under them: no module cards, no Link your laptop", async () => {
+  it("shows a new Team's Admin the path at step 1: the column's four steps, and step 1's card with its why line, what they'll get and its link", async () => {
     renderMe("admin");
-    await firstDay();
+    const section = await firstDay();
 
-    expect(conversation()).toEqual([
-      [
-        "warden",
-        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
-      ],
-      ["warden", "Do you build with AI coding agents?"],
+    expect(screen.getByRole("heading", { level: 1, name: "Me" })).toBeInTheDocument();
+    expect(
+      within(section).getByRole("heading", { level: 2, name: "Your first day" }),
+    ).toBeInTheDocument();
+    expect(column()).toEqual([
+      ["Connect GitHub", "step"],
+      ["Choose Repos", null],
+      ["Run your first Scan", null],
+      ["Invite your Team", null],
     ]);
-    expect(labels("Your answer")).toEqual(["Yes", "Not now"]);
-    expect(labels("Or")).toEqual([
-      "Go straight to Patch",
-      "Go straight to Vouch",
-      "Just show me around",
-    ]);
-    // Nothing started: no Your modules.
-    expect(yourModules()).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Link your laptop" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Where to go next" })).not.toBeInTheDocument();
-    expect(screen.getByText("What Warden collects about you")).toBeVisible();
-    expect(saved()).toEqual([]);
-  });
-
-  it("adds a question and its answer to the conversation, moves on, and saves the place", async () => {
-    renderMe("admin");
-    await firstDay();
-
-    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-
-    expect(conversation().slice(1)).toEqual([
-      ["warden", "Do you build with AI coding agents?"],
-      ["person", "Yes"],
-      [
-        "warden",
-        "Then Guard can secure how you build: it watches your Repos and your coding agents for what they're exposed to.",
-      ],
-      ["warden", "Shall we install it?"],
-      ["warden", "It's 4 short steps, and none waits on another."],
-    ]);
-    expect(labels("Your answer")).toEqual(["Yes, install Guard", "Not now"]);
-    await vi.waitFor(() =>
-      expect(saved()).toEqual([
-        { place: { at: { at: "offer", module: "guard" }, asked: ["guard"], started: [] } },
-      ]),
-    );
-  });
-
-  // A reload just after an answer keeps it only if its save has already left: the Team is confirmed as the conversation
-  // shows, not after the answer (#990). How the saver confirms is first-day-saves.test.ts's.
-  it("confirms the Team as the conversation shows, so an answer's place is sent with no Team check after it", async () => {
-    renderMe("admin");
-    await firstDay();
-    // Every Team check at open, waited for before the calls are counted: the page's read, the Team start's, the
-    // Admin's own laptop's (#1214), the sessions', and the saver's, which goes out after an async getToken once the
-    // conversation shows.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(5));
-    const asked = fetchMock.mock.calls.length;
-
-    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-
-    await vi.waitFor(() => expect(saved()).toHaveLength(1));
-    expect(fetchMock.mock.calls.slice(asked).map(([input]) => String(input))).toEqual([
-      "/api/me/first-day/place",
-    ]);
-  });
-
-  // Which step comes next, and each step's Done, are first-day-conversation.test.ts's and first-day.test.ts's; here,
-  // only that the Team's start as Me reads it reaches them.
-  it("walks the Admin from the Team's start as read: Take me there and Your modules' Done", async () => {
-    renderMe("admin", { installations: INSTALLED });
-    await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await userEvent.click(screen.getByRole("button", { name: "Yes, install Guard" }));
-
-    expect(screen.getByRole("link", { name: "Take me there" })).toHaveAttribute(
-      "href",
-      "/setup#setup-repos",
-    );
-    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
-  });
-
-  it("shows Your modules after the conversation, apart from it: only the started modules, each with its state and the step the conversation is at", async () => {
-    renderMe("admin", {
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
-      installations: INSTALLED,
-      overview: catalogueOn,
-    });
-    const conversationCard = await firstDay();
-    const block = await screen.findByRole("region", { name: "Your modules" });
-
-    // Guard was started in the conversation; Vouch, from the Team's Catalogue; Patch, neither.
-    expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
-      ["Vouch", "See how ready you are for an audit.", "Set up"],
-    ]);
-    expect(moduleSteps("Guard")).toEqual([
-      ["Connect GitHub Done", "/setup#setup-github", null],
-      ["Choose Repos", "/setup#setup-repos", "step"],
-      ["See the first Scan's Findings", "/findings?module=guard", null],
-      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
-      ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles", null],
-    ]);
-    expect(moduleSteps("Vouch").map(([, , current]) => current)).toEqual([null, null]);
-    // The conversation keeps no checklist of its own, and the block sits under it, above Your sessions.
-    expect(within(conversationCard).queryByRole("list", { name: /steps/ })).toBeNull();
-    expect(within(conversationCard).queryByText("Choose Repos")).toBeNull();
-    expect(before(conversationCard, block)).toBe(true);
-    expect(before(block, await yourSessions())).toBe(true);
-  });
-
-  it("keeps Your modules after Hide this, with no step marked, above Your sessions", async () => {
-    renderMe("admin", {
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
-      installations: INSTALLED,
-      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: GUARD_STEP }),
-    });
-    await screen.findByRole("region", { name: "Your modules" });
-
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
-    await screen.findByRole("button", { name: "Show your first day again" });
-
-    expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
-    ]);
-    expect(moduleSteps("Guard").map(([, , current]) => current)).toEqual([
-      null,
-      null,
-      null,
-      null,
-      null,
-    ]);
-    expect(before(yourModules()!, await yourSessions())).toBe(true);
-  });
-
-  it("opens the conversation only once the Team's start is read, so no answer is taken against a start not read", async () => {
-    const installations = deferred<Response>();
-    renderMe("admin", { installations: () => installations.promise });
-
-    await vi.waitFor(() => expect(callsTo("/api/github/installations")).toHaveLength(1));
-    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Yes" })).not.toBeInTheDocument();
-    installations.resolve(INSTALLED());
-
-    expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+    expect(cardSays()).toEqual(STEP_ONE);
+    expect(
+      within(stepCard()).getByText(
+        "Install Warden's GitHub app on your Organization. Warden only reads: it never changes your code.",
+      ),
+    ).toBeVisible();
     expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
   });
 
-  it("Take me there leaves only once the place still saving is saved", async () => {
-    const first = deferred<Response>();
-    const answers = [() => first.promise];
-    renderMe("admin", {
-      saveFirstDayPlace: (body) => (answers.shift() ?? (() => json(200, body)))(),
-    });
+  it("shows no chat, no Your modules and no Team start reads beside the path, and saves nothing", async () => {
+    renderMe("admin", { firstDayStart: startOf({ githubConnected: true }) });
     await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Yes, install Guard" }));
+    await yourSessions();
 
-    await userEvent.click(screen.getByRole("link", { name: "Take me there" }));
-
-    expect(goTo).not.toHaveBeenCalled();
-    first.resolve(json(200, {}));
-    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/setup#setup-github"));
-    expect(saved().at(-1)).toEqual({
-      place: {
-        at: { at: "step", module: "guard", step: "connect-github" },
-        asked: ["guard"],
-        started: ["guard"],
-      },
-    });
+    expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
+    expect(yourModules()).not.toBeInTheDocument();
+    // Your modules' start reads wait until the path is hidden; the Repos are read once, for the Scan step (#1390).
+    expect(callsTo("/api/overview")).toHaveLength(0);
+    expect(callsTo("/api/repos")).toHaveLength(1);
+    expect(
+      callsTo("/api/me/first-day").filter(([, init]) => (init?.method ?? "GET") !== "GET"),
+    ).toEqual([]);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
-  it("carries on from the place saved, and Start over goes back to the first question and saves that", async () => {
-    renderMe("admin", {
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
-    });
+  it("shows step 1's trust box, what Warden can and can't do and keeps, and the Organization owner line", async () => {
+    renderMe("admin");
     await firstDay();
 
-    expect(conversation()).toEqual([
-      ["warden", "Welcome back. Let's carry on where you left off."],
-      ["warden", "Guard, step 2 of 4: Choose Repos"],
-      ["warden", "Pick the Repos Warden should watch. You can change them any time."],
-    ]);
-    await userEvent.click(screen.getByRole("button", { name: "Start over" }));
-
-    expect(conversation()).toEqual([
+    const trust = stepCard().querySelector("dl")!;
+    expect(
+      [...trust.querySelectorAll("dt, dd")].map((part) => [part.tagName, part.textContent]),
+    ).toEqual([
+      ["DT", "Warden can:"],
+      ["DD", "read your Repos' code to check it."],
+      ["DT", "Warden can't:"],
       [
-        "warden",
-        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
+        "DD",
+        "change your code, or see issues, pull requests, settings or your Organization's members.",
       ],
-      ["warden", "Do you build with AI coding agents?"],
+      ["DT", "It keeps:"],
+      [
+        "DD",
+        "no copy of your code. A Finding keeps only the file, the line and a masked snippet, never a secret's value.",
+      ],
+      ["DT", "You choose:"],
+      [
+        "DD",
+        'which Repos it sees: on GitHub, pick "Only select repositories". Uninstall it any time on GitHub, and access ends at once.',
+      ],
     ]);
-    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
-    await vi.waitFor(() =>
-      expect(saved()).toEqual([
-        { place: { at: { at: "ask", module: "guard" }, asked: [], started: [] } },
-      ]),
-    );
+    expect(
+      within(stepCard()).getByText(
+        "You need to be an owner of your GitHub Organization. If you're not, GitHub asks an owner to approve it, and this step shows done once they have.",
+      ),
+    ).toHaveClass("muted");
   });
 
-  it("hides the first day from the conversation's end", async () => {
+  it("keeps the trust box on step 1 once it's done", async () => {
+    renderMe("admin", { firstDayStart: startOf({ githubConnected: true }) });
+    await firstDay();
+    await userEvent.click(columnStep("Connect GitHub"));
+
+    expect(within(stepCard()).getByText("Warden can:")).toBeVisible();
+    expect(cardSays().get).toBe("Done.");
+  });
+
+  it.each<[string, string | null]>([
+    ["Connect GitHub", null],
+    ["Choose Repos", "Only these Repos are scanned. Change them any time on Setup."],
+    [
+      "Run your first Scan",
+      "Warden checks with rules, not an AI model. It changes nothing in your Repos. Only your Team sees the Findings.",
+    ],
+    [
+      "Invite your Team",
+      "A Member sees everything, asks Ask Warden, starts Spot runs and opens Fix PRs, and can only propose Accepted or False positive. A Lead also accepts risk, marks False positives, confirms or moves fixes, reopens Findings, approves Proposals and reviews Verdicts. An Admin also controls what Warden may collect and change, such as people and their Roles, the GitHub write grant and the Privacy tier. Each person's agent sessions show under a pseudonym.",
+    ],
+  ])("gives %s a closed What does this mean? with its words, or none", async (title, words) => {
+    renderMe("admin");
+    await firstDay();
+    await userEvent.click(columnStep(title));
+
+    const summary = within(stepCard()).queryByText("What does this mean?");
+    if (words === null) {
+      expect(summary).not.toBeInTheDocument();
+      return;
+    }
+    const details = summary!.closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    await userEvent.click(summary!);
+    expect(details).toHaveAttribute("open");
+    expect(within(details).getByText(words)).toBeVisible();
+  });
+
+  it("opens at step 3 for a Team that has connected GitHub and chosen Repos, steps 1 and 2 marked done", async () => {
     renderMe("admin", {
-      firstDay: () =>
-        json(200, {
-          dismissed: false,
-          privacyTier: "details",
-          place: { at: { at: "end" }, asked: ["guard", "patch", "vouch"], started: ["guard"] },
-        }),
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true }),
+    });
+    await firstDay();
+
+    expect(column()).toEqual([
+      ["Connect GitHub (done)", null],
+      ["Choose Repos (done)", null],
+      ["Run your first Scan", "step"],
+      ["Invite your Team", null],
+    ]);
+    expect(
+      [...screen.getByRole("list", { name: "Your steps" }).querySelectorAll(".step-mark")].map(
+        (mark) => mark.getAttribute("data-mark"),
+      ),
+    ).toEqual(["✓", "✓", "3", "4"]);
+    expect(cardSays()).toEqual({
+      kicker: "Step 3 of 4",
+      title: "Run your first Scan",
+      get: "What you'll get: What Warden checked, and what it found, worst first, with why each Finding matters and how to fix it.",
+      link: ["Scan now on Setup", "/setup#setup-repos"],
+    });
+    expect(
+      within(stepCard()).getByText(
+        "Press Scan now under Repos. Warden checks each Repo for secrets, agent permissions and agent tools.",
+      ),
+    ).toBeVisible();
+
+    await userEvent.click(columnStep("Choose Repos"));
+    expect(cardSays()).toEqual({
+      kicker: "Step 2 of 4 · done",
+      title: "Choose Repos",
+      get: "Done.",
+      link: ["Choose Repos on Setup", "/setup#setup-repos"],
+    });
+  });
+
+  it("names step 3 See your Findings once a Scan has run, its link to Findings", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true, scanRun: true }),
+    });
+    await firstDay();
+
+    expect(cardSays()).toEqual({
+      kicker: "Step 4 of 4",
+      title: "Invite your Team",
+      get: "What you'll get: Your Team sees its own Findings, and can link their laptops.",
+      link: ["Invite on People", "/people"],
+    });
+    await userEvent.click(columnStep("See your Findings"));
+
+    expect(cardSays()).toEqual({
+      kicker: "Step 3 of 4 · done",
+      title: "See your Findings",
+      get: "Done.",
+      link: ["See your Findings", "/findings"],
+    });
+    // Its why line follows its title once Done (#1388), not the Scan now line of a step not Done.
+    expect(stepCard().querySelector(".path-why")).toHaveTextContent(
+      /^See what Warden found in your Repos, worst first\. Scan again any time from Setup\.$/,
+    );
+    expect(within(stepCard()).queryByText(/Press Scan now under Repos/)).not.toBeInTheDocument();
+  });
+
+  it("shows step 4, done, once every step is", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+    });
+    await firstDay();
+
+    expect(cardSays()).toEqual({
+      kicker: "Step 4 of 4 · done",
+      title: "Invite your Team",
+      get: "Done.",
+      link: ["Invite on People", "/people"],
+    });
+    expect(screen.queryByRole("button", { name: /^Back to step/ })).not.toBeInTheDocument();
+  });
+
+  it("moves with Next and Previous, none before step 1 or after step 4, focus on the card's title", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    expect(screen.queryByRole("button", { name: "← Previous step" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next step →" }));
+    expect(cardSays().title).toBe("Choose Repos");
+    expect(screen.getByRole("heading", { level: 3, name: "Choose Repos" })).toHaveFocus();
+    expect(column().map(([, current]) => current)).toEqual([null, "step", null, null]);
+
+    await userEvent.click(screen.getByRole("button", { name: "← Previous step" }));
+    expect(cardSays().title).toBe("Connect GitHub");
+
+    await userEvent.click(columnStep("Invite your Team"));
+    expect(cardSays().title).toBe("Invite your Team");
+    expect(screen.queryByRole("button", { name: "Next step →" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "← Previous step" })).toBeVisible();
+  });
+
+  it("offers Back to step 1 while the card shows another step, which shows step 1 again", async () => {
+    renderMe("admin");
+    await firstDay();
+    expect(screen.queryByRole("button", { name: /^Back to step/ })).not.toBeInTheDocument();
+
+    await userEvent.click(columnStep("Run your first Scan"));
+    await userEvent.click(screen.getByRole("button", { name: "Back to step 1" }));
+
+    expect(cardSays()).toEqual(STEP_ONE);
+    expect(column()[0]?.[1]).toBe("step");
+    expect(screen.queryByRole("button", { name: /^Back to step/ })).not.toBeInTheDocument();
+  });
+
+  it("says it's loading until the start read answers", async () => {
+    const start = deferred<Response>();
+    renderMe("admin", { firstDayStart: () => start.promise });
+
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+    start.resolve(json(200, { ...START, githubConnected: true }));
+
+    expect(await firstDay()).toBeInTheDocument();
+    expect(cardSays().title).toBe("Choose Repos");
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Routes["firstDayStart"]]>([
+    ["refused (500)", () => json(500, { error: "boom" })],
+    ["refused (403)", () => json(403, NO_TEAM)],
+    ["in a shape Me doesn't know", () => json(200, { started: "yes" })],
+    ["not answering", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])(
+    "opens at step 1 when the start read is %s, every step's button still a link",
+    async (_, firstDayStart) => {
+      renderMe("admin", { firstDayStart });
+      await firstDay();
+
+      expect(cardSays()).toEqual(STEP_ONE);
+      const links = [];
+      for (const title of [
+        "Connect GitHub",
+        "Choose Repos",
+        "Run your first Scan",
+        "Invite your Team",
+      ]) {
+        await userEvent.click(columnStep(title));
+        links.push(cardSays().link);
+      }
+      expect(links).toEqual([
+        ["Connect GitHub on Setup", "/setup#setup-github"],
+        ["Choose Repos on Setup", "/setup#setup-repos"],
+        ["Scan now on Setup", "/setup#setup-repos"],
+        ["Invite on People", "/people"],
+      ]);
+    },
+  );
+
+  it("signs out when the start read answers the session ended", async () => {
+    const props = renderMe("admin", {
+      firstDayStart: () => json(401, { error: "signed out" }),
+    });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("keeps Ask Warden waiting while the path shows, and gives it back once the first day is hidden", async () => {
+    const props = renderMe("admin", {
       setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await firstDay();
+    expect(props.panel.setOwnChat).toHaveBeenLastCalledWith(true);
 
-    await userEvent.click(screen.getByRole("button", { name: "I know my way around: hide this" }));
+    await userEvent.click(hidePath());
+    await screen.findByRole("button", { name: "Show your first day again" });
 
-    expect(await screen.findByRole("button", { name: "Show your first day again" })).toHaveFocus();
+    expect(props.panel.setOwnChat).toHaveBeenLastCalledWith(false);
+  });
+
+  it("hides the path with I know my way around, leaving Show your first day again focused; that brings the path back at step 1, focus on Your first day", async () => {
+    let dismissed = false;
+    const props = renderMe("admin", {
+      setFirstDay: (body) => {
+        dismissed = (body as { dismissed: boolean }).dismissed;
+        return json(200, { dismissed, privacyTier: "details", place: null });
+      },
+    });
+    await firstDay();
+    await userEvent.click(columnStep("Invite your Team"));
+    await userEvent.click(hidePath());
+
+    const show = await screen.findByRole("button", { name: "Show your first day again" });
+    expect(show).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
     expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
       dismissed: true,
     });
+    expect(props.refreshMe).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(show);
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toHaveFocus();
+    expect(cardSays()).toEqual(STEP_ONE);
+    expect(props.refreshMe).toHaveBeenCalledTimes(2);
   });
 
-  it("says when a place couldn't be saved, and keeps going", async () => {
-    renderMe("admin", { saveFirstDayPlace: () => json(500, {}) });
+  // Story 13 (#1401): the line under the steps is the path's, so hiding the first day takes it too.
+  it("takes the line under the steps away once I know my way around hides the first day", async () => {
+    renderMe("admin", {
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
     await firstDay();
+    expect(screen.getByRole("link", { name: "What Warden reads and keeps" })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await userEvent.click(hidePath());
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(
+      screen.queryByText("Read-only · keeps no copy of your code · uninstall any time.", {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "What Warden reads and keeps" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("takes the path's start from the shell, reading none of its own, and says it's loading until the shell gives it", async () => {
+    const shell = renderAdminOnShell({ shown: true });
+    expect(await screen.findByText("Loading your page…")).toBeInTheDocument();
+    await yourSessions();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+
+    shell.giveStart({ githubConnected: true, reposChosen: true });
+
+    await firstDay();
+    expect(cardSays().title).toBe("Run your first Scan");
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+  });
+
+  describe("Show your first day again while the shell reads the start again", () => {
+    /** Presses Show your first day again, and waits until the path waits on its start. */
+    async function showAgain() {
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show your first day again" }),
+      );
+      await screen.findByText("Loading your page…");
+    }
+
+    it("moves focus to Your first day once the path shows, when focus is where the press left it", async () => {
+      const shell = renderAdminOnShell({});
+      await showAgain();
+
+      shell.giveStart();
+
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Your first day" }),
+      ).toHaveFocus();
+    });
+
+    it("leaves focus where the person moved it meanwhile: a Finding they opened in Your sessions keeps it", async () => {
+      const shell = renderAdminOnShell({
+        routes: {
+          mySessions: () =>
+            json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])),
+        },
+      });
+      await showAgain();
+      const pressed = await screen.findByRole("button", { name: /The agent sent a secret/ });
+      await userEvent.click(pressed);
+      expect(pressed).toHaveFocus();
+
+      shell.giveStart();
+
+      await firstDay();
+      expect(pressed).toHaveFocus();
+      expect(screen.getByRole("heading", { level: 2, name: "Your first day" })).not.toHaveFocus();
+    });
+
+    it("drops the move on a Team switch: the next Team's path takes no focus", async () => {
+      const shell = renderAdminOnShell({});
+      await showAgain();
+
+      shell.moveTo("org_b");
+      shell.giveStart();
+
+      await firstDay();
+      expect(screen.getByRole("heading", { level: 2, name: "Your first day" })).not.toHaveFocus();
+      expect(document.body).toHaveFocus();
+    });
+  });
+
+  it("says a refused hide under the button, and the path stays", async () => {
+    renderMe("admin", { setFirstDay: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await userEvent.click(hidePath());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Warden couldn't save your place, so a reload may start further back.",
+      "Warden couldn't save that. Try again.",
     );
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+  });
+
+  it("is busy while a hide sends, and a second quick press sends nothing", async () => {
+    const late = deferred<Response>();
+    renderMe("admin", { setFirstDay: () => late.promise });
+    await firstDay();
+    const hide = hidePath();
+    await userEvent.click(hide);
+
+    expect(hide).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(hide);
+    late.resolve(json(200, { dismissed: true, privacyTier: "details", place: null }));
+
     expect(
-      screen.getByText(
-        "Do you ship software others use, and want to know when it has a known vulnerability?",
-      ),
-    ).toBeVisible();
+      await screen.findByRole("button", { name: "Show your first day again" }),
+    ).toBeInTheDocument();
+    expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(1);
   });
 
-  it("signs out when saving the place answers the session ended", async () => {
-    const props = renderMe("admin", {
-      saveFirstDayPlace: () => json(401, { error: "signed out" }),
-    });
-    await firstDay();
-
-    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-
-    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
-  });
-
-  it("keeps the Team's start across Hide this and Show your first day again: Your modules keeps its Done, with no read again", async () => {
+  it("shows Your modules once the first day is hidden, from the Team's start, under Show your first day again", async () => {
     renderMe("admin", {
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
-      installations: INSTALLED,
-      setFirstDay: (body) =>
-        json(200, {
-          dismissed: (body as { dismissed: boolean }).dismissed,
-          privacyTier: "details",
-          place: GUARD_STEP,
-        }),
+      firstDayStart: startOf({ githubConnected: true }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
-    await screen.findByText("Done");
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
     await firstDay();
+    expect(yourModules()).not.toBeInTheDocument();
+    await userEvent.click(hidePath());
 
-    expect(callsTo("/api/github/installations")).toHaveLength(1);
-    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
-    expect(moduleSteps("Guard")[1]?.[2]).toBe("step");
+    const block = await screen.findByRole("region", { name: "Your modules" });
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
+    ]);
+    expect(before(screen.getByRole("button", { name: "Show your first day again" }), block)).toBe(
+      true,
+    );
+    expect(before(block, await yourSessions())).toBe(true);
   });
 
-  it("signs out when a read of the Team's start answers the session ended", async () => {
-    const props = renderMe("admin", { members: () => json(401, { error: "signed out" }) });
+  it("signs out when a read of the Team's start for Your modules answers the session ended", async () => {
+    // The Overview: the shell's own start read answers, so only Your modules' read can sign out here.
+    const props = renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      overview: () => json(401, { error: "signed out" }),
+    });
 
     await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("signs out when Your modules' Overview read under a done path answers the session ended", async () => {
+    const props = renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+      overview: () => json(401, { error: "signed out" }),
+    });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  // #1391: Your modules' facts come from the first-day start read and the Overview, never the Team's whole lists.
+  const LISTS = [
+    "/api/github/installations",
+    "/api/repos",
+    "/api/products",
+    "/api/team/members",
+    "/api/team/invitations",
+  ];
+  /** How many times each of the Team's lists was read, in LISTS' order. */
+  const listReads = () => LISTS.map((path) => callsTo(path).length);
+
+  it("reads Your modules' facts from the first-day start read and the Overview alone, none of the Team's lists", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true, productAdded: true }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(moduleCards().map(([name, , state]) => [name, state])).toEqual([
+      ["Guard", "2 of 5 done"],
+      ["Patch", "1 of 2 done"],
+    ]);
+    expect(listReads()).toEqual([0, 0, 0, 0, 0]);
+    expect(callsTo("/api/overview")).toHaveLength(1);
+  });
+
+  it("reads none of the Team's lists for Your modules under a done path, the Repos only once, for the Scan step", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(listReads()).toEqual([0, 1, 0, 0, 0]);
+  });
+
+  it("takes Your modules' start from the path's under a done path, reading only the Overview of its own, so the two agree", async () => {
+    // Only the first start read answers: a second one, refused, would leave Connect GitHub not Done in Your modules.
+    let startReads = 0;
+    renderMe("admin", {
+      firstDayStart: () =>
+        startReads++ === 0
+          ? json(200, { ...SCANNED, githubConnected: true, reposChosen: true, invited: true })
+          : json(500, { error: "boom" }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(moduleSteps("Guard").slice(0, 2)).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos Done", "/setup#setup-repos"],
+    ]);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+    expect(callsTo("/api/overview")).toHaveLength(1);
+  });
+
+  it("leaves the agent hook, Scan and Catalogue steps not Done when the Overview is refused, the rest as the start read says", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      firstDayStart: startOf({ githubConnected: true, reposChosen: true, productAdded: true }),
+      overview: () => json(500, { error: "boom" }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+
+    // Vouch has no step Done, so its card doesn't show.
+    expect(moduleCards().map(([name]) => name)).toEqual(["Guard", "Patch"]);
+    expect(moduleSteps("Guard").slice(0, 4)).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos Done", "/setup#setup-repos"],
+      ["See the first Scan's Findings", "/findings?module=guard"],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook"],
+    ]);
+    expect(moduleSteps("Patch")).toEqual([
+      ["Add a Product Done", "/products"],
+      ["See its vulnerability Findings", "/findings?module=patch"],
+    ]);
+  });
+
+  it("shows Your modules under You're set up once the path is done, the first day still showing", async () => {
+    renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+    });
+    const section = await firstDay();
+    const block = await screen.findByRole("region", { name: "Your modules" });
+
+    expect(section).toBeVisible();
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "2 of 5 done"],
+    ]);
+    expect(before(within(section).getByRole("region", { name: "You're set up" }), block)).toBe(
+      true,
+    );
+    expect(before(block, await yourSessions())).toBe(true);
   });
 
   it("tells an Admin with no link that no sessions are linked to them, without sending them to link", async () => {
@@ -656,9 +1031,14 @@ describe("an Admin's first day (#945)", () => {
 
   // Guard's 5th step, the Admin's own laptop (#1214). Which form it takes and when it's Done are your-modules.test.ts's;
   // here, that Me's reads reach it: the Team's Devices for an Admin with a profile, its Laptop profiles for one without.
+  // Your modules shows once the first day is hidden (#1358).
   describe("Guard's laptop step (#1214)", () => {
+    const CONNECTED: Routes = {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      firstDayStart: startOf({ githubConnected: true }),
+    };
     const WITH_PROFILE: Routes = {
-      installations: INSTALLED,
+      ...CONNECTED,
       myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
     };
     const PROFILE = {
@@ -694,13 +1074,13 @@ describe("an Admin's first day (#945)", () => {
       await settle();
       const [guard] = moduleCards();
       const steps = moduleSteps("Guard");
-      return { state: guard?.[2], steps: steps.length, laptop: steps[4]?.slice(0, 2) };
+      return { state: guard?.[2], steps: steps.length, laptop: steps[4] };
     };
     const TEAM_STEPS = [
-      ["Connect GitHub Done", "/setup#setup-github", null],
-      ["Choose Repos", "/setup#setup-repos", null],
-      ["See the first Scan's Findings", "/findings?module=guard", null],
-      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos", "/setup#setup-repos"],
+      ["See the first Scan's Findings", "/findings?module=guard"],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook"],
     ];
 
     it("shows an Admin with a Laptop profile and no Device Connect your laptop, not Done, to Me's Connect step, one of 5", async () => {
@@ -749,12 +1129,12 @@ describe("an Admin's first day (#945)", () => {
       ],
       [
         "the Team's Laptop profiles, without one",
-        { installations: INSTALLED },
+        CONNECTED,
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
-        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Use a Laptop profile on your laptop (optional)", "/setup#setup-laptop-profiles"],
       ],
     ])(
-      "shows the conversation and Your modules while %s are still being read, and fills in the laptop step once they answer",
+      "shows Your modules while %s are still being read, and fills in the laptop step once they answer",
       async (_, routes, pending, answered) => {
         const devices = deferred<Response>();
         const laptopProfiles = deferred<Response>();
@@ -764,23 +1144,22 @@ describe("an Admin's first day (#945)", () => {
           laptopProfiles: () => laptopProfiles.promise,
         });
 
-        expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+        expect(
+          await screen.findByRole("button", { name: "Show your first day again" }),
+        ).toBeVisible();
         await screen.findByRole("region", { name: "Your modules" });
         expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
         expect(moduleCards()).toEqual([
           ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
         ]);
-        expect(moduleSteps("Guard").map(([text, href]) => [text, href])).toEqual([
-          ...TEAM_STEPS.map(([text, href]) => [text, href]),
-          pending,
-        ]);
+        expect(moduleSteps("Guard")).toEqual([...TEAM_STEPS, pending]);
 
         devices.resolve(json(200, { devices: [deviceOf("user_1")] }));
         laptopProfiles.resolve(
           json(200, { profiles: [PROFILE], assignments: [], standingAcceptances: [] }),
         );
 
-        await vi.waitFor(() => expect(moduleSteps("Guard")[4]?.slice(0, 2)).toEqual(answered));
+        await vi.waitFor(() => expect(moduleSteps("Guard")[4]).toEqual(answered));
       },
     );
 
@@ -819,14 +1198,14 @@ describe("an Admin's first day (#945)", () => {
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
-        "answers one: Give yourself a Laptop profile, on Setup",
+        "answers one: Use a Laptop profile on your laptop, on Setup",
         () =>
           json(200, {
             profiles: [PROFILE],
             assignments: [{ userId: "user_2", laptopProfileId: PROFILE.id }],
             standingAcceptances: [],
           }),
-        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Use a Laptop profile on your laptop (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
         "is refused (403): Add a Laptop profile, on Setup",
@@ -841,7 +1220,7 @@ describe("an Admin's first day (#945)", () => {
     ])(
       "for an Admin without a profile, whose Team's Laptop profiles read %s",
       async (_, laptopProfiles, laptop) => {
-        renderMe("admin", { installations: INSTALLED, laptopProfiles });
+        renderMe("admin", { ...CONNECTED, laptopProfiles });
 
         expect(await guardCard()).toEqual({ state: "1 of 5 done", steps: 5, laptop });
         expect(moduleSteps("Guard").slice(0, 4)).toEqual(TEAM_STEPS);
@@ -851,7 +1230,7 @@ describe("an Admin's first day (#945)", () => {
 
     it("gives a Member with a profile no Your modules, and reads neither the Team's Devices nor its profiles", async () => {
       renderMe("member", { myLaptopProfile: () => json(200, { hasLaptopProfile: true }) });
-      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" });
+      await screen.findByRole("heading", { name: "Connect your laptop" });
       await yourSessions();
 
       expect(yourModules()).not.toBeInTheDocument();
@@ -859,6 +1238,756 @@ describe("an Admin's first day (#945)", () => {
       expect(callsTo("/api/team/laptop-profiles")).toHaveLength(0);
     });
   });
+});
+
+// Spec #1275, story 9 (#1390): an Admin's step 3 shows the Scan progress panel while a Scan runs, as Setup does, and
+// once Done, What Warden checked's one line. The panel's own words are scan-progress.test.ts's; the whole run through
+// a Scan's states, the card staying on step 3, is e2e/me.spec.ts's.
+describe("an Admin's Scan step (#1390)", () => {
+  const asset = (name: string) => ({
+    kind: "repo" as const,
+    ref: `https://github.com/acme/${name}`,
+  });
+  const THREE = ["web", "api", "docs"].map(asset);
+  const scan = (state: ScanState, progress: ScanBody["progress"]): ScanBody => ({
+    id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+    module: "guard",
+    state,
+    assets: THREE,
+    rules: ["guard/secret-in-repo"],
+    queued_at: "2026-12-08T09:00:00.000Z",
+    started_at: state === "queued" ? null : "2026-12-08T09:00:20.000Z",
+    ended_at: state === "done" || state === "failed" ? "2026-12-08T09:01:00.000Z" : null,
+    progress,
+  });
+  const QUEUED = scan("queued", { current: null, done: [] });
+  const RUNNING = scan("running", { current: THREE[1]!, done: [] });
+  const DONE = scan("done", {
+    current: null,
+    done: THREE.map((repo) => ({ asset: repo, outcome: "read" as const, found: 0 })),
+  });
+  const FAILED = scan("failed", {
+    current: null,
+    done: [{ asset: THREE[0]!, outcome: "read", found: 0 }],
+  });
+  /** GET /api/repos: the three Repos, each with `last` as its last Scan. */
+  const reposWith = (last: ScanBody | null) => () =>
+    json(200, {
+      repos: THREE.map((repo) => ({
+        asset: repo,
+        installation_id: 42,
+        listed_at: "2026-12-08T08:00:00.000Z",
+        last_scan: last,
+      })),
+    });
+  /** GET /api/repos answering each of `scans` in turn, then the last again. */
+  const reposThrough = (...scans: ScanBody[]) => {
+    let reads = 0;
+    return () => reposWith(scans[Math.min(reads++, scans.length - 1)]!)();
+  };
+  /** A Team at step 3: GitHub connected and Repos chosen, no Scan run yet. */
+  const AT_STEP_3 = startOf({ githubConnected: true, reposChosen: true });
+  const status = () => within(stepCard()).getByRole("status");
+  const scanLink = () => within(stepCard()).queryByRole("link", { name: "Scan now on Setup" });
+
+  /** What Warden checked over three Repos and eight Rules: two found something, six passed. */
+  const rule = (n: number, topic: RuleTopic, found: boolean): RuleCoverage => ({
+    rule_id: `guard/rule-${n}`,
+    topic,
+    title: `Rule ${n}`,
+    found: found ? THREE.slice(0, 1) : [],
+    passed: found ? THREE.slice(1) : THREE,
+    not_checked: [],
+  });
+  const COVERAGE: CoverageSummaryBody = {
+    team: "org_a",
+    last_scan: {
+      id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+      started_at: "2026-12-08T09:00:20.000Z",
+      repos: THREE,
+      rules: [
+        rule(1, "secrets", true),
+        rule(2, "secrets", false),
+        rule(3, "secrets", false),
+        rule(4, "agent_permissions", true),
+        rule(5, "agent_permissions", false),
+        rule(6, "agent_permissions", false),
+        rule(7, "agent_tools", false),
+        rule(8, "agent_tools", false),
+      ],
+    },
+  };
+  const SCANNED_ADMIN = startOf({ githubConnected: true, reposChosen: true, scanRun: true });
+  const doneLine = () => stepCard().querySelector(".path-get")?.textContent;
+
+  it("says Done. and What Warden checked's one line once step 3 is Done", async () => {
+    renderMe("admin", {
+      firstDayStart: SCANNED_ADMIN,
+      guardCoverage: () => json(200, COVERAGE),
+    });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() =>
+      expect(doneLine()).toBe(
+        "Done. Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools. 6 passed, 2 found something.",
+      ),
+    );
+  });
+
+  it("says Done. alone once step 3 is Done when the coverage read is refused", async () => {
+    renderMe("admin", {
+      firstDayStart: SCANNED_ADMIN,
+      guardCoverage: () => json(500, { error: "boom" }),
+    });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(1));
+    await yourSessions();
+    expect(doneLine()).toBe("Done.");
+  });
+
+  it("keeps a Done step 3's See your Findings link while another Scan runs", async () => {
+    renderMe("admin", { firstDayStart: SCANNED_ADMIN, repos: reposWith(RUNNING) });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+    expect(within(stepCard()).getByRole("link", { name: "See your Findings" })).toHaveAttribute(
+      "href",
+      "/findings",
+    );
+  });
+
+  it.each<Role>(["member", "lead"])("sends a %s's Me no Repos or coverage read", async (role) => {
+    renderMe(role, { repos: reposWith(RUNNING), guardCoverage: () => json(200, COVERAGE) });
+    await firstDay();
+    await yourSessions();
+
+    expect(callsTo("/api/repos")).toHaveLength(0);
+    expect(callsTo("/api/guard/coverage")).toHaveLength(0);
+  });
+
+  it("shows no panel and keeps step 3's link when the Repos read is refused", async () => {
+    renderMe("admin", { firstDayStart: AT_STEP_3, repos: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(1));
+    await yourSessions();
+
+    expect(status()).toBeEmptyDOMElement();
+    expect(within(stepCard()).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos");
+    expect(doneLine()).toMatch(/^What you'll get:/);
+  });
+
+  describe("while a Scan is under way", () => {
+    // Only the timeouts are fake: vi.waitFor moves them on 50 ms for each check it makes.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("reads the Repos again every 5 s while a Scan is under way, and stops once none is", async () => {
+      renderMe("admin", {
+        firstDayStart: AT_STEP_3,
+        repos: reposThrough(QUEUED, RUNNING, DONE),
+      });
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Starting the Scan…"));
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(doneLine()).toBeUndefined();
+
+      await act(() => vi.advanceTimersByTimeAsync(4_800));
+      expect(callsTo("/api/repos")).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await vi.waitFor(() =>
+        expect(status()).toHaveTextContent("Checking https://github.com/acme/api · 1 of 3 Repos"),
+      );
+      expect(callsTo("/api/repos")).toHaveLength(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(callsTo("/api/repos")).toHaveLength(3);
+    });
+
+    it("keeps a failed Scan's panel on step 3, and brings back its Scan now on Setup link", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, FAILED) });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(scanLink()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() =>
+        expect(status()).toHaveTextContent("The Scan failed after 1 of 3 Repos."),
+      );
+      expect(within(stepCard()).getByRole("heading", { level: 3 })).toHaveTextContent(
+        "Run your first Scan",
+      );
+      expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos");
+      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("asks the shell's first-day start again once, when the Scan seen under way ends", async () => {
+      const props = renderMe("admin", {
+        firstDayStart: AT_STEP_3,
+        repos: reposThrough(RUNNING, DONE),
+      });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(props.refreshStart).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(props.refreshStart).toHaveBeenCalledTimes(1);
+    });
+
+    // Bug slice 8c (#1395): after a Scan that ended done, the link waits only for the start read asked at its end.
+    type StartRoute = NonNullable<Routes["firstDayStart"]>;
+    /** GET /api/me/first-day/start answering each of `answers` in turn, then the last again. */
+    const startThrough = (...answers: Routes["firstDayStart"][]): StartRoute => {
+      let reads = 0;
+      return () => answers[Math.min(reads++, answers.length - 1)]!();
+    };
+    const REFUSED: StartRoute = () => json(500, { error: "boom" });
+    const NOT_ANSWERED_YET: StartRoute = () => new Promise<Response>(() => {});
+    const kicker = () => stepCard().querySelector(".path-kicker");
+    /** Runs the Scan under way on step 3 to its end, done. */
+    const scanEndsDone = async () => {
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(scanLink()).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+    };
+
+    it("keeps Scan now on Setup hidden beside a Scan that ended done, until the start says step 3 is Done", async () => {
+      // The start read asked at the Scan's end hasn't answered: an answer saying no Scan has run brings the link back
+      // (#1395, below).
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, NOT_ANSWERED_YET),
+        repos: reposThrough(RUNNING, DONE),
+      });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
+      expect(scanLink()).not.toBeInTheDocument();
+    });
+
+    it("brings back Scan now on Setup beside a Scan that ended done once the start read asked at its end is refused", async () => {
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, REFUSED),
+        repos: reposThrough(RUNNING, DONE),
+      });
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(status()).toHaveTextContent("Scan done.");
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("brings back Scan now on Setup once a second refused start answers, the first refused before the Scan ended", async () => {
+      renderMe("admin", { firstDayStart: REFUSED, repos: reposThrough(RUNNING, DONE) });
+      // A refused start is nothing started: the path opens at step 1, and the person goes to step 3.
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      const step = await vi.waitFor(() => columnStep("Run your first Scan"));
+      act(() => step.click());
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(status()).toHaveTextContent("Scan done.");
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("brings back Scan now on Setup under the panel once the start read asked at the Scan's end says no Scan has run", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, DONE) });
+      await scanEndsDone();
+
+      await vi.waitFor(() => expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos"));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
+      expect(before(status(), scanLink()!)).toBe(true);
+      expect(within(stepCard()).getByRole("heading", { level: 3 })).toHaveTextContent(
+        "Run your first Scan",
+      );
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("turns step 3 Done with See your Findings once the start read asked at the Scan's end says a Scan has run, never showing Scan now on Setup between", async () => {
+      const second = deferred<Response>();
+      renderMe("admin", {
+        firstDayStart: startThrough(AT_STEP_3, () => second.promise),
+        repos: reposThrough(RUNNING, DONE),
+        guardCoverage: () => json(200, COVERAGE),
+      });
+      await scanEndsDone();
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(2));
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(kicker()).toHaveTextContent(/^Step 3 of 4$/);
+
+      second.resolve(
+        json(200, { ...START, githubConnected: true, reposChosen: true, scanRun: true }),
+      );
+      await vi.waitFor(() =>
+        expect(within(stepCard()).getByRole("link", { name: "See your Findings" })).toHaveAttribute(
+          "href",
+          "/findings",
+        ),
+      );
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(status()).toHaveTextContent("Scan done.");
+    });
+  });
+});
+
+// Spec #1275, stories 3 and 4: a Member's and a Lead's first day is the same numbered path as an Admin's, over two
+// steps: see the Team's Findings, then link a laptop if they like, the privacy lines inside that step.
+describe("a Member's and a Lead's first day path (#1378)", () => {
+  /** What the card says: its kicker, its title, its why line, what they'll get (or Done.), and its links. */
+  const cardSays = () => {
+    const card = stepCard();
+    return {
+      kicker: card.querySelector(".path-kicker")?.textContent,
+      title: within(card).getByRole("heading", { level: 3 }).textContent,
+      why: card.querySelector(".path-why")?.textContent,
+      get: card.querySelector(".path-get")?.textContent,
+      links: within(card)
+        .queryAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    };
+  };
+  const STEP_ONE = {
+    kicker: "Step 1 of 2",
+    title: "See your Team's Findings",
+    why: "See what Warden found in your Team's Repos, so you know what's open in the code you work on.",
+    get: "What you'll get: What Warden found, worst first, with why each Finding matters and how to fix it.",
+    links: [["See your Team's Findings", "/findings"]],
+  };
+  const BEFORE_SCAN =
+    "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.";
+  const LINK_WHY =
+    "Optional: link the laptop you code on, so your own Agent sessions show on this page, under a pseudonym.";
+  // A Lead starts Scans (#1388): with Repos, her line says so and links Scan now on Setup, as Findings' line does.
+  const LEAD_BEFORE_SCAN =
+    "Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it: Scan now on Setup.";
+  const LEAD_NO_REPOS =
+    "Nothing to see yet: your Team's Findings show once an Admin has chosen its Repos and its first Scan has run.";
+  const SCAN_NOW = ["Scan now", "/setup#setup-repos"];
+  const noScan = { firstDayStart: startOf({}) };
+  const reposNoScan = { firstDayStart: startOf({ githubConnected: true, reposChosen: true }) };
+  /** The card's line said while step 1 isn't done, read whole, with any link's words in it. */
+  const notYetLine = () =>
+    [...stepCard().querySelectorAll("p")]
+      .map((line) => line.textContent)
+      .find((words) => words?.startsWith("Nothing to see yet"));
+
+  it.each<[Role, string, string[][]]>([
+    ["member", BEFORE_SCAN, STEP_ONE.links],
+    ["lead", LEAD_BEFORE_SCAN, [SCAN_NOW, ...STEP_ONE.links]],
+  ])(
+    "shows a %s in a Team with Repos and no Scan the path at step 1: the column's two steps, and step 1's card with its why line, what they'll get, when the Findings show and its button to Findings",
+    async (role, line, links) => {
+      renderMe(role, reposNoScan);
+      const section = await firstDay();
+
+      expect(
+        within(section).getByRole("heading", { level: 2, name: "Your first day" }),
+      ).toBeInTheDocument();
+      expect(column()).toEqual([
+        ["See your Team's Findings", "step"],
+        ["Link your laptop (optional)", null],
+      ]);
+      expect(cardSays()).toEqual({ ...STEP_ONE, links });
+      expect(notYetLine()).toBe(line);
+      expect(hidePath()).toBeVisible();
+      expect(screen.queryByRole("list", { name: "Where to go next" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Hide this" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { name: "What Warden collects about you" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    },
+  );
+
+  it("tells a Lead in a Team with no Repos that its Findings show once an Admin has chosen them and a Scan has run, with no Scan now link", async () => {
+    renderMe("lead", noScan);
+    await firstDay();
+
+    expect(notYetLine()).toBe(LEAD_NO_REPOS);
+    expect(cardSays().links).toEqual(STEP_ONE.links);
+  });
+
+  it("opens a Member's path at step 2 in a Team with a Scan, step 1 marked done, the Link form in its card and no button", async () => {
+    renderMe("member");
+    await firstDay();
+
+    expect(column()).toEqual([
+      ["See your Team's Findings (done)", null],
+      ["Link your laptop (optional)", "step"],
+    ]);
+    expect(
+      [...screen.getByRole("list", { name: "Your steps" }).querySelectorAll(".step-mark")].map(
+        (mark) => mark.getAttribute("data-mark"),
+      ),
+    ).toEqual(["✓", "2"]);
+    expect(cardSays()).toEqual({
+      kicker: "Step 2 of 2 · optional",
+      title: "Link your laptop",
+      why: LINK_WHY,
+      get: "What you'll get: Your Agent sessions on this page, each with anything Warden flagged in it.",
+      links: [],
+    });
+    const card = within(stepCard());
+    expect(card.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
+    expect(card.getByRole("form", { name: "Link your laptop" })).toBeInTheDocument();
+    expect(card.getByText("How do I find it?")).toBeInTheDocument();
+
+    await userEvent.click(columnStep("See your Team's Findings"));
+    expect(cardSays()).toEqual({
+      ...STEP_ONE,
+      kicker: "Step 1 of 2 · done",
+      get: "Done.",
+    });
+    expect(screen.queryByText(BEFORE_SCAN)).not.toBeInTheDocument();
+  });
+
+  it("gives step 1 a closed What does this mean? saying the Scan uses rules, not an AI model, changes nothing, and only the Team sees the Findings", async () => {
+    renderMe("member", noScan);
+    await firstDay();
+
+    const summary = within(stepCard()).getByText("What does this mean?");
+    const details = summary.closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    await userEvent.click(summary);
+    expect(details).toHaveAttribute("open");
+    expect(
+      within(details).getByText(
+        "Warden checks with rules, not an AI model. It changes nothing in your Repos. Only your Team sees the Findings.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("gives step 2 a closed What does this mean? holding what Warden collects about you, at the Team's tier in Setup's words", async () => {
+    renderMe("member");
+    await firstDay();
+
+    const summary = within(stepCard()).getByText("What does this mean?");
+    const details = summary.closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    const lines = within(details)
+      .getAllByRole("listitem", { hidden: true })
+      .map((item) => item.textContent);
+    expect(lines).toEqual([
+      "When the agent hook is on, it sends what your coding agent does, at your Team's Privacy tier: Details: adds commands, file paths and URLs",
+      "Warden redacts what arrives, whatever the tier.",
+      "Your laptop user name is never stored. Warden keeps a pseudonym made from it, and other people in your Team see only the pseudonym.",
+      "A flag on a session means your agent's setup didn't cover something, not that you did wrong.",
+    ]);
+    await userEvent.click(summary);
+    expect(
+      within(details).getByRole("list", { name: "What Warden collects about you" }),
+    ).toBeVisible();
+  });
+
+  it("marks step 2 done once the person links in its card, the linked line in the form's place, with no reload", async () => {
+    await linkAda({ claimPseudonym: () => json(201, LINK) });
+
+    expect(await within(stepCard()).findByText(/^Linked on /)).toHaveTextContent(
+      "the pseudonym ab12cd34",
+    );
+    expect(column()).toEqual([
+      ["See your Team's Findings (done)", null],
+      ["Link your laptop (optional) (done)", "step"],
+    ]);
+    expect(cardSays().kicker).toBe("Step 2 of 2 · done");
+    expect(cardSays().get).toBe("Done.");
+    expect(callsTo("/api/me/first-day")).toHaveLength(1);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+  });
+
+  it("keeps a Link under way across a move to step 1 and back: a second press sends nothing, and its refusal and an opened How do I find it? stay (#1378 review)", async () => {
+    const late = deferred<Response>();
+    await linkAda({ claimPseudonym: () => late.promise });
+    await userEvent.click(screen.getByText("How do I find it?"));
+
+    await userEvent.click(screen.getByRole("button", { name: /Previous step/ }));
+    expect(cardSays().title).toBe("See your Team's Findings");
+    await userEvent.click(screen.getByRole("button", { name: /Next step/ }));
+    expect(cardSays().title).toBe("Link your laptop");
+    expect(linkButton()).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(linkButton());
+    late.resolve(
+      json(409, { error: "You've already linked another user name", code: "already_linked" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You've already linked another user name.",
+    );
+    expect(userNameField()).toHaveValue("ada");
+    expect(findItSteps()).toBeVisible();
+    expect(callsTo("/api/me/pseudonym").filter(([, i]) => i?.method === "PUT")).toHaveLength(1);
+  });
+
+  it("opens with step 2 done for a person linked already, even before the Team's first Scan, at step 1", async () => {
+    renderMe("member", { ...noScan, pseudonymLink: () => json(200, { link: LINK }) });
+    await firstDay();
+
+    expect(column()).toEqual([
+      ["See your Team's Findings", "step"],
+      ["Link your laptop (optional) (done)", null],
+    ]);
+  });
+
+  it("holds the Connect step's commands in step 2's card for a person with a Laptop profile, in the form's place", async () => {
+    renderMe("member", { myLaptopProfile: () => json(200, { hasLaptopProfile: true }) });
+    await firstDay();
+
+    const card = within(stepCard());
+    expect(await card.findByText("guard-local login --team org_a")).toBeInTheDocument();
+    expect(card.getByRole("heading", { name: "Connect your laptop" })).toBeInTheDocument();
+    expect(card.queryByRole("textbox", { name: "Your laptop user name" })).not.toBeInTheDocument();
+  });
+
+  it("keeps Ask Warden waiting while a Member's path shows, and gives it back once the first day is hidden", async () => {
+    const props = renderMe("member", {
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
+    await firstDay();
+    expect(props.panel.setOwnChat).toHaveBeenLastCalledWith(true);
+
+    await userEvent.click(hidePath());
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(props.panel.setOwnChat).toHaveBeenLastCalledWith(false);
+  });
+
+  it("says it's loading until the shell's start read answers", async () => {
+    const start = deferred<Response>();
+    renderMe("member", { firstDayStart: () => start.promise });
+
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+    await yourSessions();
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+    start.resolve(json(200, START));
+
+    await firstDay();
+    expect(cardSays().title).toBe("See your Team's Findings");
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+  });
+
+  it("takes a Member's path's start from the shell, reading none of its own", async () => {
+    serve({
+      me: meIn("org_a", "member"),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
+      pseudonymLink: () => json(200, { link: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
+      mySessions: () => json(200, NOT_LINKED),
+    });
+    render(
+      <MePage
+        getToken={vi.fn(async () => "session-token" as string | null)}
+        me={{ userId: "user_1", team: "org_a", role: "member", level: "quick" }}
+        onSessionEnded={vi.fn()}
+        refreshMe={vi.fn()}
+        panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() }}
+        firstDayStart={HEADER_NOTHING_STARTED}
+      />,
+    );
+
+    await firstDay();
+    expect(cardSays().title).toBe("See your Team's Findings");
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+  });
+
+  describe("opened at /me#connect-laptop", () => {
+    // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
+    const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+    beforeEach(() => {
+      scrolled.mockReset();
+      Element.prototype.scrollIntoView = scrolled;
+      window.history.replaceState(null, "", "/me#connect-laptop");
+    });
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each<[string, boolean]>([
+      ["without a Laptop profile", false],
+      ["with a Laptop profile", true],
+    ])(
+      "shows a Member's step 2 %s, before the Team's first Scan, and brings its card into view, the page's one #connect-laptop",
+      async (_, hasLaptopProfile) => {
+        renderMe("member", {
+          ...noScan,
+          myLaptopProfile: () => json(200, { hasLaptopProfile }),
+        });
+        await firstDay();
+        await yourSessions();
+
+        expect(cardSays().title).toBe("Link your laptop");
+        await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+        expect(scrolled.mock.contexts[0]).toBe(stepCard());
+        expect(document.querySelectorAll("#connect-laptop")).toHaveLength(1);
+        expect(stepCard()).toHaveAttribute("id", "connect-laptop");
+        // Step 1 is still where the path is: the card offers Back to it.
+        expect(screen.getByRole("button", { name: "Back to step 1" })).toBeVisible();
+      },
+    );
+  });
+
+  describe("moved to /me#connect-laptop while Me is open", () => {
+    const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+    beforeEach(() => {
+      scrolled.mockReset();
+      Element.prototype.scrollIntoView = scrolled;
+    });
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("moves a Member's path from step 1 to step 2 and brings its card into view (#1378 review)", async () => {
+      renderMe("member", noScan);
+      await firstDay();
+      await yourSessions();
+      expect(cardSays().title).toBe("See your Team's Findings");
+
+      act(() => {
+        window.history.replaceState(null, "", "/me#connect-laptop");
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+
+      expect(cardSays().title).toBe("Link your laptop");
+      expect(stepCard()).toHaveAttribute("id", "connect-laptop");
+      expect(scrolled).toHaveBeenCalled();
+      expect(scrolled.mock.contexts.at(-1)).toBe(stepCard());
+    });
+  });
+});
+
+// Spec #1275, story 12 (#1391): once the path is done, a card under the step card says what's next, by Role. The
+// Admin's whole card, at three widths, is e2e/me.spec.ts's.
+describe("You're set up (#1391)", () => {
+  const ADMIN_DONE = startOf({
+    githubConnected: true,
+    reposChosen: true,
+    scanRun: true,
+    invited: true,
+  });
+  const setUp = () => screen.queryByRole("region", { name: "You're set up" });
+  /** Each Next item in the card: its link's words and href, and the muted line after it. */
+  const nextItems = (card: HTMLElement) =>
+    within(within(card).getByRole("list", { name: "Next, you could…" }))
+      .getAllByRole("listitem")
+      .map((item) => {
+        const [link] = within(item).getAllByRole("link");
+        return [
+          link!.textContent,
+          link!.getAttribute("href"),
+          item.querySelector(".muted")?.textContent,
+        ];
+      });
+
+  it("gives an Admin whose four steps are Done the five Next items under the step card, the Fix PRs item's What does this mean? closed", async () => {
+    renderMe("admin", { firstDayStart: ADMIN_DONE });
+    const section = await firstDay();
+    const card = within(section).getByRole("region", { name: "You're set up" });
+
+    expect(within(card).getByRole("heading", { level: 3 })).toHaveTextContent("You're set up");
+    expect(nextItems(card)).toEqual([
+      [
+        "Let Warden open Fix PRs",
+        "/setup#setup-write",
+        "Give Warden write access, and it opens a pull request for the Findings it can fix.",
+      ],
+      [
+        "Turn on the agent hook",
+        "/setup#setup-hook",
+        "See what your coding agents do, and catch risky sessions.",
+      ],
+      [
+        "Install Guard Local",
+        "/setup#setup-laptop-profiles",
+        "Check each tool call your agents make on your Team's laptops, before it runs.",
+      ],
+      [
+        "Patch: add a Product",
+        "/products",
+        "Know when software you ship has a known vulnerability.",
+      ],
+      [
+        "Vouch: turn on a Catalogue",
+        "/setup#setup-catalogues",
+        "See how ready you are for an audit, like TISAX or ISO 27001.",
+      ],
+    ]);
+    const means = within(card).getByText("What does this mean?").closest("details")!;
+    expect(means).not.toHaveAttribute("open");
+    expect(means).toHaveClass("path-means");
+    expect(
+      within(means).getByText(
+        "A separate app with write access. It only opens a branch and a pull request for a Finding it can fix. Nothing reaches your default branch until you merge it.",
+      ),
+    ).not.toBeVisible();
+    // The step card stays as it is, and the card sits under it, above I know my way around.
+    expect(stepCard()).toHaveAccessibleName("Invite your Team");
+    expect(before(stepCard(), card)).toBe(true);
+    expect(before(card, hidePath())).toBe(true);
+  });
+
+  // A Lead's and a Member's path is done once the Team has run a Scan (renderMe's start): step 2 is optional.
+  it("gives a Lead whose path is done See the Overview alone", async () => {
+    renderMe("lead");
+    const card = await screen.findByRole("region", { name: "You're set up" });
+
+    expect(nextItems(card)).toEqual([
+      [
+        "See the Overview",
+        "/overview",
+        "Where your Team is, and whether you're ready for an audit.",
+      ],
+    ]);
+  });
+
+  it("gives a Member whose path is done its one line, with no list", async () => {
+    renderMe("member");
+    const card = await screen.findByRole("region", { name: "You're set up" });
+
+    expect(
+      within(card).getByText(
+        "Your Team's Findings and your sessions are here whenever you need them.",
+      ),
+    ).toBeVisible();
+    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Role, Routes]>([
+    [
+      "an Admin with steps left",
+      "admin",
+      { firstDayStart: startOf({ githubConnected: true, reposChosen: true, scanRun: true }) },
+    ],
+    ["a Lead before the Team's first Scan", "lead", { firstDayStart: startOf({}) }],
+    ["a Member before the Team's first Scan", "member", { firstDayStart: startOf({}) }],
+    [
+      "a Member linked before the Team's first Scan",
+      "member",
+      { pseudonymLink: () => json(200, { link: LINK }), firstDayStart: startOf({}) },
+    ],
+  ])(
+    "shows no You're set up for %s, whose path has a required step left",
+    async (_, role, routes) => {
+      renderMe(role, routes);
+      await firstDay();
+      await yourSessions();
+
+      expect(setUp()).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("the link step", () => {
@@ -1117,7 +2246,7 @@ describe("the link step", () => {
 });
 
 describe("hiding the first day", () => {
-  it("Hide this gives way to Show your first day again, with focus on it; that brings the section back, with focus on its heading", async () => {
+  it("I know my way around gives way to a Member's Show your first day again, with focus on it; that brings the path back, with focus on its heading", async () => {
     renderMe("member", {
       setFirstDay: (body) =>
         json(200, {
@@ -1127,7 +2256,7 @@ describe("hiding the first day", () => {
         }),
     });
     await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(hidePath());
 
     const show = await screen.findByRole("button", { name: "Show your first day again" });
     expect(show).toHaveFocus();
@@ -1141,27 +2270,80 @@ describe("hiding the first day", () => {
     expect(
       screen.queryByRole("button", { name: "Show your first day again" }),
     ).not.toBeInTheDocument();
+    expect(column()[1]).toEqual(["Link your laptop (optional)", "step"]);
     expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
       dismissed: false,
     });
   });
 
-  it.each<[Role, number]>([
-    ["admin", 1],
-    ["member", 0],
+  // Every Role hides the first-day path with its own button (#1358, #1378).
+  it.each<[Role, string]>([
+    ["admin", "I know my way around: show every page"],
+    ["lead", "I know my way around: show every page"],
+    ["member", "I know my way around: show every page"],
   ])(
-    "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
-    async (role, asks) => {
+    "asks /api/me again after a hide and after a show as %s, so the header and the landing at / follow (#945, #1337)",
+    async (role, hideButton) => {
+      let dismissed = false;
       const props = renderMe(role, {
-        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+        setFirstDay: () => {
+          dismissed = !dismissed;
+          return json(200, { dismissed, privacyTier: "details", place: null });
+        },
       });
-      await firstDay();
-      await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
-      await screen.findByRole("button", { name: "Show your first day again" });
+      await userEvent.click(await screen.findByRole("button", { name: hideButton }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show your first day again" }),
+      );
+      await screen.findByRole("button", { name: hideButton });
 
-      expect(props.refreshMe).toHaveBeenCalledTimes(asks);
+      expect(props.refreshMe).toHaveBeenCalledTimes(2);
     },
   );
+
+  // #1378 review: the shell reads the start only while /api/me says the first day shows (`readsFirstDayStart`), so Me
+  // asks /api/me again when its own read says it shows and /api/me didn't; once each time, and never beside a show's.
+  it("asks /api/me again once when only the page's read says a Member's first day shows, and only once after a show", async () => {
+    let dismissed = false;
+    serve({
+      me: meIn("org_a", "member"),
+      firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
+      setFirstDay: (body) => {
+        dismissed = (body as { dismissed: boolean }).dismissed;
+        return json(200, { dismissed, privacyTier: "details", place: null });
+      },
+      pseudonymLink: () => json(200, { link: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
+      mySessions: () => json(200, NOT_LINKED),
+    });
+    const props = {
+      getToken: vi.fn(async () => "session-token" as string | null),
+      me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
+      onSessionEnded: vi.fn(),
+      refreshMe: vi.fn(),
+      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
+    };
+    // The shell's /api/me said hidden; the page's read says it shows.
+    const { rerender } = render(<MePage {...props} readsFirstDayStart={false} />);
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+
+    // /api/me now says it shows, and the shell gives the start it read.
+    rerender(<MePage {...props} readsFirstDayStart firstDayStart={SCANNED} />);
+    await firstDay();
+    await userEvent.click(hidePath());
+    const show = await screen.findByRole("button", { name: "Show your first day again" });
+    expect(props.refreshMe).toHaveBeenCalledTimes(2);
+
+    // /api/me says hidden again; a show then asks it once, its own ask.
+    rerender(<MePage {...props} readsFirstDayStart={false} />);
+    await userEvent.click(show);
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledTimes(3));
+    rerender(<MePage {...props} readsFirstDayStart firstDayStart={SCANNED} />);
+    await firstDay();
+
+    expect(props.refreshMe).toHaveBeenCalledTimes(3);
+  });
 
   it("shows only Show your first day again when the server says it's hidden", async () => {
     renderMe("member", {
@@ -1177,7 +2359,7 @@ describe("hiding the first day", () => {
   it("a hide the server refuses (500) leaves the section showing, and says Warden couldn't save it", async () => {
     renderMe("member", { setFirstDay: () => json(500, { error: "boom" }) });
     await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(hidePath());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Warden couldn't save that. Try again.",
@@ -1192,7 +2374,7 @@ describe("hiding the first day", () => {
     const late = deferred<Response>();
     renderMe("member", { setFirstDay: () => late.promise });
     await firstDay();
-    const hide = screen.getByRole("button", { name: "Hide this" });
+    const hide = hidePath();
     await userEvent.click(hide);
 
     expect(hide).toHaveAttribute("aria-busy", "true");
@@ -1206,7 +2388,7 @@ describe("hiding the first day", () => {
   });
 
   it.each([
-    ["Hide this", false],
+    ["I know my way around: show every page", false],
     ["Show your first day again", true],
   ])("on a 403 from %s, asks /api/me again", async (button, dismissed) => {
     const props = renderMe("member", {
@@ -1235,7 +2417,7 @@ describe("hiding the first day", () => {
       "Link your laptop in Your first day to see your sessions here.",
     );
     team = "org_left";
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(hidePath());
 
     expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
       "Warden couldn't save that. Try again.",
@@ -1280,20 +2462,20 @@ function renderSwitchable(routes: Routes) {
     me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
-    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
   };
-  const { rerender } = render(<MePage {...props} />);
+  const { rerender } = render(<MePage {...props} firstDayStart={SCANNED} />);
   return (team: string) => {
     at.team = team;
-    rerender(<MePage {...props} me={{ ...props.me, team }} />);
+    rerender(<MePage {...props} firstDayStart={SCANNED} me={{ ...props.me, team }} />);
   };
 }
 
 describe("a Team switch after a hide", () => {
-  it("drops the old Team's refusal line under the new Team's Hide this", async () => {
+  it("drops the old Team's refusal line under the new Team's hide button", async () => {
     const switchTo = renderSwitchable({ setFirstDay: () => json(500, { error: "boom" }) });
     await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(hidePath());
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Warden couldn't save that. Try again.",
     );
@@ -1304,7 +2486,7 @@ describe("a Team switch after a hide", () => {
     expect(screen.queryByText("Warden couldn't save that. Try again.")).not.toBeInTheDocument();
   });
 
-  it("an old Team's hide still sending neither shows the new Team's Hide this busy nor stops it sending", async () => {
+  it("an old Team's hide still sending neither shows the new Team's hide button busy nor stops it sending", async () => {
     const late = deferred<Response>();
     const answers = [
       () => late.promise,
@@ -1312,14 +2494,14 @@ describe("a Team switch after a hide", () => {
     ];
     const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
     await firstDay();
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(hidePath());
     await vi.waitFor(() =>
       expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(1),
     );
 
     switchTo("org_b");
     await firstDay();
-    const hide = screen.getByRole("button", { name: "Hide this" });
+    const hide = hidePath();
     expect(hide).not.toHaveAttribute("aria-busy");
     await userEvent.click(hide);
 

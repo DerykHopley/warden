@@ -22,7 +22,7 @@ import {
   type Severity,
   type Status,
 } from "@warden/contracts";
-import type { Transaction } from "kysely";
+import type { ExpressionBuilder, Transaction } from "kysely";
 import type { Database } from "../schema.ts";
 import type { WithTeam } from "../with-team.ts";
 import {
@@ -48,6 +48,7 @@ import {
   type UncoveredPair,
   type UnreadPath,
 } from "./reconcile.ts";
+import { isRepoScan } from "./repo-scan.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
 import { applyStanding, type StandingSet } from "./standing.ts";
 import { applyDeviceChange, type DeviceFindingsChange } from "./device-change.ts";
@@ -61,6 +62,7 @@ export {
 } from "./decisions.ts";
 export { DAILY_EXPIRY, type ExpiryLimits } from "./expiry.ts";
 export { OVERVIEW_PERIOD_DAYS, type FindingsOverview } from "./overview.ts";
+export { isRepoScan } from "./repo-scan.ts";
 export { ProposalDecided, ProposalNotFound, ProposalPending } from "./proposals.ts";
 export {
   DAILY_JOB_LIMITS,
@@ -95,6 +97,44 @@ export interface CoverageEntry {
   asset: Asset;
   last_covered_at: string;
 }
+
+/** One Rule and Asset pair. */
+export interface RuleAssetPair {
+  rule_id: RuleId;
+  asset: Asset;
+}
+
+/** What a Team's newest applied Scan of one module covered and saw (spec #1275, story 10). */
+export interface LastScanCoverage {
+  id: string;
+  started_at: string;
+  /**
+   * The Assets and Rules the queued Scan named (its `scan_requests` row of the same id), skipped ones too; null with no
+   * row.
+   */
+  queued: { assets: Asset[]; rules: RuleId[] } | null;
+  /** The pairs it covered: an Asset it skipped, or a Rule it couldn't check on an Asset read in part, has none. */
+  covered: RuleAssetPair[];
+  /**
+   * The pairs it saw a Finding on (#1287), read from what is stored, as a later Spot run that sees a Finding again
+   * overwrites its `last_seen_scan`: a Finding whose `last_seen_scan` or `first_seen_scan` is this Scan, whatever its
+   * Status now; or one Open, Accepted or False positive now, on a pair this Scan covered, opened by a run that started
+   * no later than this Scan, last seen by a Spot run of the same module that started after it, and not Fixed as this
+   * Scan left it (Fixed by it, or by an earlier run with no change since). That last also takes in a Finding this Scan
+   * left as it was in a file it couldn't read, and a False positive Finding it covered but didn't see (reconcile never
+   * marks one Fixed, #1298), once a later Spot run sees it: the stored data can't tell either from one it saw. A newer
+   * run did see the problem, so `found` is never untrue of the Asset.
+   */
+  found: RuleAssetPair[];
+  /**
+   * The pairs it covered yet left an Open or Accepted Finding on as it was, unseen and not marked Fixed (one in a file
+   * it couldn't read): what the Scan saw there isn't known. A pair in `found` isn't listed here.
+   */
+  kept: RuleAssetPair[];
+}
+
+/** The tables a query reads from `findings as f`. */
+type FindingsAsF = Database & { f: Database["findings"] };
 
 /** What `propose` takes: who asks (a person or an agent), and the decision they suggest. */
 export type ProposeInput = ProposeBody & { requester: Actor };
@@ -217,6 +257,12 @@ export interface Findings {
   coverageSince(team: string, filter: { rules: RuleId[]; since: Date }): Promise<CoverageEntry[]>;
   /** When the Team's newest Spot run of `module` started, when that is at or after `since`; otherwise null. */
   lastSpotRunAt(team: string, filter: { module: Module; since: Date }): Promise<string | null>;
+  /**
+   * What the Team's newest applied Repo Scan of `module` (by `started_at`; `isRepoScan`: never a Spot run, nor a Device
+   * report's Scan, one with no `scan_requests` row that covered Device Assets only; nor a Scan only queued, running or
+   * failed) covered, saw and left as it was, each list of pairs ordered by Rule, then Asset; null before its first. One transaction.
+   */
+  lastScanCoverage(team: string, module: Module): Promise<LastScanCoverage | null>;
   /** One Finding's history, oldest first. Throws FindingNotFound for an id the Team doesn't have. */
   history(team: string, findingId: string): Promise<HistoryEntry[]>;
   /**
@@ -688,6 +734,151 @@ export function createFindings({
           .where("started_at", ">=", since)
           .executeTakeFirstOrThrow();
         return row.last === null ? null : isoDateTime(row.last);
+      });
+    },
+
+    lastScanCoverage(team, module) {
+      return withTeam(team, async (tx) => {
+        const scan = await tx
+          .selectFrom("scans")
+          .select(["id", "started_at"])
+          .where("module", "=", module)
+          // Only a Repo Scan, so never a Device report's Scan, however recent (#1316, #1324).
+          .where(isRepoScan("scans"))
+          .orderBy("started_at", "desc")
+          .orderBy("applied_at", "desc")
+          .orderBy("id", "desc")
+          .limit(1)
+          .executeTakeFirst();
+        if (scan === undefined) return null;
+        const request = await tx
+          .selectFrom("scan_requests")
+          .select(["assets", "rules"])
+          .where("id", "=", scan.id)
+          .where("module", "=", module)
+          .executeTakeFirst();
+        const covered = await tx
+          .selectFrom("scan_coverage")
+          .select(["rule_id", "asset_kind", "asset_ref"])
+          .where("scan_id", "=", scan.id)
+          .orderBy("rule_id")
+          .orderBy("asset_kind")
+          .orderBy("asset_ref")
+          .execute();
+        // Whether the Scan covered the Finding's Rule and Asset pair.
+        const pairCovered = (eb: ExpressionBuilder<FindingsAsF, "f">) =>
+          eb.exists(
+            eb
+              .selectFrom("scan_coverage as c")
+              .select("c.scan_id")
+              .whereRef("c.team_id", "=", "f.team_id")
+              .where("c.scan_id", "=", scan.id)
+              .whereRef("c.asset_kind", "=", "f.asset_kind")
+              .whereRef("c.asset_ref", "=", "f.asset_ref")
+              .whereRef("c.rule_id", "=", "f.rule_id"),
+          );
+        // A later Spot run that sees a Finding again overwrites `last_seen_scan`, so the Scan's sighting is read from
+        // what else is stored (#1287): see `LastScanCoverage.found`.
+        const found = await tx
+          .selectFrom("findings as f")
+          .select(["f.rule_id", "f.asset_kind", "f.asset_ref"])
+          .distinct()
+          .where("f.module", "=", module)
+          .where((eb) =>
+            eb.or([
+              eb("f.last_seen_scan", "=", scan.id),
+              eb("f.first_seen_scan", "=", scan.id),
+              eb.and([
+                // False positive too (#1298): marking one doesn't undo what the Scan saw.
+                eb("f.status", "in", ["open", "accepted", "false_positive"]),
+                pairCovered(eb),
+                // A `first_seen_scan` with no `scans` row is treated as started no later than the Scan, as reconcile's
+                // `runsStartedAfter` treats it.
+                eb.not(
+                  eb.exists(
+                    eb
+                      .selectFrom("scans as opener")
+                      .select("opener.id")
+                      .whereRef("opener.team_id", "=", "f.team_id")
+                      .whereRef("opener.id", "=", "f.first_seen_scan")
+                      .where("opener.started_at", ">", scan.started_at),
+                  ),
+                ),
+                eb.exists(
+                  eb
+                    .selectFrom("scans as later")
+                    .select("later.id")
+                    .whereRef("later.team_id", "=", "f.team_id")
+                    .whereRef("later.id", "=", "f.last_seen_scan")
+                    .where("later.kind", "=", "spot_run")
+                    .where("later.module", "=", module)
+                    .where("later.started_at", ">", scan.started_at),
+                ),
+                // It wasn't Fixed as the Scan left it: its newest history row written before the Scan was applied,
+                // or by the Scan itself, isn't `fixed`. A Finding Fixed earlier, which the Scan didn't see, and a
+                // later Spot run reopened isn't the Scan's sighting. A run the Scan's transaction waited on for the
+                // Team's lock writes after `applied_at` (when that transaction began), so its rows read as later.
+                eb(
+                  eb
+                    .selectFrom("finding_history as h")
+                    .select("h.status_after")
+                    .whereRef("h.team_id", "=", "f.team_id")
+                    .whereRef("h.finding_id", "=", "f.id")
+                    .where((h) =>
+                      h.or([
+                        // Read in SQL, not from `scan.applied_at`: a JS Date drops its microseconds.
+                        h(
+                          "h.at",
+                          "<=",
+                          h
+                            .selectFrom("scans as s")
+                            .select("s.applied_at")
+                            .whereRef("s.team_id", "=", "f.team_id")
+                            .where("s.id", "=", scan.id),
+                        ),
+                        h.and([h("h.actor_kind", "=", "scan"), h("h.actor_id", "=", scan.id)]),
+                      ]),
+                    )
+                    .orderBy("h.id", "desc")
+                    .limit(1),
+                  "is distinct from",
+                  "fixed",
+                ),
+              ]),
+            ]),
+          )
+          .orderBy("f.rule_id")
+          .orderBy("f.asset_kind")
+          .orderBy("f.asset_ref")
+          .execute();
+        // A covered pair's Open or Accepted Finding the Scan didn't see would be Fixed now, unless the Scan left it.
+        const kept = await tx
+          .selectFrom("findings as f")
+          .select(["f.rule_id", "f.asset_kind", "f.asset_ref"])
+          .distinct()
+          .where("f.module", "=", module)
+          .where("f.status", "in", ["open", "accepted"])
+          .where("f.last_seen_scan", "<>", scan.id)
+          .where(pairCovered)
+          .orderBy("f.rule_id")
+          .orderBy("f.asset_kind")
+          .orderBy("f.asset_ref")
+          .execute();
+        const pairKey = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) =>
+          `${row.rule_id} ${row.asset_kind} ${row.asset_ref}`;
+        const foundKeys = new Set(found.map(pairKey));
+        const pair = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) => ({
+          rule_id: row.rule_id,
+          asset: { kind: row.asset_kind, ref: row.asset_ref },
+        });
+        return {
+          id: scan.id,
+          started_at: isoDateTime(scan.started_at),
+          queued: request === undefined ? null : { assets: request.assets, rules: request.rules },
+          covered: covered.map(pair),
+          found: found.map(pair),
+          kept: kept.filter((row) => !foundKeys.has(pairKey(row))).map(pair),
+        };
       });
     },
 

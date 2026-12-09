@@ -151,6 +151,7 @@ describe("scanReposInTeam (#381)", () => {
     queued_at: "2026-11-25T09:00:00.000Z",
     started_at: null,
     ended_at: null,
+    progress: { current: null, done: [] },
   };
   const getToken = async () => "session-token" as string | null;
 

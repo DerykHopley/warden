@@ -6,18 +6,19 @@
 // which logs each of the server's calls to a file in a temporary folder (`E2E_FAKE_GITHUB_LOG`, handed to the server
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Every Team is written with its
 // Admin (`writeTeams`), then Acme, Bluebird, Cedar, Dahlia, Elm and Fir are opened through the API as their Admins
-// would (each Team's Member joins too); everyone opened here has their first day read as well (and each Admin's
-// hidden, so the header shows every page, #945), so a test lands by Role, not on Me (spec #561, story 6), and Hazel's
-// Mae is never opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made
-// for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets
-// one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
-// Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
-// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Use on my
-// laptop" on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from
-// a stale tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her
-// laptop in one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them
-// (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
-// story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
+// would (each Team's Member joins too); everyone opened here has their first day read as well, so none makes a first
+// visit (spec #561, story 6); each Admin's first day is hidden, so the header shows every page (#945), and so is Acme's
+// Member Grace's, so she lands by Role at `/`, not on Me, where a shown first day lands anyone (spec #1275, story 5);
+// Hazel's Mae is never opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key
+// made for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri
+// gets one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and
+// her Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
+// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Use on my laptop"
+// on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from a stale
+// tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her laptop in
+// one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo
+// Asset, a write grant and two Open Findings, for story 6's Fix PR and story 11's why-not line (`seedDahliaFixPr`);
+// Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
@@ -84,6 +85,7 @@ import {
   FRONTEND_API_HOST,
   GINKGO,
   GRACE,
+  GRETE,
   HAZEL,
   HAZEL_VERDICT,
   HEDY,
@@ -249,9 +251,10 @@ const DAHLIA_WRITE_INSTALLATION = 5151;
 
 /**
  * Dahlia's Fix PR for story 6, as warden_app inside withTeam: its one Repo Asset, as Dorothy's link of a read-app
- * installation would write it; a write grant on another installation, as Dorothy's would; and one Open
- * `guard/agent-can-read-env` Finding at `.claude/settings.json` on that Asset, from a Guard Scan reconciled as the demo
- * seed's are.
+ * installation would write it; a write grant on another installation, as Dorothy's would; and two fixable Open Findings
+ * at `.claude/settings.json` on that Asset, from a Guard Scan reconciled as the demo seed's are: a
+ * `guard/agent-can-read-env` one, for story 6's Fix PR and Ask Warden's story 3, and a `guard/blanket-bash-allow` one
+ * that story 11 accepts and reopens, so story 3 never reads a Finding while it's Accepted (#1326).
  */
 async function seedDahliaFixPr(connection: { host: string; port: number }, database: string) {
   await withAppPool(connection, database, async (withTeam) => {
@@ -272,7 +275,7 @@ async function seedDahliaFixPr(connection: { host: string; port: number }, datab
       module: "guard",
       started_at: new Date(Date.now() - 3_600_000).toISOString(),
       assets: [asset],
-      rules: ["guard/agent-can-read-env"],
+      rules: ["guard/agent-can-read-env", "guard/blanket-bash-allow"],
       observations: [
         {
           asset,
@@ -281,6 +284,14 @@ async function seedDahliaFixPr(connection: { host: string; port: number }, datab
           severity: "high",
           title: "The agent can read .env files",
           evidence: { summary: `permissions.allow in ${path} lets the agent read .env` },
+        },
+        {
+          asset,
+          rule_id: "guard/blanket-bash-allow",
+          location: { kind: "file", path },
+          severity: "high",
+          title: "A broad Bash allow gets round the agent's deny rules",
+          evidence: { summary: `permissions.allow in ${path} holds Bash(*)` },
         },
       ],
     });
@@ -706,8 +717,15 @@ export default async function globalSetup() {
     await writeTeams(connection, database.name, teams);
     // Opening Warden as each Team's Admin reads their first day; Grace's first visit joins Acme as a Member, and
     // Margaret's joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would,
-    // so their tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
-    const open = async (person: Person, team: Team, role: "admin" | "member") => {
+    // so none makes a first visit: only a person never opened here does (e2e/me.spec.ts). A shown first day (any Role)
+    // lands on Me at `/` (spec #1275, story 5), so the Admins and Grace, whose first days are hidden below, land by Role
+    // (Admin → Overview, Member → Findings), and every other seeded Member lands on Me.
+    const open = async (
+      person: Person,
+      team: Team,
+      role: "admin" | "member",
+      { hideFirstDay = role === "admin" } = {},
+    ) => {
       if (!teams.includes(team)) {
         throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
       }
@@ -720,8 +738,9 @@ export default async function globalSetup() {
           throw new Error(`opening ${team.name} as ${person.userId}: ${path} ${res.status}`);
       }
       // An Admin's first day narrows the header until it's hidden (#945): these Admins have hidden theirs, so every
-      // test sees the six page links. A creator's own new Team shows it (e2e/name-your-team.spec.ts).
-      if (role === "admin") {
+      // test sees the six page links. A creator's own new Team shows it (e2e/name-your-team.spec.ts). Anyone whose
+      // first day shows lands on Me (spec #1275, story 5), so the Member the tests land at `/` has hidden hers too.
+      if (hideFirstDay) {
         const res = await fetch(`${origin}/api/me/first-day`, {
           method: "PUT",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -732,7 +751,9 @@ export default async function globalSetup() {
       }
     };
     await open(ACME.admin, ACME, "admin");
-    await open(GRACE, ACME, "member");
+    // Grace is the Member the tests land at `/` (findings.spec.ts, ask-warden.spec.ts, landing.spec.ts), so her first
+    // day is hidden and she lands on Findings; every other seeded Member's shows.
+    await open(GRACE, ACME, "member", { hideFirstDay: true });
     // Grace approves her laptop's code at /device (e2e/device-login.spec.ts): that needs a Laptop profile (#809).
     await seedGraceLaptopProfile(connection, database.name, profileSecretsKey);
     await open(BLUEBIRD.admin, BLUEBIRD, "admin");
@@ -752,6 +773,18 @@ export default async function globalSetup() {
     await open(FIR.admin, FIR, "admin");
     await open(JOAN, FIR, "member");
     await seedFirControl(connection, database.name);
+    // Grete, Fir's Lead (e2e/me.spec.ts, spec #1275 story 3): opened as a Member, then made a Lead by Frances, as People
+    // would; her first day still shows.
+    await open(GRETE, FIR, "member");
+    {
+      const token = await sessionToken(privateKey, origin, FRANCES, FIR, "admin");
+      const res = await fetch(`${origin}/api/team/members/${GRETE.userId}/role`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "lead" }),
+      });
+      if (!res.ok) throw new Error(`making ${GRETE.userId} Fir's Lead: ${res.status}`);
+    }
     // Ginkgo is story 7's alone (e2e/hook.spec.ts): two hook tokens, issued 50 and 25 hours ago.
     await open(BARBARA, GINKGO, "admin");
     const hookTokens = await seedGinkgoHookTokens(connection, database.name);

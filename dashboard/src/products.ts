@@ -98,13 +98,16 @@ export function rereadsAfterDroppedDelete(result: DeleteResult | TeamCheckRefuse
   return result.kind === "deleted" || result.kind === "not-found";
 }
 
-/** The Products pages shown now, each told when a dropped change may have changed a Team's Products. */
+/**
+ * The Products pages shown now and the shell, each told when a dropped change may have changed a Team's Products.
+ */
 const productsWatchers = new Set<(team: string | null) => void>();
 
 /**
  * Calls `watcher` with the Team whenever a dropped save or delete may have changed that Team's Products; it returns
  * the call that stops it. A Team switch mounts a fresh Products page, so the page that sent a change may be gone by
- * the time its answer arrives: the page shown then is the one that reads the list again.
+ * the time its answer arrives: the page shown then is the one that reads the list again, and the shell reads the
+ * first-day start again (#1380).
  */
 export function watchProducts(watcher: (team: string | null) => void): () => void {
   productsWatchers.add(watcher);

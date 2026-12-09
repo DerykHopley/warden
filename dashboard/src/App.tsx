@@ -15,14 +15,16 @@ import {
   type ComponentType,
   type CSSProperties,
 } from "react";
-import { askAboutTeam, type GetToken, type Refused } from "./api.ts";
+import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { readHeaderStart, shownOnFirstDay, type HeaderStart } from "./first-day.ts";
+import type { HeaderStart } from "./first-day.ts";
+import { adminHeaderShows, firstDayPath, pageReached } from "./first-day-path.ts";
+import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
-import { adminFirstDayShows, DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
+import { DEVICE_APPROVAL_PAGE, firstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
@@ -30,8 +32,8 @@ import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
-import { askInTeam } from "./products.ts";
 import { ProductsPage } from "./Products.tsx";
+import { watchProducts } from "./products.ts";
 import {
   forgetReturnPath,
   keptReturnPath,
@@ -169,10 +171,28 @@ export type PageProps = {
   /** The Ask Warden panel: what the page is talking about, and opening it. Without a context it names the page. */
   panel: PagePanel;
   /**
-   * Read again what the header shows while an Admin's first day shows (#945), after a change that may add a page: a
-   * Product saved, a Scan finished.
+   * Read the Team's first-day start again while the person's first day shows (#945, #1378), after a change that may
+   * move their path on (spec #1275) or bring the Team a Finding (#951): a Scan finished, a Product saved (its Patch Scan
+   * may find one). The header then shows the pages the path has reached, for every Role (#1379).
    */
   refreshStart?: () => void;
+  /**
+   * The Team's first-day start as the shell read it while the person's first day shows (#945, #1378), so Me's
+   * first-day path opens on the same answer as the header, with no read of its own (#1358): null until it answers and
+   * while the shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
+   */
+  firstDayStart?: HeaderStart | null;
+  /**
+   * How many answers the shell's start read has given (`useFirstDayStart`'s `answers`): after `refreshStart`, a page
+   * knows its answer came when this moves on, even a refusal after a refusal (#1395). Missing never moves on.
+   */
+  firstDayStartAnswers?: number;
+  /**
+   * Whether the shell reads the first-day start: while /api/me says the person's first day shows. Me's own read can say
+   * otherwise (another tab showed it again), and then asks /api/me again, rather than wait on a start never read
+   * (#1378 review). Missing counts as reading.
+   */
+  readsFirstDayStart?: boolean;
 };
 
 type Page = { path: string; label: string; Page: ComponentType<PageProps> };
@@ -209,6 +229,19 @@ const PAGES: (Page & {
     alsoAt: { [DEVICE_APPROVAL_PAGE]: { Page: DeviceApprovalPage, label: "Approve a laptop" } },
   },
 ];
+
+/**
+ * Whether the header shows `page` while the person's first day shows, over the start read (null until it answers):
+ * an Admin's by `adminHeaderShows`; a Member's and a Lead's, the pages their path has reached (#1379), as #1376's
+ * established rule would never trim a Team that always has a second person. With no Role yet, Me only.
+ */
+function firstDayHeaderShows(page: string, role: Role | null, start: HeaderStart | null): boolean {
+  if (role === null) return page === ME_PAGE;
+  if (role === "member" || role === "lead") {
+    return pageReached(page, start === null ? null : firstDayPath(role, start), true);
+  }
+  return adminHeaderShows(page, start);
+}
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
 const currentPath = () => withoutTrailingSlash(location.pathname);
@@ -249,9 +282,6 @@ const switcher = (
 const ME_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
 };
-
-/** The shell's read of what an Admin's Team has started, while their first day shows (#945); `off` otherwise. */
-type StartResult = { kind: "start"; start: HeaderStart } | { kind: "off" } | Refused;
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useWardenAuth();
@@ -295,8 +325,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         path !== DEVICE_APPROVAL_PAGE,
     );
   }
-  // At `/`, a first visit, an Admin's first day or the person's Role picks the page, once /api/me has answered; until
-  // then no page shows.
+  // At `/`, a first visit, a shown first day (any Role) or the person's Role picks the page, once /api/me has answered;
+  // until then no page shows.
   const landing = !signedIn?.role
     ? null
     : path === "/"
@@ -351,33 +381,31 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   }
   const { openFloating, uncover } = panelState;
 
-  // While an Admin's first day shows (#945), the header shows the pages they can start with, from what the Team has
-  // started; pages read it again after a change that may add one (`refreshStart`). Until /api/me first answers, and
-  // until the start is read, only the pages that always show, so links are only ever added as the shell opens; a
-  // refused read shows every page, as does a Team switch while /api/me answers again.
-  const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
-  const askStart = useCallback(
-    (): Promise<StartResult> =>
-      adminFirstDay
-        ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readHeaderStart(inTeam);
-            return "kind" in start ? start : { kind: "start" as const, start };
-          })
-        : Promise.resolve({ kind: "off" }),
-    [adminFirstDay, getToken, team],
+  // While anyone's first day shows (#945, #1379), the header shows the pages their first-day path has reached (spec
+  // #1275, story 5), from what the Team has started: an Admin's by `adminHeaderShows` (Findings once the Team has one,
+  // #951, and every page for a Team already in use, #1376), a Member's and a Lead's by `pageReached` (Findings and Me
+  // until the Team's first Scan, then every page). Pages read it again after a change that may move the path on
+  // (`refreshStart`). Until /api/me first answers, and until the start is read, only Me, so links are only ever added
+  // as the shell opens; a refused read shows every page, as does a Team switch while /api/me answers again. Me's
+  // first-day path opens on the same answer (`firstDayStart`), so the start is read once (#1358, #1378).
+  const readsStart = signedIn !== null && firstDayShows(signedIn);
+  const start = useFirstDayStart(getToken, team, readsStart, onSessionEnded);
+  // A save or delete the Products page forgot (a Team switch, a Role change) whose answer may have changed the Products
+  // of the Team shown reads the start again, whichever page shows now (#1380); `rereadsAfterDrop` and
+  // `rereadsAfterDroppedDelete` say which answers tell it.
+  const { refresh: refreshStart } = start;
+  useEffect(
+    () =>
+      watchProducts((changedIn) => {
+        if (changedIn === team) refreshStart();
+      }),
+    [team, refreshStart],
   );
-  const startRead = useWardenCall(askStart, onSessionEnded);
-  const headerStart =
-    startRead.result !== "loading" && startRead.result.kind === "start"
-      ? startRead.result.start
-      : null;
-  const startRefused =
-    startRead.result !== "loading" &&
-    startRead.result.kind !== "start" &&
-    startRead.result.kind !== "off";
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
-  const everyPage = meFirstAnswered && (!adminFirstDay || startRefused);
-  const headerPages = PAGES.filter(({ path }) => everyPage || shownOnFirstDay(path, headerStart));
+  const everyPage = meFirstAnswered && (!readsStart || start.refused);
+  const headerPages = PAGES.filter(
+    ({ path }) => everyPage || firstDayHeaderShows(path, signedIn?.role ?? null, start.read),
+  );
 
   // The floating panel starts below the header, so the header's controls stay reachable while it floats.
   const headerRef = useRef<HTMLElement>(null);
@@ -392,7 +420,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const frameStyle = (
     headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
   ) as CSSProperties | undefined;
-  // Whether the page shows a chat of its own (Me's conversation): the panel waits until a Finding is focused.
+  // Whether the page asks the panel to wait (Me, while an Admin's first-day path shows; #945, #1358): the panel waits
+  // until a Finding is focused.
   const [ownChat, setOwnChat] = useState(false);
   const pagePanel = useMemo<PagePanel>(
     () => ({ setContext: setPageContext, open: openFloating, uncover, setOwnChat }),
@@ -490,13 +519,16 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               onSessionEnded={onSessionEnded}
               refreshMe={me.refresh}
               panel={pagePanel}
-              refreshStart={startRead.refresh}
+              refreshStart={start.refresh}
+              firstDayStart={start.forPath}
+              firstDayStartAnswers={start.answers}
+              readsFirstDayStart={readsStart}
             />
           )}
         </main>
       </div>
-      {/* On Me, an Admin's first day is Warden's conversation, a chat of its own: while it shows, the Ask Warden panel
-          waits until a Finding is focused (pressed in Your sessions). */}
+      {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
+          is focused (pressed in Your sessions). */}
       {showsPage && !(ownChat && panelContext.focus === null) && (
         <AskWardenPanel
           panel={panelState}

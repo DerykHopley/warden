@@ -62,8 +62,14 @@ export const WRITE_APP: WardenApp = {
   heading: "Grant write access",
 };
 
+/** The id of Setup's GitHub heading: the first day's Connect GitHub step links to it (#945, #1337). */
+export const GITHUB_ANCHOR = "setup-github";
+
 /** The id of Setup's Repos heading, where Scan now is: Findings' "Scan now" link lands on it (#342). */
 export const REPOS_ANCHOR = "setup-repos";
+
+/** The id of Setup's Grant write access heading: an Admin's Fix PR section with no write grant links to it (#1326). */
+export const WRITE_ANCHOR = "setup-write";
 
 export type GitHubAppResult =
   | { kind: "app"; app: GitHubAppBody }

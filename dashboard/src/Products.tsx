@@ -343,7 +343,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
 
   /**
    * After a delete, or a 404 (the Product was already gone): the list without it until it's read again, and focus on
-   * Add, or on the page's heading while Add waits for the frameworks.
+   * Add, or on the page's heading while Add waits for the frameworks. The start is read again too, as the Team may have
+   * no Product left, so the header shows only the pages its path has reached (#1380).
    */
   function afterDelete(id: string) {
     setConfirmOpen(null);
@@ -353,6 +354,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
         : { ...old, products: old.products.filter((product) => product.id !== id) },
     );
     list.refresh();
+    refreshStart?.();
     focusOn(["add", "heading"]);
   }
 
@@ -425,20 +427,24 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
         list.refresh();
-        // A Product, and the Patch Scan its save ran, may add Products and Findings to the header (#945).
+        // The Patch Scan this save ran may bring the Team a Finding: the start is read again, so the header shows
+        // Findings (#951).
         refreshStart?.();
         focusOn(`name:${result.product.id}`);
         setOpen(null);
         return;
       case "invalid":
         return refuse(result.error === null ? REFUSED : onScreen(result.error, draft));
+      // The Team's Products may have changed, so the list and the start are read again, as after a save (#1380).
       case "not-found":
         refuse(PRODUCT_GONE);
         list.refresh();
+        refreshStart?.();
         return;
       case "maybe-saved":
         refuse(MAYBE_SAVED);
         list.refresh();
+        refreshStart?.();
         return;
       default:
         return showRefusal(result, refuse);

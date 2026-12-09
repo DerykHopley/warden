@@ -187,6 +187,7 @@ button:focus-visible,
 .new-team:focus-visible,
 .level-line a:focus-visible,
 .setup-line a:focus-visible,
+.path-card .muted a:focus-visible,
 .setup-link a:focus-visible,
 .catalogue-licence a:focus-visible,
 .how-to summary:focus-visible,
@@ -194,6 +195,7 @@ button:focus-visible,
 .asset-link:focus-visible,
 .patch-links a:focus-visible,
 .fix-pr-link a:focus-visible,
+.fix-pr-setup:focus-visible,
 .chat-message.from-warden a:focus-visible,
 .control-findings a:focus-visible,
 .panel-divider:focus-visible,
@@ -215,17 +217,18 @@ h1[data-focus]:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
-.next-steps a:focus-visible,
 .connect-step a:focus-visible,
-.conversation-pages a:focus-visible,
 .module-steps a:focus-visible,
-a.conversation-tile:focus-visible,
-.conversation-collects summary:focus-visible,
+.path-button:focus-visible,
+.path-means summary:focus-visible,
+.set-up-next a:focus-visible,
+.path-keeps a:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .email-form-home a:focus-visible,
 .first-day h2:focus-visible,
 .first-day h3:focus-visible,
+.first-day h4:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
@@ -1445,6 +1448,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .start-here h2,
+.what-checked h2,
 .all-findings h2,
 .audit h2,
 .setup-section h2 {
@@ -1452,6 +1456,33 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+/* What Warden checked (spec #1275, story 10): a card under the summary's lines, above "Start here". Its h2 is the
+   section headings' (the card's first child, so no space above); its button the secondary Button; the Rules by topic a
+   quiet list, a Repo's long ref wrapping rather than the page scrolling sideways. */
+.what-checked {
+  margin-top: 24px;
+}
+
+.what-checked p {
+  margin: 0 0 12px;
+}
+
+.what-checked h3 {
+  margin: 16px 0 4px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.what-checked ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.what-checked li {
+  overflow-wrap: anywhere;
 }
 
 /* Under 640px the cards stack; from 640px they wrap two or three to a row; from 1100px five sit in a row. */
@@ -1745,7 +1776,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .level-line a,
 .setup-line a,
-.setup-link a {
+.setup-link a,
+/* A link in a step card's line, as a Lead's Scan now before the first Scan (#1388). */
+.path-card .muted a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -1766,13 +1799,86 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
-/* "Scan now" above the repo list, with "A Scan is under way." beside it; the line wraps under the button when narrow. */
+/* "Scan now" above the repo list, with the Scan progress panel under it. */
 .scan-now {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
   margin: 0 0 16px;
+}
+
+/* The Scan progress panel (spec #1275, story 8), the owner's prototype: a box on --focus-bg, the first line, the
+   journey's bar (a --chip track, an --accent fill whose width eases, and doesn't move with reduced motion), a line per
+   Repo (a done Repo's tick in --ok, its words in --muted), then what it checks for. A long ref wraps. */
+.scan-progress {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  background: var(--focus-bg);
+  border: 1px solid var(--focus-line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.scan-progress-head {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+/* With no Scan shown, the status region waits on the page empty (so its first line is announced), taking no room. */
+.scan-progress-head:empty {
+  margin: 0;
+}
+
+.scan-progress-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  background: var(--chip);
+  border-radius: 999px;
+}
+
+.scan-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 300ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress-fill {
+    transition: none;
+  }
+}
+
+.scan-progress-repos {
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The mark in a column of its own, so a ref that wraps lines up under itself. */
+.scan-progress-repos li {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  padding: 2px 0;
+}
+
+.scan-progress-mark {
+  color: var(--muted);
+}
+
+.scan-progress-mark.ticked {
+  color: var(--ok);
+}
+
+.scan-progress-ref {
+  font-family: var(--font-mono);
+}
+
+.scan-progress-topics {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 /* Each GitHub app's how-to on Setup, the read-only app's (#407) and the write app's (#224, story 16): a disclosure on
@@ -2926,8 +3032,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-size: 0.875rem;
 }
 
-/* The link, a 44px target with the focus ring, and who opened it on the line under it. */
-.fix-pr-link a {
+/* The link, a 44px target with the focus ring, and who opened it on the line under it. An Admin's link to Setup's
+   Grant write access (.fix-pr-setup), with no write grant, is the same target; its words wrap at 390px. */
+.fix-pr-link a,
+.fix-pr-setup {
   display: inline-flex;
   align-items: center;
   min-width: 44px;
@@ -3173,8 +3281,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
-/* The Me page (People spec #561): the first-day section as one card, its three parts under h3s, Hide this at its end.
-   Hidden, only Show your first day again stays. Each line a refusal gets sits under the control it answers. */
+/* The Me page (People spec #561): every Role's first day, now the first-day path below (#1358, #1378). Hidden, only
+   Show your first day again stays. Each line a refusal gets sits under the control it answers. */
 .first-day {
   max-width: 640px;
 }
@@ -3247,13 +3355,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-top: 8px;
 }
 
-.next-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.next-steps a,
 .connect-step a {
   display: inline-flex;
   align-items: center;
@@ -3264,7 +3365,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 /* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
    profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
-   Copy button. The /device address is a link with Where to go next's 44px target, its long origin wrapping too. */
+   Copy button. The /device address is a link with a 44px target, its long origin wrapping too. */
 .connect-step {
   margin: 0;
   padding-left: 20px;
@@ -3305,103 +3406,325 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* An Admin's first day (#945): Warden's conversation. A wider card: the chat across it, its log bounded and scrolling,
-   the answers as big tiles under it, the quiet other ways under them. The started modules' steps are Your modules',
-   under the card. */
-.first-day.conversation {
-  max-width: 1040px;
+/* Words a screen reader says that the page shows another way: a column step's "(done)" beside its ✓ mark. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
-.conversation-head {
+/* Every Role's first-day path (Me, #1358, #1378): the numbered column of steps, with the line on what Warden reads and
+   keeps under it (#1401), and the step card. From 760px of window the column sits left of the card, about 240px wide;
+   under that, above it. Every control a 44px target; long words wrap
+   rather than push the page sideways. */
+.first-day-path {
+  max-width: 960px;
+}
+
+.path-body {
+  display: grid;
+  gap: 16px 24px;
+  align-items: start;
+}
+
+/* The sections Me shows under the path while the first day shows (Your modules, Your sessions, an Admin's Connect
+   card, #1413): as wide as the path, and from 760px in its right-hand column, their left edge at the step card's (the
+   column's 240px and the 24px gap). Under 760px, where the column stacks above the card, they start where it does. */
+.path-under {
+  max-width: 960px;
+}
+
+@media (min-width: 760px) {
+  .path-body {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .path-under {
+    padding-left: calc(240px + 24px);
+  }
+}
+
+.path-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.path-steps li + li {
+  margin-top: 4px;
+}
+
+/* A step in the column: its mark and title, the whole row the button. The step the card shows has the focus fill. */
+button.path-step {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin-bottom: 12px;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  color: var(--fg);
+  background: none;
+  border: 1px solid transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.conversation-head h2 {
-  margin: 0 auto 0 0;
+button.path-step:hover {
+  background: var(--chip);
 }
 
-.conversation-chat {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+button.path-step[aria-current="step"] {
+  background: var(--focus-bg);
+  border-color: var(--focus-line);
+  font-weight: 600;
+}
+
+.path-column {
   min-width: 0;
 }
 
-/* The log keeps the card's surface, so each Chat message keeps its own look: Warden's on --bg, the person's on --chip. */
-.conversation-log {
-  max-height: min(60vh, 560px);
-  overflow-y: auto;
-  padding: 16px;
+/* Under the steps (story 13, #1401): what Warden reads and keeps, small and muted, and its link to the README, a
+   45px target as the step's button is (#1305). Under the column at every width, so above the card under 760px. */
+.path-keeps {
+  margin: 12px 0 0;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.path-keeps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+
+.path-main {
+  min-width: 0;
+}
+
+.path-card {
+  max-width: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.path-kicker {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.first-day .path-card h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+}
+
+/* Step 1's trust box (story 2): each term beside its words, and above them on a phone. */
+.path-trust {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 8px;
+  padding: 12px 16px;
+  background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 
-.conversation-pages {
+.path-trust div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0 12px;
+}
+
+.path-trust dt {
+  font-weight: 600;
+}
+
+.path-trust dd {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .path-trust div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.path-means {
+  margin: 12px 0 0;
+}
+
+.path-means summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: var(--radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+.path-means summary::-webkit-details-marker {
+  display: none;
+}
+
+.path-means summary::before {
+  content: "▸";
+}
+
+.path-means[open] summary::before {
+  content: "▾";
+}
+
+.path-means p {
+  margin: 0 0 8px;
+}
+
+/* A Member's and a Lead's step 2 (#1378): what Warden collects about them, as a list under What does this mean?. */
+.path-means .first-day-lines {
+  margin: 0 0 8px;
+}
+
+/* A step that isn't required: "(optional)" beside its title in the column, in the muted ink and the plain weight. */
+.step-optional {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* A step whose action sits in its card (a Member's and a Lead's step 2, #1378): the link form, or the Connect step
+   under its own h4, after what they'll get, where the button would be. */
+.path-action {
+  margin-top: 16px;
+}
+
+.first-day .path-action h4 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  border-radius: var(--radius);
+}
+
+.path-action .link-form + .notice,
+.path-action > p {
+  margin: 12px 0 0;
+}
+
+.path-action .connect-step {
+  margin-top: 8px;
+}
+
+.path-get {
+  margin: 16px 0 0;
+  padding: 8px 12px;
+  background: var(--chip);
+  border-radius: var(--radius);
+}
+
+.path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* The step's one button: a link dressed as the primary Button. 45px, a pixel over the 44px target, as the landing's
+   buttons are for Firefox's fractional boxes (#1305). */
+.path-button.primary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 18px;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.path-button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
+}
+
+.path-prevnext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.path-next {
+  margin-left: auto;
+}
+
+.path-end {
+  margin-top: 12px;
+}
+
+/* You're set up (story 12, #1391): a card under the step card once the path is done, with what's next by Role. Each
+   Next item is a link in the accent colour, a 45px target as the step's button is (#1305), with its one muted line
+   under it. */
+.path-set-up {
+  max-width: none;
+  min-width: 0;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+.first-day .path-set-up h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-size: 1.25rem;
+}
+
+.path-set-up > p,
+.set-up-next li > p {
+  margin: 0;
+}
+
+.set-up-next {
   margin: 8px 0 0;
-  padding-left: 20px;
+  padding: 0;
+  list-style: none;
 }
 
-.conversation-pages li + li {
-  margin-top: 4px;
+.set-up-next li + li {
+  margin-top: 8px;
 }
 
-.conversation-pages a,
+.set-up-next a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  color: var(--accent);
+  border-radius: var(--radius);
+  font-weight: 500;
+}
+
+.set-up-next .path-means {
+  margin: 0;
+}
+
+/* A Module's step on Your modules (#945): a link in the accent colour. */
 .module-steps a {
   color: var(--accent);
   border-radius: var(--radius);
 }
 
-.conversation-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-
-/* A choice tile: a button, or a link for Take me there, dressed alike. */
-.conversation-tile {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 120px;
-  padding: 20px;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-family: var(--font-head);
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.25;
-  text-align: left;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.conversation-tile:hover:not([aria-disabled="true"]) {
-  background: var(--focus-bg);
-  border-color: var(--focus-line);
-}
-
-@container app-column (max-width: 639px) {
-  .conversation-tile {
-    min-height: 72px;
-    font-size: 1.125rem;
-  }
-}
-
-.conversation-besides {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 4px;
-  font-size: 0.875rem;
-}
-
-/* A quiet action that reads as a link: Start over, and the conversation's other ways. */
+/* A quiet action that reads as a link: the first-day path's Previous, Next and show every page. */
 button.text-button {
   padding: 0 8px;
   color: var(--accent);
@@ -3416,35 +3739,6 @@ button.text-button {
    under another on a phone. */
 .your-modules {
   margin-top: 32px;
-}
-
-/* While an Admin's first day shows, the conversation and Your modules share Me's full width: from 1100px of column,
-   Your modules is a column of its own beside the chat (300 to 360px, its cards one under another); under that, it
-   stacks under the conversation, its cards in a row. */
-.first-day-layout {
-  display: grid;
-  gap: 32px;
-}
-
-.first-day-layout .first-day.conversation {
-  max-width: none;
-  min-width: 0;
-}
-
-.first-day-layout .your-modules {
-  margin-top: 0;
-  min-width: 0;
-}
-
-@container app-column (min-width: 1100px) {
-  .first-day-layout.has-modules {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
-    align-items: start;
-  }
-
-  .first-day-layout .module-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .your-modules h2 {
@@ -3506,12 +3800,6 @@ button.text-button {
   overflow-wrap: anywhere;
 }
 
-/* The step the conversation is at, while it shows: the quiet focus fill. */
-.module-steps li[aria-current="step"] {
-  background: var(--focus-bg);
-  outline: 1px solid var(--focus-line);
-}
-
 /* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
    full; its 12px padding above and below keeps a target at least 44px high round the text. Focus scrolls the link into
    view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
@@ -3519,15 +3807,17 @@ button.text-button {
    390px, which the page's scroll padding keeps clear of (#1248). 44px, not 32px: WebKit scrolls the inline link's
    text into view without its 12px padding, so the margin holds that padding too (#1315). The page's scroll padding
    adds to this margin, so since #1257 a focused step's ring stops a further --ring-reach clear of the strip, or of the
-   window's bottom from 640px. */
+   window's bottom from 640px. Positioned, so a wrapped link's box paints above the step's next line and every point in
+   it follows the link: inline, the line under it was hit first, and a click on the bottom of the box missed (#1264). */
 .module-steps a {
+  position: relative;
   display: inline;
   padding: 12px 0;
   scroll-margin-bottom: 44px;
 }
 
-/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place
-   of an aria-current step's outline; the link draws none of its own (#1225). An inline link's outline is drawn round
+/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it; the link
+   draws none of its own (#1225). An inline link's outline is drawn round
    each line it sits on, its padding included, so on a step that wraps it cut through the next line and left "(optional)"
    and "Done" outside it. A browser without :has() keeps the ring on the link, from the shared rule. */
 @supports selector(:has(a:focus-visible)) {
@@ -3563,37 +3853,6 @@ button.text-button {
   color: var(--surface);
   background: var(--ok);
   border-color: var(--ok);
-}
-
-.conversation-collects {
-  margin-top: 16px;
-}
-
-.conversation-collects summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  color: var(--muted);
-  border-radius: var(--radius);
-  cursor: pointer;
-  list-style: none;
-}
-
-.conversation-collects summary::-webkit-details-marker {
-  display: none;
-}
-
-.conversation-collects summary::before {
-  content: "▸";
-}
-
-.conversation-collects[open] summary::before {
-  content: "▾";
-}
-
-.first-day-end {
-  margin-top: 24px;
 }
 
 .me-line {

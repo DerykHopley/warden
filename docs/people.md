@@ -54,20 +54,32 @@ Someone with no Team and no Invitation names their Team on Warden's "Name your T
 Clerk Organization and the Team together, with them as its Admin (`POST /api/teams`, ADR 0011). The **Team creation
 limit** decides who may. It's checked only when a Team is created, never when someone joins a Team by Invitation.
 
-The Team's creator then lands on Me, on their **first day**: Warden asks, one click at a time, what they want to do
-(build with AI coding agents, ship software others use, show an auditor a standard such as TISAX or ISO 27001), and
-walks them through the matching module's steps (Guard, Patch or Vouch); then it offers Invite your Team. Under the
-chat, **Your modules** shows a card for each module started, with its steps, each marked Done once the Team has done
-it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". Guard's card has an
-optional 5th step for the Admin's own laptop, which never holds back "Set up": "Add a Laptop profile" (on Setup) while
-the Team has none (where they can use it on their laptop as they add it), "Give yourself a Laptop profile" (on Setup,
-where its card offers "Use on my laptop") once it has one, then "Connect your laptop", Done once
-their laptop is logged in. "Take me there" opens a step's page,
-and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
-typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
-Products once a Product exists and Findings once a Scan has run or the Team has a Finding (an agent hook's too), and Me's Ask Warden panel opens only for a Finding
-pressed in Your sessions. "Hide this" shows
-every page; "Show your first day again" brings the first day back where it was.
+The Team's creator then lands on Me, on their **first day**: one recommended path of numbered steps for an Admin,
+shown one step at a time, each saying what they'll get from it (spec #1275). The four steps are Connect GitHub and
+Choose Repos (on Setup), Run your first Scan (on Setup; "See your Findings", on Findings, once a Scan has run) and
+Invite your Team (on People). The steps sit in a column, with the current step's card beside it (above it on a phone).
+The card's one button opens the page where the step is done, and a step shows done once the Team's data says so, after
+a reload too. Step 1 says what Warden can and can't do with the GitHub Organization's code; each other step has a
+"What does this mean?". No step is locked: the column, "Previous step" and "Next step" show any step, and where they
+look is never saved. Nothing is typed and no model is called. While an Admin's first day shows, the header shows only
+the pages their path has reached: Setup and Me for a new Team, then Findings and People once a Scan has run, and all
+six once the path is done (story 5); Findings shows too once the Team has a Finding, as a Spot run's can come before
+any Scan. An Admin whose Team already has a Product or a second person sees all six, whatever step the path is at;
+Me's path still opens at its current step. Me's Ask Warden panel opens only for a Finding pressed in Your sessions. "I
+know my way around: show every page" hides the first day and shows every page; under "Show your first day again",
+which brings the path back, **Your modules** then shows a card for each module started, with its steps, each marked
+Done once the Team has done it, and "Set up" once they all are. Guard's card has an optional step for the Admin's own
+laptop, which never holds back "Set up".
+
+A Member's and a Lead's first day is a path in the same layout, of two steps (#1378). Step 1, See your Team's Findings,
+opens Findings, and shows done once the Team has a Scan; before that, the card says the Findings show once an Admin or
+a Lead has run the first Scan, and the button still opens Findings. Step 2, Link your laptop, is optional and holds the
+action itself: the form to link their laptop user name, or, with a Laptop profile, the two Guard Local commands. It
+shows done once they have a link, typed or verified. Its "What does this mean?" says what Warden collects about them,
+at the Team's Privacy tier. The path opens at step 1 until the Team has a Scan, then at step 2 until they link;
+`/me#connect-laptop` opens it at step 2, as does a move to that address while Me is open. Me's Ask Warden panel waits
+while it shows, as for an Admin, and "I know my way around: show every page" hides it. While it shows, their header
+shows Findings and Me until their Team's first Scan, then all six pages (#1379).
 
 **Who passes, in order:**
 

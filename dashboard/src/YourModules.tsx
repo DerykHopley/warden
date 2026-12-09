@@ -1,6 +1,6 @@
-// Your modules on Me (#945, the owner's preview): an Admin's started modules, one card each, apart from the
-// conversation, which stays the only place they answer. The cards stay while the conversation moves on, ends or is
-// hidden, so an Admin keeps seeing "Guard: Set up". Which modules show, and each one's state, are your-modules.ts's.
+// Your modules on Me (#945, the owner's preview): an Admin's started modules, one card each, once their first day is
+// hidden (#1358), so an Admin keeps seeing "Guard: Set up". Which modules show, and each one's state, are
+// your-modules.ts's.
 import { useId } from "react";
 import type { ModuleCard } from "./your-modules.ts";
 
@@ -30,7 +30,7 @@ function Card({ card }: { card: ModuleCard }) {
       </p>
       <ol className="module-steps" aria-label={`${card.name} steps`}>
         {card.steps.map((step, index) => (
-          <li key={step.id} aria-current={step.id === card.current ? "step" : undefined}>
+          <li key={step.id}>
             {/* The mark is drawn from data-mark in CSS, so it adds no words to the step's text. */}
             <span
               className={`step-mark${step.done ? " is-done" : ""}`}
