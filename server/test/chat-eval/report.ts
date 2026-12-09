@@ -1277,6 +1277,38 @@ function runningIt(): string {
 }
 
 /**
+ * The Pages site's case grid data (#1430): a column per run and model the report covers, in run-list order, and a row
+ * per case in the case set's order, each cell its current line's outcome on that column, or null when the column has
+ * no line for it (a run that predates the case).
+ */
+export type ChatReportCharts = {
+  columns: { run: string; model: string }[];
+  cases: { name: string; split: string; stratum: string; outcomes: (Outcome | null)[] }[];
+};
+
+export function chatReportCharts({ runs, results, cases }: ChatReportInputs): ChatReportCharts {
+  const columns = runs.runs
+    .map((run) => viewOf(run, results, cases))
+    .flatMap(({ run, grader, models }) => models.map((model) => ({ run, grader, model })));
+  return {
+    columns: columns.map(({ run, model }) => ({ run: run.name, model: model.label })),
+    cases: cases.map((c) => ({
+      name: c.name,
+      split: c.split,
+      stratum: c.stratum,
+      outcomes: columns.map(({ grader, model }) => {
+        const line = model.byCase.get(c.name);
+        return line === undefined ? null : outcomeOf(line, grader);
+      }),
+    })),
+  };
+}
+
+/** `chatReportCharts` as the JSON file the generator writes beside the report. */
+export const renderChatReportCharts = (inputs: ChatReportInputs) =>
+  `${JSON.stringify(chatReportCharts(inputs), null, 2)}\n`;
+
+/**
  * The report as Markdown: the task choice, the success criteria, each run's grader and its hand check, the regression
  * check between each run and the one before it, the results, the grader's raw replies they link to, and the paid
  * run's command. It makes no model call. Throws when a file the run list names isn't in `results`, or a hand label

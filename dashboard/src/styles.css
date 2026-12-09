@@ -22,6 +22,8 @@
   --focus-bg: #eef2f8;
   --focus-line: #cdd8ea;
   --ok: #3d7a52;
+  --s1: #36569a;
+  --s2: #8f5416;
   --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
   --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -50,6 +52,8 @@
     --focus-bg: #252b36;
     --focus-line: #38465c;
     --ok: #8fc19c;
+    --s1: #6f8fd6;
+    --s2: #c98a3e;
     --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
     --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;

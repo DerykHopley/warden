@@ -1,26 +1,28 @@
 // Writes Ask Warden's eval report (spec #1072, slice 1c-ii-a, #1092) from the run list and the results files it names,
 // with no database and no model: `pnpm --filter @warden/server eval:chat-report`, which writes
-// `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`.
+// `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`,
+// and the Pages site's chart data beside it (`chat-report.charts.json`, #1430).
 // The results files sit in `chat-results/` beside the run list, and the hand labels in `chat-hand-labels.json` beside
 // it (#1110; none when it's missing). Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a
-// report path that is one of the files it reads (by any name) or lies inside `chat-results/`, an empty results file, a
+// report or chart data path that is one of the files it reads (by any name) or lies inside `chat-results/`, or that
+// is a folder or can't be written (the two are written together or not at all), an empty results file, a
 // line whose case isn't in the case set or whose split or stratum isn't its case's, a model the run covers missing a
 // case (a run's `models` names those it covers; with none named, it covers every model in its file), a case the run
 // predates (its `predates`, the cases that joined the set after it) that isn't in the set or that a model it covers
 // has a line for, and a hand label with no line its run's grader graded.
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
-import { cliArgs, isMain, leavesFolder, sameFile } from "../judge-eval/cli.ts";
+import {
+  chartsFileFor,
+  cliArgs,
+  isMain,
+  leavesFolder,
+  sameFile,
+  writeTarget,
+  writeTogether,
+} from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
   ChatHandLabels,
@@ -28,6 +30,7 @@ import {
   handLabelProblem,
   modelLabel,
   renderChatReport,
+  renderChatReportCharts,
   runCovers,
   type ChatReportInputs,
   type ChatReportRun,
@@ -38,6 +41,8 @@ const REPO_DIR = fileURLToPath(new URL("../../../", import.meta.url));
 /** The committed run list, and the report rendered from it. */
 export const CHAT_RUNS_FILE = join(REPO_DIR, "docs/eval/chat-runs.json");
 export const CHAT_REPORT_FILE = join(REPO_DIR, "docs/eval/chat-report.md");
+/** The committed report's chart data, which the Pages site draws its case grid from (#1430). */
+export const CHAT_CHARTS_FILE = chartsFileFor(CHAT_REPORT_FILE);
 
 const USAGE =
   "usage: pnpm --filter @warden/server eval:chat-report [-- <chat-runs.json> <report.md>]";
@@ -188,28 +193,6 @@ function readHandLabels(file: string): ChatHandLabels {
   return parsed.data;
 }
 
-/** Links followed before giving up on a chain of dangling links, as the kernel gives up with ELOOP. */
-const MAX_LINKS = 40;
-
-/**
- * The file a write to `path` would land on, with every link resolved: the whole path's when it exists, the target of
- * a dangling link (followed on), or else its folder's, as far as that folder exists. `writeFileSync` follows a link,
- * so a link anywhere on the path, or the path itself as a link, lands on its target.
- */
-function writeTarget(path: string, links = 0): string {
-  if (existsSync(path)) return realpathSync(path);
-  let link = false;
-  try {
-    link = lstatSync(path).isSymbolicLink();
-  } catch {
-    // Nothing at the path: the write makes it, in its folder.
-  }
-  if (link && links < MAX_LINKS)
-    return writeTarget(resolve(dirname(path), readlinkSync(path)), links + 1);
-  const folder = dirname(path);
-  return existsSync(folder) ? join(realpathSync(folder), basename(path)) : path;
-}
-
 /**
  * Whether `target` (a `writeTarget`) lies inside the `chat-results/` folder beside `runsFile` (#1110): a report
  * written there would sit among the raw results it's rendered from, or overwrite one no run names yet.
@@ -237,13 +220,20 @@ function main(argv: readonly string[]): number {
     const { inputs, files } = readChatReportInputs(runsFile!);
     // By the file a write lands on, not its spelling: a symlink (dangling or not) or a hard link to an input is that
     // input. A missing hand-labels file is an input too: the next render would read the report as its labels.
-    const target = writeTarget(reportFile!);
-    if (files.some((file) => sameFile(reportFile!, file) || target === writeTarget(file)))
-      throw new Error(`${reportFile} is one of eval:chat-report's inputs`);
-    if (insideResults(target, runsFile!))
-      throw new Error(`${reportFile} is inside chat-results/, which holds the raw results`);
-    writeFileSync(reportFile!, renderChatReport(inputs));
-    console.log(`wrote ${reportFile}`);
+    const outputs = [reportFile!, chartsFileFor(reportFile!)];
+    for (const output of outputs) {
+      const target = writeTarget(output);
+      if (files.some((file) => sameFile(output, file) || target === writeTarget(file)))
+        throw new Error(`${output} is one of eval:chat-report's inputs`);
+      if (insideResults(target, runsFile!))
+        throw new Error(`${output} is inside chat-results/, which holds the raw results`);
+    }
+    const [report, charts] = outputs as [string, string];
+    writeTogether([
+      { path: report, text: renderChatReport(inputs) },
+      { path: charts, text: renderChatReportCharts(inputs) },
+    ]);
+    for (const output of outputs) console.log(`wrote ${output}`);
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
