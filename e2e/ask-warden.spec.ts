@@ -182,6 +182,7 @@ test("story 9: at 1100px New chat, Clear chat and Pin are icon buttons named by 
 
   await headerButton(page, "Unpin").click();
   await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+  await slidIn(page);
   expect(await iconButton(page, "Pin")).toBe("none");
 });
 
