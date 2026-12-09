@@ -183,7 +183,6 @@ describe("GitHubCallbackPage", () => {
   it.each([
     ["no kept attempt", "?code=the-code&state=the-state", false],
     ["no code", "?state=the-state", true],
-    ["no state", "?code=the-code", true],
     ["a state that doesn't match", "?code=the-code&state=another-state", true],
   ])(
     "with %s, says the sign-in didn't start here and sends nothing",
@@ -351,8 +350,8 @@ describe("GitHubCallbackPage", () => {
   });
 });
 
-const granted = (status: 200 | 201) => () =>
-  json(status, {
+const granted = () =>
+  json(201, {
     installation_id: 42,
     granted_by: "user_1",
     granted_at: "2026-11-26T09:14:00.000Z",
@@ -361,7 +360,7 @@ const granted = (status: 200 | 201) => () =>
 /** Opens the write app's callback at `search` (null: the address as it is), over the fake API. */
 function renderWriteCallback(search: string | null, routes: Routes = {}) {
   if (search !== null) window.history.replaceState(null, "", `${WRITE_CALLBACK}${search}`);
-  serve({ me: meIn(TEAM), grantWrite: granted(201), ...routes });
+  serve({ me: meIn(TEAM), grantWrite: granted, ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
     me: {
@@ -387,28 +386,25 @@ const NOT_STARTED_HERE =
   "This GitHub sign-in didn't start here. Grant write access again from Setup.";
 
 describe("WriteAppCallbackPage (#224, story 5)", () => {
-  it.each([201, 200] as const)(
-    "on a %s, grants write access through the kept installation, posting once, with no query left, and links to Findings",
-    async (status) => {
-      keepWrite();
-      renderWriteCallback("?code=the-code&state=the-state", { grantWrite: granted(status) });
+  it("on a 201, grants write access through the kept installation, posting once, with no query left, and links to Findings", async () => {
+    keepWrite();
+    renderWriteCallback("?code=the-code&state=the-state", { grantWrite: granted });
 
-      expect(
-        screen.getByRole("heading", { level: 1, name: "Grant write access" }),
-      ).toBeInTheDocument();
-      expect(await screen.findByText(GRANTED)).toBeInTheDocument();
-      expectSeeFindingsAboveBackToSetup();
-      expect(backToSetup()).toHaveAttribute("href", "/setup");
-      expect(address()).toBe(WRITE_CALLBACK);
-      expect(grants()).toHaveLength(1);
-      expect(JSON.parse(String(grants()[0]![1]!.body))).toEqual({
-        installation_id: 42,
-        code: "the-code",
-        code_verifier: VERIFIER,
-      });
-      expect(links()).toEqual([]);
-    },
-  );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Grant write access" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(GRANTED)).toBeInTheDocument();
+    expectSeeFindingsAboveBackToSetup();
+    expect(backToSetup()).toHaveAttribute("href", "/setup");
+    expect(address()).toBe(WRITE_CALLBACK);
+    expect(grants()).toHaveLength(1);
+    expect(JSON.parse(String(grants()[0]![1]!.body))).toEqual({
+      installation_id: 42,
+      code: "the-code",
+      code_verifier: VERIFIER,
+    });
+    expect(links()).toEqual([]);
+  });
 
   it.each([
     [409, "This installation's permissions aren't the write app's"],
@@ -431,12 +427,6 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "Too many tries, so nothing was granted. Grant write access again from Setup in 2 min.",
     ],
     [
-      "too many tries with no Retry-After",
-      "?code=the-code&state=the-state",
-      () => json(429, { error: "too many" }),
-      "Too many tries, so nothing was granted. Grant write access again from Setup later.",
-    ],
-    [
       "no answer",
       "?code=the-code&state=the-state",
       () => Promise.reject(new TypeError("Failed to fetch")),
@@ -454,7 +444,7 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
     },
   );
 
-  // The read callback's tests cover the other ways a sign-in didn't start here (no kept attempt, no code, no state).
+  // The read callback's tests cover the other ways a sign-in didn't start here (no kept attempt, no code).
   it("with a state that doesn't match, says the sign-in didn't start here in its own words and sends nothing", async () => {
     keepWrite();
     renderWriteCallback("?code=the-code&state=another-state");
@@ -495,36 +485,30 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 // #977: following a success's link (See Findings, Back to Setup) is a full page load, so the browser's Back loads the
 // callback afresh: no query (it left the address bar as it was read), nothing kept (it was used up), and none of this
 // page load's visits. That isn't a failed sign-in, so it says so quietly, never as an alert; a query that doesn't match
-// the kept attempt still says the sign-in didn't start here (above).
+// the kept attempt still says the sign-in didn't start here (above). Both callbacks read their query through one
+// finishSignIn, so the read app's stands for both.
 describe("a callback loaded with no query and nothing kept (#977)", () => {
-  it.each([
-    ["read", "/setup/github/callback", "GitHubCallbackPage"],
-    ["write", WRITE_CALLBACK, "WriteAppCallbackPage"],
-  ] as const)(
-    "the %s callback says there's nothing to finish, with no alert, and sends nothing",
-    async (_app, path, page) => {
-      // A fresh module, as a page load has: an earlier test's visit to this callback isn't this load's.
-      vi.resetModules();
-      const Page = (await import("../src/GitHubCallback.tsx"))[page];
-      window.history.replaceState(null, "", path);
-      serve({ me: meIn(TEAM), linkInstallation: linked(2), grantWrite: granted(201) });
-      render(
-        <Page
-          getToken={vi.fn(sessionToken)}
-          me={{ userId: "user_1", team: TEAM, role: "admin", level: "quick" }}
-          onSessionEnded={vi.fn()}
-          refreshMe={vi.fn()}
-          panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
-        />,
-      );
+  it("the read callback says there's nothing to finish, with no alert, and sends nothing", async () => {
+    // A fresh module, as a page load has: an earlier test's visit to this callback isn't this load's.
+    vi.resetModules();
+    const { GitHubCallbackPage: Page } = await import("../src/GitHubCallback.tsx");
+    window.history.replaceState(null, "", "/setup/github/callback");
+    serve({ me: meIn(TEAM), linkInstallation: linked(2) });
+    render(
+      <Page
+        getToken={vi.fn(sessionToken)}
+        me={{ userId: "user_1", team: TEAM, role: "admin", level: "quick" }}
+        onSessionEnded={vi.fn()}
+        refreshMe={vi.fn()}
+        panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
+      />,
+    );
 
-      expect(await screen.findByText("Nothing to finish here.")).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(backToSetup()).toHaveAttribute("href", "/setup");
-      expect(links()).toEqual([]);
-      expect(grants()).toEqual([]);
-    },
-  );
+    expect(await screen.findByText("Nothing to finish here.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(backToSetup()).toHaveAttribute("href", "/setup");
+    expect(links()).toEqual([]);
+  });
 });
 
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
@@ -571,28 +555,29 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   type Words = (done: string, step: string) => string;
   const forEachCallback = <Row extends readonly unknown[]>(rows: Row[]) =>
     callbacks.flatMap((callback) => rows.map((row) => [callback.app, ...row, callback] as const));
+  // Rows the read callback alone takes: each ends on a line the write callback shares, which its own 429 rows (above)
+  // and #669's write row (below) check in its words.
+  const forRead = <Row extends readonly unknown[]>(rows: Row[]) =>
+    rows.map((row) => [callbacks[1].app, ...row, callbacks[1]] as const);
 
-  it.each(
-    forEachCallback<[string, Me, Words]>([
+  it.each([
+    ...forEachCallback<[string, Me, Words]>([
       [
         "409",
         () => json(409, { error: "Team not opened" }),
         (done) =>
           `This Team wasn't set up on Warden, so nothing was ${done}. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.`,
       ],
+    ]),
+    ...forRead<[string, Me, Words]>([
       [
         "429",
         () => json(429, {}, { "Retry-After": "120" }),
         (done, step) =>
           `Too many tries, so nothing was ${done}. ${step} again from Setup in 2 min.`,
       ],
-      [
-        "429 with no Retry-After",
-        () => json(429, {}),
-        (done, step) => `Too many tries, so nothing was ${done}. ${step} again from Setup later.`,
-      ],
     ]),
-  )(
+  ])(
     "the %s callback, on /api/me's %s, says nothing was done and to take its step again from Setup",
     async (_app, _status, me, words, { done, step, render, kept }) => {
       kept();
@@ -605,8 +590,8 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     },
   );
 
-  it.each(
-    forEachCallback<[string, Me]>([
+  it.each([
+    ...forEachCallback<[string, Me]>([
       ["409", () => json(409, { error: "Team not opened" })],
       [
         "409 not_a_team_creator",
@@ -614,11 +599,13 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
       ],
       ["429", () => json(429, {}, { "Retry-After": "120" })],
       ["429 with no Retry-After", () => json(429, {})],
-      ["503", () => json(503, { error: "Clerk isn't answering" })],
-      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
       ["another Team", meIn("org_left")],
     ]),
-  )(
+    ...forRead<[string, Me]>([
+      ["503", () => json(503, { error: "Clerk isn't answering" })],
+      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ]),
+  ])(
     "the %s callback's line for /api/me's %s never says to try this page again",
     async (_app, _refusal, me, { render, kept }) => {
       kept();

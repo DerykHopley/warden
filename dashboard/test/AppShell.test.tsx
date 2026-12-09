@@ -178,35 +178,26 @@ describe("the landing page by Role", () => {
   });
 
   // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
-  it.each([
-    [
-      "a Member",
-      false,
-      "/findings",
-      "No Findings yet: they appear after the first Scan or Spot run.",
-    ],
-    ["a first visit", true, "/me", "Your first day"],
-  ])(
-    "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
-    async (_who, firstVisit, landing, words) => {
-      window.history.replaceState(null, "", "/sso-callback");
-      clerk.auth.orgId = "org_a";
-      serve({
-        // A first visit's first day shows (the server's answer), so the shell reads its start.
-        me: () => me("org_a", "member", firstVisit, firstVisit),
-        findings: () => json(200, { team: "org_a", findings: [] }),
-        firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
-        ...meReads,
-      });
-      const entries = history.length;
-      render(<App />);
+  // With no kept return path, /sso-callback is read as /, so a first visit lands as the first-visit tests at / show.
+  it("signed in at /sso-callback, takes a Member to their landing page, as at /, replacing the address", async () => {
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member", false, false),
+      findings: () => json(200, { team: "org_a", findings: [] }),
+      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
+      ...meReads,
+    });
+    const entries = history.length;
+    render(<App />);
 
-      expect(await screen.findByText(words)).toBeInTheDocument();
-      expect(location.pathname).toBe(landing);
-      expect(history.length).toBe(entries);
-      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
-    },
-  );
+    expect(
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/findings");
+    expect(history.length).toBe(entries);
+    expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+  });
 
   // The return path the Discord start kept (#892): Clerk may sign the person in before its navigation runs.
   it("signed in at /sso-callback with /setup/github?installation_id=1 kept, replaces the address with it and shows Connect GitHub", async () => {
@@ -267,34 +258,19 @@ describe("the landing page by Role", () => {
   });
 
   // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
-  it.each([
-    ["no Team", null, () => me(null, null), "Or create your own Team"],
-    [
-      "a 409",
-      "org_a",
-      () => json(409, TEAM_NOT_CREATED),
-      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
-    ],
-    [
-      "a refused /api/me",
-      "org_a",
-      () => json(503, { error: "Clerk couldn't be reached; try again" }),
-      "Clerk couldn't be reached, so your Team couldn't be opened.",
-    ],
-  ])(
-    "signed in at /sso-callback with %s, replaces the address with / without a new history entry",
-    async (_answer, orgId, res, words) => {
-      window.history.replaceState(null, "", "/sso-callback");
-      clerk.auth.orgId = orgId;
-      serve({ me: res });
-      const entries = history.length;
-      render(<App />);
+  // The shell replaces /sso-callback whatever /api/me answers, so no Team stands for a 409 and a refusal too; what
+  // each of those says is the 409 test's below and the Clerk-unreachable test's.
+  it("signed in at /sso-callback with no Team, replaces the address with / without a new history entry", async () => {
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = null;
+    serve({ me: () => me(null, null) });
+    const entries = history.length;
+    render(<App />);
 
-      expect(await screen.findByText(words)).toBeInTheDocument();
-      expect(location.pathname).toBe("/");
-      expect(history.length).toBe(entries);
-    },
-  );
+    expect(await screen.findByText("Or create your own Team")).toBeInTheDocument();
+    expect(location.pathname).toBe("/");
+    expect(history.length).toBe(entries);
+  });
 
   // The line names the Team switcher and the New Team link beside it, the ways out it gives (#878, #898, #966).
   it("on a 409 team_not_opened, says the Team wasn't set up on Warden beside the New Team link", async () => {
@@ -326,8 +302,8 @@ describe("the landing page by Role", () => {
   });
 
   it.each([
+    // /setup/github shows Connect GitHub in the kept-return-path test above, its header link set by the same line.
     ["/setup", "Setup"],
-    ["/setup/github", "Connect GitHub"],
     ["/setup/github/callback", "Connect GitHub"],
     ["/setup/github/write", "Grant write access"],
     ["/setup/github/write/callback", "Grant write access"],

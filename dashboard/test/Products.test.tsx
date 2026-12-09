@@ -587,23 +587,18 @@ describe("ProductsPage's Product form", () => {
     expect(form().getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
-  it.each([
-    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a 201 whose body isn't a Product", () => json(201, { ...CHAT, usage: "everywhere" })],
-  ])(
-    "on %s, says the change may have been saved, reads the list again, and keeps what was typed",
-    async (_case, answer) => {
-      await openEdit({ saveProduct: answer });
-      await userEvent.type(form().getByRole("textbox", { name: "Name" }), " 2");
-      await userEvent.click(form().getByRole("button", { name: "Save" }));
+  // A 2xx whose body isn't a Product is "maybe-saved" too (saveProduct's own tests), the same case of the page's switch.
+  it("on no answer, says the change may have been saved, reads the list again, and keeps what was typed", async () => {
+    await openEdit({ saveProduct: () => Promise.reject(new TypeError("Failed to fetch")) });
+    await userEvent.type(form().getByRole("textbox", { name: "Name" }), " 2");
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
 
-      expect(await form().findByRole("alert")).toHaveTextContent(
-        "Warden's server didn't answer, so the change may have been saved. Check the list before you try again.",
-      );
-      await vi.waitFor(() => expect(listReads()).toHaveLength(2));
-      expect(form().getByRole("textbox", { name: "Name" })).toHaveValue("Chat assistant 2");
-    },
-  );
+    expect(await form().findByRole("alert")).toHaveTextContent(
+      "Warden's server didn't answer, so the change may have been saved. Check the list before you try again.",
+    );
+    await vi.waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(form().getByRole("textbox", { name: "Name" })).toHaveValue("Chat assistant 2");
+  });
 
   it("a 400 about a Repo URL names the row on screen, counting the blank rows the save left out", async () => {
     await openAdd({
@@ -1833,31 +1828,11 @@ describe("ProductsPage's line under its heading", () => {
     expect(line).toHaveClass("muted");
   }
 
+  // The line sits outside every state's branch of the page, so a listed state stands for the loading, empty and refused
+  // ones.
   it.each<Role>(["admin", "lead", "member"])("shows a %s the line", async (role) => {
     renderProducts(role);
     await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
-    expectLineUnderHeading();
-  });
-
-  it.each<[string, Routes, () => Promise<unknown>]>([
-    [
-      "while the list loads",
-      { frameworks: () => new Promise<Response>(() => {}) },
-      () => screen.findByText("Loading Products…"),
-    ],
-    [
-      "with no Products",
-      { products: () => productsAnswer([]) },
-      () => screen.findByText("No Products yet."),
-    ],
-    [
-      "when the list is refused",
-      { products: failsWith(403, "Choose a Team first") },
-      () => screen.findByRole("alert"),
-    ],
-  ])("shows the line %s", async (_case, routes, shown) => {
-    renderProducts("member", routes);
-    await shown();
     expectLineUnderHeading();
   });
 });

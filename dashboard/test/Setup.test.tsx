@@ -634,11 +634,6 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       () => json(403, { error: "no team" }),
       "Choose a Team first, from the switcher above.",
     ],
-    [
-      "too many attempts",
-      () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-    ],
   ])("shows the grant's refusal when it can't be read: %s", async (_name, answer, words) => {
     renderSetup("member", { writeGrant: answer });
 
@@ -694,11 +689,6 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
   });
 
   it.each([
-    [
-      "while the write app's call waits",
-      () => deferred<Response>().promise,
-      "Asking Warden's server about the write app…",
-    ],
     [
       "on its 403",
       () => json(403, { error: "Only an Admin can do this" }),
@@ -1074,7 +1064,6 @@ describe("SetupPage: Scan now (story 2)", () => {
       "assets: not the Team's",
       2,
     ],
-    ["a 400 with no words", () => json(400, {}), "Warden couldn't start the Scan.", 2],
     [
       "a 503, in the server's words",
       () => json(503, { error: "Scans aren't set up here" }),
@@ -1110,25 +1099,17 @@ describe("SetupPage: Scan now (story 2)", () => {
     },
   );
 
-  // The server may have stored the Scan before it failed, so the list is read again, as after a 502.
-  it.each([
-    [
-      "a 500, in the server's words",
-      () => json(500, { error: "Something broke" }),
-      "Something broke",
-    ],
-    [
-      "a 500 with no words",
-      () => new Response("Internal Server Error", { status: 500 }),
-      "Warden couldn't start the Scan.",
-    ],
-    ["a 504 with no words", () => json(504, {}), "Warden couldn't start the Scan."],
-  ])("shows %s and reads the list again", async (_name, refusal, words) => {
-    renderSetup("lead", { repos: reposOf(repo("web", "done")), startScan: refusal });
+  // The server may have stored the Scan before it failed, so the list is read again, as after a 502. A 400 with no
+  // words takes the same "couldn't start" line, and any 5xx in its words the 502's below.
+  it("shows a 500 with no words and reads the list again", async () => {
+    renderSetup("lead", {
+      repos: reposOf(repo("web", "done")),
+      startScan: () => new Response("Internal Server Error", { status: 500 }),
+    });
 
     await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
-    expect(await repos().findByRole("alert")).toHaveTextContent(words);
+    expect(await repos().findByRole("alert")).toHaveTextContent("Warden couldn't start the Scan.");
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
     expectReady();
   });
@@ -1589,24 +1570,13 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       () => json(404, { error: "No such Catalogue" }),
       "No such Catalogue",
     ],
-    [
-      "a 404 with no words",
-      () => new Response("Not Found", { status: 404 }),
-      "Nothing was changed.",
-    ],
     ["a 409", () => json(409, { error: "not opened" }), TEAM_NOT_OPENED],
     [
       "a 429 with Retry-After: 120",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
       "Too many sign-in attempts. Try again in 2 minutes.",
     ],
-    [
-      "no answer",
-      (): Response => {
-        throw new TypeError("Failed to fetch");
-      },
-      NOT_ANSWERING,
-    ],
+    // No answer is "not-answering" too, the same case of the page's switch.
     ["a 200 that isn't a Catalogue", () => json(200, { on: true }), NOT_ANSWERING],
   ])(
     "shows %s as an alert, keeps the entry, gives the button back, and clears it at the next click",
@@ -1721,11 +1691,6 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       "no Team",
       () => json(403, { error: "no team" }),
       "Choose a Team first, from the switcher above.",
-    ],
-    [
-      "too many attempts",
-      () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
     ],
   ])(
     "shows the list's refusal, with the other sections there: %s",

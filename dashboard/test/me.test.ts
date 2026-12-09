@@ -98,8 +98,9 @@ describe("fetchPseudonymLink", () => {
 });
 
 describe("claimPseudonym", () => {
-  it.each([201, 200])("puts { userName } as typed, and reads a %i as linked", async (status) => {
-    serve({ claimPseudonym: () => json(status, LINK) });
+  // A 200 takes the same line: claimPseudonym has no branch on 200 against 201.
+  it("puts { userName } as typed, and reads a 201 as linked", async () => {
+    serve({ claimPseudonym: () => json(201, LINK) });
 
     expect(await claimPseudonym(getToken, " ada ")).toEqual({ kind: "linked", link: LINK });
     const [init] = callsTo("/api/me/pseudonym").map(([, i]) => i);

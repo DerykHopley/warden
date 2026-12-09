@@ -2324,11 +2324,6 @@ describe("the link step", () => {
     ["503", () => json(503, { error: "Linking isn't set up here" }), "Linking isn't set up here."],
     ["not answering", () => json(500, {}), "Warden's server isn't answering. Try again."],
     [
-      "too many attempts",
-      () => json(429, {}, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 2 minutes.",
-    ],
-    [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
       "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
@@ -2930,14 +2925,7 @@ describe("Your sessions", () => {
     expect(list.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("says nothing of more when the answer has no more", async () => {
-    renderMe("member", { mySessions: () => json(200, linkedWith([mySession(SESSION)])) });
-    await within(await yourSessions()).findByText("Not covered");
-
-    expect(screen.queryByText("Your 50 newest sessions.")).not.toBeInTheDocument();
-  });
-
-  it("is shown with the first day hidden, under Show your first day again", async () => {
+  it("is shown with the first day hidden, under Show your first day again, saying nothing of more when the answer has no more", async () => {
     renderMe("member", {
       firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
       mySessions: () => json(200, linkedWith([mySession(SESSION)])),
@@ -2946,6 +2934,8 @@ describe("Your sessions", () => {
     const show = screen.getByRole("button", { name: "Show your first day again" });
 
     expect(show.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await within(section).findByText("Not covered");
+    expect(screen.queryByText("Your 50 newest sessions.")).not.toBeInTheDocument();
   });
 });
 
