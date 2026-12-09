@@ -774,3 +774,21 @@ h1,
 :root[data-palette="warm"] .start-here .sev-low {
   color: #cfc5b5;
 }
+
+/* Ask Warden's header tools (owner, 2026-12-09): New chat, Clear chat and Pin as icon buttons, named by their
+   aria-label and a title tooltip, so the header stays one line beside its heading. */
+.panel-header button.panel-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.panel-header button.panel-tool:hover {
+  color: var(--fg);
+  background: var(--chip);
+}
