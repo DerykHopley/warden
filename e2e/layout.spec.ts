@@ -430,6 +430,41 @@ test("at 1600px: five cards sit in one row, and the content stays within 1480px,
   expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
 });
 
+// Story 5 of spec #1448 (#1456): surfaces are flat, told apart by their hairline border, with 6px corners and no
+// shadow; labels and table headers are small uppercase Source Serif 4, never monospace.
+test("at 1024px, a Start here card, the Ask Warden button and the floating panel are flat with 6px corners, and a table header is small uppercase serif", async ({
+  page,
+}) => {
+  const surface = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { shadow: style.boxShadow, radius: style.borderTopLeftRadius };
+    });
+  const flat = { shadow: "none", radius: "6px" };
+
+  await openAt(page, 1024, "light");
+  expect(await surface(page.locator(".start-here .finding-card").first())).toEqual(flat);
+  const button = page.locator(".ask-warden-button");
+  expect(await surface(button)).toEqual(flat);
+
+  await button.click();
+  const panel = page.locator(".ask-warden");
+  await expect(panel).toHaveAttribute("data-shown", "floating");
+  expect(await surface(panel)).toEqual(flat);
+
+  const header = await page
+    .locator(".findings-table thead th")
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { family: style.fontFamily, transform: style.textTransform, size: style.fontSize };
+    });
+  expect(header.family).toMatch(/^"?Source Serif 4"?,/);
+  expect(header.transform).toBe("uppercase");
+  // 0.72rem of the root's 16px.
+  expect(header.size).toBe("11.52px");
+});
+
 // Story 3 of spec #1448: from 900px the header is a left sidebar, the brand above the Pages list, its links one per
 // line, each with an icon; under 900px it stays the top bar above the page, with no icons.
 test("at 1024px the Pages list is a sidebar left of the page, the current page marked; at 390px the header is the top bar above it", async ({

@@ -19,7 +19,8 @@ export const taskUrls = {
 
 // They take Warden's tokens, so they follow light and dark with the rest of the page. Clerk mixes shades from these
 // with color-mix(); a browser without it keeps Clerk's own. Not mapped: colorDanger and colorWarning (Warden has no
-// error colour; severity colours are for severity only) and colorShadow (--shadow is a whole shadow, not a colour).
+// error colour; severity colours are for severity only) and colorShadow (Warden's surfaces are flat, with no shadow
+// token to give it; Clerk's popovers keep their own).
 export const appearance = {
   variables: {
     colorPrimary: "var(--accent)",
