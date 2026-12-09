@@ -21,17 +21,21 @@
   let style = read("style", "new");
   let theme = read("theme", "auto");
   let display = read("display", "grotesk");
+  let palette = read("palette", "warm");
   const apply = () => {
     document.getElementById("restyle").disabled = style === "old";
     if (theme === "auto") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.display = display;
+    document.documentElement.dataset.palette = palette;
     bar.querySelector("[data-k=style]").textContent =
       style === "new" ? "New style" : "Today's style";
     bar.querySelector("[data-k=theme]").textContent = theme + " theme";
     bar.querySelector("[data-k=theme]").hidden = style === "old";
     bar.querySelector("[data-k=display]").textContent = "headings: " + display;
     bar.querySelector("[data-k=display]").hidden = style === "old";
+    bar.querySelector("[data-k=palette]").textContent = palette + " colours";
+    bar.querySelector("[data-k=palette]").hidden = style === "old";
   };
   const bar = document.createElement("div");
   bar.className = "proto-switch";
@@ -43,16 +47,18 @@
   bar.setAttribute("role", "toolbar");
   bar.setAttribute("aria-label", "Prototype");
   bar.innerHTML =
-    '<button data-k="style"></button><button data-k="theme"></button><button data-k="display"></button>';
+    '<button data-k="style"></button><button data-k="theme"></button><button data-k="display"></button><button data-k="palette"></button>';
   bar.querySelectorAll("button").forEach((b) => (b.style.cssText = btnCss));
   bar.addEventListener("click", (e) => {
     const k = e.target.dataset.k;
     if (k === "style") style = style === "new" ? "old" : "new";
     if (k === "theme") theme = { auto: "light", light: "dark", dark: "auto" }[theme];
     if (k === "display") display = { grotesk: "serif", serif: "plain", plain: "grotesk" }[display];
+    if (k === "palette") palette = palette === "warm" ? "cool" : "warm";
     save("style", style);
     save("theme", theme);
     save("display", display);
+    save("palette", palette);
     apply();
   });
   document.body.append(bar);

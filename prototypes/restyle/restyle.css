@@ -640,3 +640,137 @@ h1,
 .start-here .card-title {
   font-size: 1.02rem;
 }
+
+/* ---------- Warm palette (owner, 2026-12-09, after Finpilot): data-palette="warm", the default ----------
+   Paper off-white, warm ink, ink-black buttons, a bronze accent for what's current or selected, and Start here's
+   cards on a dark brown. data-palette="cool" keeps the blue palette above. */
+:root[data-palette="warm"] {
+  --bg: #f3f1ec;
+  --surface: #fffefb;
+  --fg: #1c1a17;
+  --muted: #6e675d;
+  --line: #e2ddd3;
+  --chip: #ece8df;
+  --accent: #1c1a17;
+  --accent-fg: #ffffff;
+  --gold: #8b6a32;
+  --focus-bg: #f5efe3;
+  --focus-line: #d6c4a0;
+  --ok: #4f7a4a;
+  --sev-crit: #b4382a;
+  --tint-crit: #f8ebe7;
+  --sev-high: #b0661a;
+  --tint-high: #f8efe2;
+  --sev-med: #8b6a32;
+  --tint-med: #f4eee2;
+  --sev-low: #6e675d;
+  --tint-low: #ece8df;
+  --shadow: 0 1px 2px rgba(40, 30, 15, 0.05);
+  --r-header: #f8f6f1;
+  --r-th: #f6f3ed;
+  --r-strip: #f6f3ed;
+  --panel: #2b251f;
+  --panel-fg: #f6f1e8;
+  --panel-muted: #b9ad9a;
+  --panel-line: #3d352c;
+  --panel-card: #332c25;
+  --panel-pill: #3d352c;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="warm"]:not([data-theme="light"]) {
+    --bg: #14120f;
+    --surface: #1c1915;
+    --fg: #f1ece3;
+    --muted: #a59c8e;
+    --line: #2f2a24;
+    --chip: #26221d;
+    --accent: #f1ece3;
+    --accent-fg: #14120f;
+    --gold: #cfa964;
+    --focus-bg: #2a2318;
+    --focus-line: #6b5530;
+    --ok: #8fbf86;
+    --sev-crit: #f08a7a;
+    --tint-crit: #2e1a16;
+    --sev-high: #e9a25a;
+    --tint-high: #2c2116;
+    --sev-med: #cfa964;
+    --tint-med: #2a2318;
+    --sev-low: #b9b0a2;
+    --tint-low: #26221d;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --r-header: #181512;
+    --r-th: #201c18;
+    --r-strip: #201c18;
+    --panel: #2e261d;
+    --panel-fg: #f6f1e8;
+    --panel-muted: #bdb09b;
+    --panel-line: #44392d;
+    --panel-card: #352c22;
+    --panel-pill: #44392d;
+  }
+}
+:root[data-palette="warm"][data-theme="dark"] {
+  --bg: #14120f;
+  --surface: #1c1915;
+  --fg: #f1ece3;
+  --muted: #a59c8e;
+  --line: #2f2a24;
+  --chip: #26221d;
+  --accent: #f1ece3;
+  --accent-fg: #14120f;
+  --gold: #cfa964;
+  --focus-bg: #2a2318;
+  --focus-line: #6b5530;
+  --ok: #8fbf86;
+  --sev-crit: #f08a7a;
+  --tint-crit: #2e1a16;
+  --sev-high: #e9a25a;
+  --tint-high: #2c2116;
+  --sev-med: #cfa964;
+  --tint-med: #2a2318;
+  --sev-low: #b9b0a2;
+  --tint-low: #26221d;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --r-header: #181512;
+  --r-th: #201c18;
+  --r-strip: #201c18;
+  --panel: #2e261d;
+  --panel-fg: #f6f1e8;
+  --panel-muted: #bdb09b;
+  --panel-line: #44392d;
+  --panel-card: #352c22;
+  --panel-pill: #44392d;
+}
+
+/* What's current or selected is bronze, not ink: the sidebar's edge bar, the tab underline, the chosen card's ring. */
+:root[data-palette="warm"] .page-links a[aria-current="page"]::after {
+  background: var(--gold);
+}
+:root[data-palette="warm"] .start-here .finding-card[aria-current="true"] {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 40%, transparent);
+}
+/* Start here's label: a bronze eyebrow in small capitals, as Finpilot's "The AI-native operating system". */
+:root[data-palette="warm"] .start-here h2::before {
+  content: "Fix these first";
+  padding: 0;
+  background: none;
+  color: var(--gold);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+:root[data-palette="warm"] .start-here .sev-critical {
+  color: #f4a08f;
+}
+:root[data-palette="warm"] .start-here .sev-high {
+  color: #e9b46a;
+}
+:root[data-palette="warm"] .start-here .sev-medium {
+  color: #d9bd85;
+}
+:root[data-palette="warm"] .start-here .sev-low {
+  color: #cfc5b5;
+}
