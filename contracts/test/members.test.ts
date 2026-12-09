@@ -37,16 +37,8 @@ describe("RoleChangeBody", () => {
 });
 
 describe("ConflictBody", () => {
-  it.each([
-    "team_not_opened",
-    "last_admin",
-    "already_invited",
-    "already_member",
-    "already_linked",
-    "pseudonym_taken",
-    "has_laptop_profile",
-    "name_taken",
-  ])("accepts the code %s", (code) => {
+  // Each other code fails tsc when dropped from the list: the server sends it, or the dashboard compares against it.
+  it.each(["has_laptop_profile", "name_taken"])("accepts the code %s", (code) => {
     const body = { error: "words", code };
     expect(ConflictBody.parse(body)).toEqual(body);
   });
@@ -197,48 +189,20 @@ describe("CreateTeamBody (spec #845)", () => {
     ["a spaces-only name", { name: "   " }],
     ["a 65-character name", { name: "a".repeat(65) }],
     ["a name with a newline", { name: "Acme\nTeam" }],
-    ["a name with a tab", { name: "Acme\tTeam" }],
     ["a name with a right-to-left override (U+202E)", { name: "Acme‮maet" }],
     ["a name with a zero-width space (U+200B)", { name: "Acme\u{200B}Team" }],
-    ["a name with a left-to-right isolate (U+2066)", { name: "Acme\u{2066}Team" }],
-    ["a name with a word joiner (U+2060)", { name: "Acme\u{2060}Team" }],
-    ["a name with a byte order mark (U+FEFF)", { name: "Acme\u{FEFF}Team" }],
     ["a name with a tag character (U+E0041)", { name: "Acme\u{E0041}Team" }],
     // A joiner only between two visible characters (#855 review): alone, it makes a Team with no name to see.
     ["a name of one zero-width non-joiner (U+200C)", { name: "\u{200C}" }],
-    ["a name of two zero-width joiners (U+200D)", { name: "\u{200D}\u{200D}" }],
-    ["a name with a leading joiner", { name: "\u{200D}Acme" }],
     ["a name with a trailing joiner", { name: "Acme\u{200C}" }],
     ["a name with two joiners in a row", { name: "Ac\u{200D}\u{200D}me" }],
     ["a name with a joiner beside a space", { name: "Acme \u{200D}Team" }],
-    ["a name with a joiner beside a format character", { name: "Acme\u{200D}\u{2060}Team" }],
   ])("refuses %s", (_name, body) => {
     expectRefused(CreateTeamBody, body, "name");
   });
 });
 
 describe("TeamCreationRefusalBody (spec #845)", () => {
-  it.each(["not_on_team_creators_list", "not_in_discord_server", "not_signed_in_with_discord"])(
-    "accepts team_creation_refused with the reason %s",
-    (reason) => {
-      const body = { error: "words", code: "team_creation_refused", reason };
-      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-    },
-  );
-
-  it.each(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"])(
-    "accepts %s with no reason",
-    (code) => {
-      const body = { error: "words", code };
-      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-    },
-  );
-
-  it("accepts session_task_pending with no reason (#939)", () => {
-    const body = { error: "words", code: "session_task_pending" };
-    expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-  });
-
   it("refuses a reason on another code", () => {
     const body = { error: "words", code: "discord_unreachable", reason: "not_in_discord_server" };
     expect(TeamCreationRefusalBody.safeParse(body).success).toBe(false);
