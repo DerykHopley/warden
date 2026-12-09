@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_READS_SECRETS,
   AGENT_RUNS_REMOTE_SCRIPT,
+  JUDGE_RULES,
 } from "../../src/modules/guard/judge-rules.ts";
 import { runCommand } from "../child-process.ts";
 import {
@@ -34,8 +35,14 @@ import {
   type EvalCase,
 } from "./eval-cases.ts";
 import { withHardLink } from "./hard-link.ts";
-import { readReportInputs, REPORT_FILE, RUNS_FILE } from "./report-cli.ts";
-import { renderReport, ReportRuns, type ReportRun } from "./report.ts";
+import { CHARTS_FILE, readReportInputs, REPORT_FILE, RUNS_FILE } from "./report-cli.ts";
+import {
+  renderReport,
+  renderReportCharts,
+  reportCharts,
+  ReportRuns,
+  type ReportRun,
+} from "./report.ts";
 import { resultLine, resultsFile } from "./result-fixtures.ts";
 import type { EvalResultLine } from "./results.ts";
 import { scoreResults, splitScore } from "./score.ts";
@@ -469,6 +476,50 @@ describe("renderReport: the summary, held-out score and cost", () => {
   });
 });
 
+describe("reportCharts: the Pages site's chart data (#1430)", () => {
+  const charts = (files: Record<string, EvalResultLine[]> = FILES) =>
+    reportCharts({ runs: runList(), results: new Map(Object.entries(files)), targets: TARGETS });
+
+  it("holds the precision target and the Judge's Rules, in the Judge's order", () => {
+    const { precision_target, rules } = charts();
+
+    expect(precision_target).toBe(TARGETS.precision.at_least);
+    expect(rules).toEqual(JUDGE_RULES.map(({ ruleId }) => ruleId));
+  });
+
+  it("holds a row per run and model, in the Summary's order, with its dev and held-out passed and precision", () => {
+    const { rows } = charts();
+
+    expect(rows.map(({ run, model, provider }) => [run, model, provider])).toEqual([
+      ["first", "qwen3:8b", "local"],
+      ["first", "gemma3:12b", "local"],
+      ["second", "qwen3:8b", "local"],
+      ["second", "gemma3:12b", "local"],
+    ]);
+    expect(rows[2]).toMatchObject({
+      dev: { passed: 1, run: 1, precision: 1 },
+      held_out: { passed: 0, run: 1, precision: 0 },
+    });
+    expect(rows[3]!.held_out).toEqual({ passed: 1, run: 1, precision: null });
+  });
+
+  it("holds each Rule's TP, FP and FN, precision and recall on every case, from the same score as the report's", () => {
+    const { rules, rows } = charts();
+    const all = splitScore(scoreResults(FILES["second.jsonl"]!, TARGETS)[0]!, "all");
+
+    expect(rows[2]!.rules).toEqual(
+      all.rules.map(({ tp, fp, fn, precision, recall }) => ({ tp, fp, fn, precision, recall })),
+    );
+    expect(rows[2]!.rules[rules.indexOf(AGENT_READS_SECRETS)]).toEqual({
+      tp: 0,
+      fp: 1,
+      fn: 0,
+      precision: 0,
+      recall: null,
+    });
+  });
+});
+
 describe("renderReport: the same bytes from the same inputs", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -536,7 +587,11 @@ describe("eval:report: story 17, the report from the run list and its saved resu
 
     expect(stderr).toBe("");
     expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
+    const charts = join(folder, "new-report.charts.json");
+    expect(stdout).toBe(`wrote ${report}\nwrote ${charts}\n`);
+    expect(readFileSync(charts, "utf8")).toBe(
+      renderReportCharts(readReportInputs(runsFile).inputs),
+    );
     const written = readFileSync(report, "utf8");
     const at = (text: string) => {
       const found = written.indexOf(text);
@@ -596,7 +651,7 @@ describe("eval:report: story 17, the report from the run list and its saved resu
     const { code, stdout } = await evalReport(["runs.json", "report.md"], { INIT_CWD: folder });
 
     expect(code).toBe(0);
-    expect(stdout).toBe(`wrote ${report}\n`);
+    expect(stdout).toBe(`wrote ${report}\nwrote ${join(folder, "report.charts.json")}\n`);
     expect(readFileSync(report, "utf8")).not.toBe("the old report\n");
   });
 
@@ -615,6 +670,14 @@ describe("eval:report: the committed report", () => {
       readFileSync(REPORT_FILE, "utf8"),
       "docs/eval/report.md is out of date: run `pnpm --filter @warden/server eval:report`",
     ).toBe(renderReport(readReportInputs(RUNS_FILE).inputs));
+  });
+
+  it("has its chart data beside it, equal to a fresh render (#1430)", () => {
+    expect(CHARTS_FILE).toBe(join(REPO_DIR, "docs/eval/report.charts.json"));
+    expect(
+      readFileSync(CHARTS_FILE, "utf8"),
+      "docs/eval/report.charts.json is out of date: run `pnpm --filter @warden/server eval:report`",
+    ).toBe(renderReportCharts(readReportInputs(RUNS_FILE).inputs));
   });
 });
 
@@ -685,6 +748,59 @@ describe("eval:report: refuses, writing nothing", () => {
       expect(folderBytes(folder.folder)).toEqual(before);
     },
   );
+
+  it("at a report path whose chart data would land on a flip-rerun file the run list names (#1430)", async () => {
+    const rerun = "second-rerun.charts.json";
+    const folder = reportFolder(withSecond({ flip_reruns: [rerun] }), {
+      ...FULL_FILES,
+      [rerun]: FULL_FILES["second-rerun.jsonl"]!,
+    });
+    const reportPath = join(folder.folder, "results", "second-rerun.md");
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await evalReport([folder.runsFile, reportPath]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(
+      `${join(folder.folder, "results", rerun)} is one of eval:report's inputs\n`,
+    );
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data path is a folder, writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    const charts = join(folder.folder, "report.charts.json");
+    mkdirSync(charts);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await evalReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${charts} is a folder, not a file\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path whose chart data can't be written (a link into a missing folder), writing neither (#1430)", async () => {
+    const folder = reportFolder();
+    symlinkSync(
+      join(folder.folder, "no-such-folder", "charts.json"),
+      join(folder.folder, "report.charts.json"),
+    );
+
+    const { code, stdout } = await evalReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(readFileSync(folder.report, "utf8")).toBe("the old report\n");
+    expect(readdirSync(folder.folder).sort()).toEqual([
+      "report.charts.json",
+      "report.md",
+      "results",
+      "runs.json",
+    ]);
+  });
 
   const TARGETS_INPUT = join(EVAL_CASES_DIR, TARGETS_FILE);
   const FIRST_CASE_INPUT = join(EVAL_CASES_DIR, caseFileNames()[0]!);
@@ -804,5 +920,6 @@ describe("eval:report: refuses, writing nothing", () => {
     expect(code).toBe(2);
     expect(stderr).toContain(cause);
     expect(readFileSync(folder.report, "utf8")).toBe("the old report\n");
+    expect(existsSync(join(folder.folder, "report.charts.json"))).toBe(false);
   });
 });

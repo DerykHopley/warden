@@ -9,3 +9,5 @@ server/src/modules/vouch/vda-isa-2027.1/
 # and floorplan/, Floorplan's local, git-ignored working folder.
 docs/architecture-map.html
 floorplan/
+# The eval reports' chart data: written by eval:report and eval:chat-report, byte for byte (#1430).
+docs/eval/*.charts.json

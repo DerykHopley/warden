@@ -6,6 +6,7 @@ import { HELD_OUT_BAR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
   ChatHandLabels,
   ChatReportRuns,
+  chatReportCharts,
   renderChatReport,
   signTest,
   type ChatReportInputs,
@@ -64,15 +65,21 @@ function render(
   files: Record<string, readonly ChatEvalResultLine[]>,
   labels: ChatHandLabels["labels"] = [],
 ): string {
-  const inputs: ChatReportInputs = {
-    runs: runList(runs),
-    runsFile: "docs/eval/chat-runs.json",
-    results: new Map(runs.map(({ name }) => [`${name}.jsonl`, files[name]!])),
-    cases: CASES,
-    handLabels: ChatHandLabels.parse({ labels }),
-  };
-  return renderChatReport(inputs);
+  return renderChatReport(inputsOf(runs, files, labels));
 }
+
+/** The report's inputs over `runs`, each run's lines in `files` by its name, with the hand labels `labels`. */
+const inputsOf = (
+  runs: readonly RunGiven[],
+  files: Record<string, readonly ChatEvalResultLine[]>,
+  labels: ChatHandLabels["labels"] = [],
+): ChatReportInputs => ({
+  runs: runList(runs),
+  runsFile: "docs/eval/chat-runs.json",
+  results: new Map(runs.map(({ name }) => [`${name}.jsonl`, files[name]!])),
+  cases: CASES,
+  handLabels: ChatHandLabels.parse({ labels }),
+});
 
 /** The text under `heading` (a `## ` or deeper heading), to the next heading of its level or higher. */
 function section(report: string, heading: string): string {
@@ -1439,5 +1446,47 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
     expect(mode).toBeGreaterThan(0);
     expect(rowOf(runs, "first")[mode]).toBe("one_call");
     expect(rowOf(runs, "second")[mode]).toBe("agent");
+  });
+});
+
+describe("chatReportCharts: the Pages site's case grid data (#1430)", () => {
+  const [passed, failed, errored, added] = [DEV[0]!, DEV[1]!, HELD_OUT[0]!, DEV[2]!];
+  const runs: RunGiven[] = [
+    { name: "first", predates: [added.name] },
+    { name: "second", grader: null },
+  ];
+  const files = {
+    first: fullFile(
+      CASES.filter((c) => c !== added),
+      (c) => (c === failed ? saidNo() : c === errored ? failedCall() : {}),
+    ),
+    second: [
+      ...fullFile(CASES, (c) => (c === passed ? { pass: null, grader: undefined } : {})),
+      ...fullFile(CASES, () => ({ model: OSS, provider: "openrouter" })),
+    ],
+  };
+
+  it("has a column per run and model the report covers, in run-list order", () => {
+    expect(chatReportCharts(inputsOf(runs, files)).columns).toEqual([
+      { run: "first", model: HAIKU },
+      { run: "second", model: HAIKU },
+      { run: "second", model: OSS },
+    ]);
+  });
+
+  it("has a row per case in the case set's order, each cell its outcome: pass, fail, error, not graded, or null with no line", () => {
+    const { cases } = chatReportCharts(inputsOf(runs, files));
+    const row = (c: (typeof CASES)[number]) => cases.find((one) => one.name === c.name)!;
+
+    expect(cases.map((c) => c.name)).toEqual(CASES.map((c) => c.name));
+    expect(row(errored)).toEqual({
+      name: errored.name,
+      split: "held-out",
+      stratum: errored.stratum,
+      outcomes: ["error", "pass", "pass"],
+    });
+    expect(row(failed).outcomes).toEqual(["fail", "pass", "pass"]);
+    expect(row(passed).outcomes).toEqual(["pass", "not graded", "pass"]);
+    expect(row(added).outcomes).toEqual([null, "pass", "pass"]);
   });
 });

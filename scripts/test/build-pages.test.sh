@@ -98,6 +98,109 @@ assert_line "Ask Warden's report: a raw-reply anchor kept" \
 assert_line "Ask Warden's report: a link to it kept" \
   'href="#raw-reply-paid-regression-agent-repeat-anthropic-claude-haiku-5-5-patch-cve-why-fixed"' "$chat"
 
+# --- The charts (#1430): drawn at build time from the generators' chart data, as SVG with no script ---
+# charts_match <judge json> <chat json> <judge page> <chat page>: each chart holds what its chart data says.
+charts_match() {
+  python3 - "$@" <<'PY'
+import json, re, sys
+from decimal import ROUND_HALF_UP, Decimal
+
+judge_json, chat_json, judge_page, chat_page = sys.argv[1:]
+judge, chat = json.load(open(judge_json)), json.load(open(chat_json))
+jhtml, chtml = open(judge_page).read(), open(chat_page).read()
+
+def check(what, ok, got=""):
+    if not ok:
+        print(f"FAIL: {what}" + (f"\n--- got\n{got}" if got != "" else ""), file=sys.stderr)
+        sys.exit(1)
+    print(f"ok: {what}")
+
+def between(html, start, end="</svg>"):
+    at = html.find(start)
+    check(f"{start} is on the page", at >= 0)
+    return html[at:html.find(end, at)]
+
+def near(a, b): return abs(float(a) - b) < 0.06
+
+# The dot plot: a row, a dev circle and a held-out diamond per run and model, placed on the 0.5 to 1.0 axis.
+rows = judge["rows"]
+x = lambda v: 250 + (v - 0.5) / 0.5 * (860 - 250 - 40)
+dots = between(jhtml, '<div class="chart chart-dots">')
+check("the dot plot: a row per run and model (9)", dots.count('class="dot-row"') == len(rows) == 9)
+cx = re.findall(r'<circle class="dot-dev" cx="([\d.]+)"', dots)
+check("the dot plot: a dev circle per row, at its dev precision",
+      len(cx) == 9 and all(near(c, x(r["dev"]["precision"])) for c, r in zip(cx, rows)), cx)
+held = re.findall(r'class="dot-held"[^>]*rotate\(45 ([\d.]+) ', dots)
+check("the dot plot: a held-out diamond per row, at its held-out precision",
+      len(held) == 9 and all(near(h, x(r["held_out"]["precision"])) for h, r in zip(held, rows)), held)
+target = re.findall(r'<line class="dot-target" x1="([\d.]+)"', dots)
+check("the dot plot: the dashed target line at 0.85",
+      len(target) == 1 and near(target[0], x(judge["precision_target"])) and judge["precision_target"] == 0.85)
+titles = re.findall(r'<g class="dot-row"><title>([^<]*)</title>', dots)
+check("the dot plot: each row's hover names its run and model and both precisions with their passed counts",
+      [t.split("\n")[0] for t in titles] == [f'{r["run"]} · {r["model"]}' for r in rows]
+      and all(f'({r["dev"]["passed"]}/{r["dev"]["run"]} passed)' in t and "held-out precision" in t
+              for t, r in zip(titles, rows)), titles)
+check("the dot plot: a legend names both marks",
+      "dev precision</span>" in jhtml and "held-out precision</span>" in jhtml)
+
+# The heatmap: one SVG per metric, 5 Rules by 9 columns, each cell's hover holding its TP, FP and FN.
+for metric in ("precision", "recall"):
+    svg = between(jhtml, f'<svg class="chart-svg rules-{metric}"')
+    cells = re.findall(r'<g class="rule-cell"><title>([^<]*)</title>', svg)
+    check(f"the heatmap's {metric}: 5 Rules by 9 columns", len(cells) == len(judge["rules"]) * len(rows) == 45)
+    want = [f'TP {r["rules"][k]["tp"]} · FP {r["rules"][k]["fp"]} · FN {r["rules"][k]["fn"]}'
+            for k in range(len(judge["rules"])) for r in rows]
+    check(f"the heatmap's {metric}: each cell's hover holds its TP, FP and FN",
+          all(w in c for w, c in zip(want, cells)), cells[:3])
+    # Each cell shows the generator's own value for the Rule, rounded to two places as JavaScript's toFixed rounds
+    # (half up, on the exact value): "1" when that rounds to 1.
+    def shown(v):
+        if v is None: return "–"
+        two = Decimal(v).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return "1" if two >= 1 else str(two)
+    labels = re.findall(r'<g class="rule-cell">.*?<text [^>]*>([^<]*)</text></g>', svg, re.S)
+    check(f"the heatmap's {metric}: each cell shows the chart data's {metric}",
+          labels == [shown(r["rules"][k][metric]) for k in range(len(judge["rules"])) for r in rows], labels[:9])
+    check(f"the heatmap's {metric}: 9 columns at today's width", f'rules-{metric}" viewBox="0 0 860 ' in jhtml)
+check("the heatmap: a Precision/Recall switch of two radio inputs, Precision checked",
+      len(re.findall(r'<input type="radio" name="rules-metric"', jhtml)) == 2
+      and re.search(r'<input type="radio" name="rules-metric" id="rules-precision"[^>]* checked', jhtml))
+check("the heatmap: before the first Run section", jhtml.find("chart-rules") < jhtml.find('<h2 id="run-'))
+check("the dot plot: after the Summary heading", jhtml.find('<h2 id="summary">') < jhtml.find("chart-dots"))
+
+# The case grid: a row per case with a line in some run, grouped by stratum, a column per run and model, a cell kind
+# per outcome.
+drawn = [c for c in chat["cases"] if any(o is not None for o in c["outcomes"])]
+strata = list(dict.fromkeys(c["stratum"] for c in drawn))
+drawn.sort(key=lambda c: strata.index(c["stratum"]))
+grid = between(chtml, '<div class="chart chart-cases">')
+check("the case grid: a row per case with a line (24)", grid.count('class="case-row"') == len(drawn) == 24)
+check("the case grid: a column per run and model (9)", grid.count('class="case-col"') == len(chat["columns"]) == 9)
+check("the case grid: 9 columns at today's width", '<svg class="chart-svg cases" viewBox="0 0 860 ' in grid)
+kinds = {"pass": "pass", "fail": "fail", "error": "error", None: "absent", "not graded": "ungraded"}
+want = [kinds[o] for c in drawn for o in c["outcomes"]]
+got = re.findall(r'<g class="case-cell case-(\w+)">', grid)
+check("the case grid: each cell's kind is its outcome", got == want, got[:12])
+check("the case grid: pass, fail, error and a case added after its run, each drawn",
+      {"pass", "fail", "error", "absent"} <= set(got))
+check("the case grid: the note names the case with no line",
+      '<p class="chart-note">24 of 25 cases: guard-repo-fix-pr-meaning has no line in any run yet</p>' in chtml)
+check("the case grid: at the top of Results", chtml.find('<h2 id="results">') < chtml.find("chart-cases"))
+PY
+}
+charts_match "$root/docs/eval/report.charts.json" "$root/docs/eval/chat-report.charts.json" \
+  "$scratch/site/judge-eval.html" "$scratch/site/ask-warden-eval.html" || fail "the charts don't match their data"
+for page in judge-eval.html ask-warden-eval.html; do
+  assert_no_line "$page: no script, so the charts work with JS off" "<script" "$(cat "$scratch/site/$page")"
+done
+assert_line "the stylesheet: the switch shows Recall on its radio, with no script" \
+  "#rules-recall:checked ~ .chart-recall" "$(cat "$scratch/site/style.css")"
+# By its path in the repo: the lint skips a path through a hidden folder, as a checkout under .claude/ would be.
+(cd "$root" && python3 scripts/design-lint.py scripts/build-pages.mjs >/dev/null 2>&1) ||
+  fail "build-pages.mjs: a colour outside the tokens"
+pass "build-pages.mjs: no colour outside the tokens"
+
 # --- Fixtures: a copy of the five sources, to plant in or move aside ---
 # fixture <name>: a fresh source root holding the four pages' files and the dashboard's tokens, its path in $fixture.
 fixture() {
@@ -212,6 +315,203 @@ assert_line "a stylesheet without :root tokens: an error naming it" \
   "::error::The site can't build: dashboard/src/styles.css has no :root tokens, light and dark" "$out"
 [[ ! -e "$scratch/missing-site" ]] || fail "a stylesheet without :root tokens: a site was written"
 pass "a stylesheet without :root tokens: no site written"
+
+# --- The charts' data, on fixtures (#1430) ---
+# A report without its chart data builds without charts, warning and naming the file.
+fixture no-charts
+run_build "$fixture" "$scratch/no-charts-site"
+assert_equal "without chart data: exit 0" 0 "$code"
+for data in docs/eval/report.charts.json docs/eval/chat-report.charts.json; do
+  assert_line "without $data: a warning naming it" "::warning::$data is missing" "$out"
+done
+assert_no_line "without chart data: no chart on the Judge's page" 'class="chart' "$(cat "$scratch/no-charts-site/judge-eval.html")"
+assert_no_line "without chart data: no chart on Ask Warden's page" 'class="chart' \
+  "$(cat "$scratch/no-charts-site/ask-warden-eval.html")"
+
+# charts_fixture <name>: a fixture whose reports have the charts' headings and small chart data, run, model and case
+# names holding < and &, a Rule whose precision rounds up to 1, a "Run list" heading before the first "Run:" one, and
+# a case grid with each kind of cell, its cases' strata interleaved as a case file's name can sort them.
+charts_fixture() {
+  fixture "$1"
+  printf '# The Judge'"'"'s eval\n\n## Summary\n\nText.\n\n## Run list\n\nText.\n\n## Run: a<b&c\n\nText.\n' \
+    >"$fixture/docs/eval/report.md"
+  printf '# Ask Warden'"'"'s eval\n\n## Results\n\nText.\n' >"$fixture/docs/eval/chat-report.md"
+  cat >"$fixture/docs/eval/report.charts.json" <<'JSON'
+{
+  "precision_target": 0.85,
+  "rules": ["guard/r<1>&", "guard/near"],
+  "rows": [
+    {
+      "run": "a<b&c",
+      "model": "m<1>&",
+      "provider": "local",
+      "dev": { "passed": 3, "run": 4, "precision": 0.75 },
+      "held_out": { "passed": 1, "run": 2, "precision": null },
+      "rules": [
+        { "tp": 1, "fp": 1, "fn": 0, "precision": 0.5, "recall": 1 },
+        { "tp": 249, "fp": 1, "fn": 0, "precision": 0.996, "recall": 1 }
+      ]
+    }
+  ]
+}
+JSON
+  cat >"$fixture/docs/eval/chat-report.charts.json" <<'JSON'
+{
+  "columns": [{ "run": "r<1>&", "model": "local:m<1>&" }, { "run": "r2", "model": "m2" }],
+  "cases": [
+    { "name": "s-passes", "split": "dev", "stratum": "s", "outcomes": ["pass", "fail"] },
+    { "name": "t-newer", "split": "dev", "stratum": "t", "outcomes": [null, "pass"] },
+    { "name": "s-x<y&z", "split": "held-out", "stratum": "s", "outcomes": ["error", "not graded"] },
+    { "name": "t-unrun", "split": "dev", "stratum": "t", "outcomes": [null, null] }
+  ]
+}
+JSON
+}
+
+# edit_json <file> <python edit of `d`>: the JSON file, edited in place.
+edit_json() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+path, edit = sys.argv[1:]
+d = json.load(open(path))
+exec(edit)
+json.dump(d, open(path, "w"))
+PY
+}
+
+charts_fixture charts
+run_build "$fixture" "$scratch/charts-site"
+assert_equal "chart data with < and &: exit 0" 0 "$code"
+fjudge=$(cat "$scratch/charts-site/judge-eval.html")
+fchat=$(cat "$scratch/charts-site/ask-warden-eval.html")
+assert_line "a run name with < and &: escaped in its hover" "a&lt;b&amp;c · m&lt;1&gt;&amp;" "$fjudge"
+assert_line "a Rule name with < and &: escaped" "r&lt;1&gt;&amp;" "$fjudge"
+assert_no_line "a run name with < and &: never raw" "a<b&c" "$fjudge"
+assert_no_line "a Rule name with < and &: never raw" "r<1>&" "$fjudge"
+assert_line "a case name with < and &: escaped" "s-x&lt;y&amp;z" "$fchat"
+assert_no_line "a case name with < and &: never raw" "x<y&z" "$fchat"
+assert_no_line "a run name with < and &: never raw in the grid" "r<1>&" "$fchat"
+assert_line "a held-out precision of none: its dev circle drawn" '<circle class="dot-dev"' "$fjudge"
+assert_no_line "a held-out precision of none: no diamond" 'class="dot-held"' "$fjudge"
+assert_equal "the grid fixture: a cell of each kind, in order" \
+  "pass fail error ungraded absent pass" \
+  "$(grep -oE '<g class="case-cell case-[a-z]+">' <<<"$fchat" | sed -E 's/.*case-([a-z]+).*/\1/' | xargs)"
+assert_line "the grid fixture: the note names the case with no line" \
+  '<p class="chart-note">3 of 4 cases: t-unrun has no line in any run yet</p>' "$fchat"
+assert_line "the grid fixture: a held-out case marked" "x&lt;y&amp;z ◆</text>" "$fchat"
+# fixture_charts_hold: the fixture's charts sit where they should and draw what their data says, past three traps:
+# a "Run list" heading before the first "Run:" one, a precision that rounds up to 1, and strata out of order.
+python3 - "$scratch/charts-site/judge-eval.html" "$scratch/charts-site/ask-warden-eval.html" <<'PY' ||
+import re, sys
+judge, chat = (open(path).read() for path in sys.argv[1:])
+def check(what, ok, got=""):
+    if not ok:
+        print(f"FAIL: {what}" + (f"\n--- got\n{got}" if got != "" else ""), file=sys.stderr)
+        sys.exit(1)
+    print(f"ok: {what}")
+run = re.search(r'<h2 id="[^"]*">Run: ', judge)
+check("the heatmap: just before the first Run: heading, not the Run list one",
+      run is not None and judge[:run.start()].rstrip().endswith("</div>")
+      and judge.find('id="run-list"') < judge.find("chart-rules") < run.start(), judge)
+cells = re.findall(r'<g class="rule-cell"><title>([^\n]*)\n.*?</title><rect [^>]* fill="([^"]*)"/><text [^>]*>([^<]*)</text>',
+                   judge, re.S)
+check("the heatmap: a precision that rounds to 1 shows 1 on --chip, as an exact 1 does",
+      ("guard/near", "var(--chip)", "1") in cells and ("guard/near", "var(--chip)", "1") == cells[1], cells)
+check("the heatmap: a precision below 1 shows two places on a shade of --s1",
+      cells[0][0] == "guard/r&lt;1&gt;&amp;" and cells[0][1].startswith("color-mix(in oklab, var(--s1)")
+      and cells[0][2] == "0.50", cells)
+# design.md's 4.5:1 text floor: --fg on at most 64% of --s1 holds it in both themes (light 4.89:1, dark 4.61:1).
+shades = [int(m) for m in re.findall(r'var\(--s1\) (\d+)%', judge)]
+check("the heatmap: no shade past 64% of --s1", shades != [] and max(shades) <= 64, shades)
+inks = re.findall(r'<g class="rule-cell">.*?<text [^>]*style="fill:([^;"]*)', judge, re.S)
+check("the heatmap: every value in --fg", inks != [] and set(inks) == {"var(--fg)"}, inks)
+svg = chat[chat.find('<svg class="chart-svg cases"'):]
+svg = svg[:svg.find("</svg>")]
+headers = re.findall(r'font-weight="600">([^<]*)</text>', svg)
+check("the case grid: one header per stratum, in first-seen order", headers == ["s", "t"], headers)
+rows = re.findall(r'<g class="case-row"><text [^>]*>([^<]*)</text>', svg)
+check("the case grid: each stratum's cases together, in the data's order", rows == ["passes", "x&lt;y&amp;z ◆", "newer"], rows)
+height = float(re.search(r'viewBox="0 0 [\d.]+ ([\d.]+)"', svg).group(1))
+bottom = max(float(y) + float(h) for y, h in re.findall(r'<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"', svg))
+check("the case grid: its height holds its last row", bottom <= height, (bottom, height))
+PY
+  fail "the fixture's charts don't hold their data"
+
+# More runs than today's 9 widen a chart rather than narrow its columns: each column keeps its width, and the chart
+# keeps its scale, scrolling in its box.
+charts_fixture wide
+edit_json "$fixture/docs/eval/report.charts.json" \
+  'd["rows"] = [dict(d["rows"][0], run=f"run{k}") for k in range(20)]'
+edit_json "$fixture/docs/eval/chat-report.charts.json" \
+  'd["columns"] = d["columns"] * 10; [c.update(outcomes=c["outcomes"] * 10) for c in d["cases"]]'
+run_build "$fixture" "$scratch/wide-site"
+assert_equal "20 runs: exit 0" 0 "$code"
+wjudge=$(cat "$scratch/wide-site/judge-eval.html")
+wchat=$(cat "$scratch/wide-site/ask-warden-eval.html")
+assert_line "20 runs: the heatmap widens, at its scale" \
+  '<svg class="chart-svg rules-precision" viewBox="0 0 1650 130" style="min-width:1228px"' "$wjudge"
+assert_line "20 runs: each heatmap column keeps its width" 'width="68" height="30" rx="4"' "$wjudge"
+assert_line "20 columns: the case grid widens, at its scale" \
+  '<svg class="chart-svg cases" viewBox="0 0 1630 166" style="min-width:1213px"' "$wchat"
+assert_line "20 columns: each case grid column keeps its width" 'width="64" height="18" rx="3"' "$wchat"
+assert_no_line "the 9-column fixture: no wider chart" 'style="min-width' "$(cat "$scratch/charts-site/judge-eval.html")"
+
+# Chart data that isn't JSON, or lacks a field, fails the build, naming the file and the field, and writes nothing.
+# broken <what> <data file> <python edit of `d`> <error>: the edited data fails the build with that error.
+broken() {
+  local what=$1 data=$2 edit=$3 error=$4
+  charts_fixture broken
+  rm -rf "$scratch/broken-site"
+  edit_json "$fixture/$data" "$edit"
+  run_build "$fixture" "$scratch/broken-site"
+  assert_equal "$what: exit 1" 1 "$code"
+  assert_line "$what: an error naming the file and field" "::error::The site can't build: $data $error" "$out"
+  [[ ! -e "$scratch/broken-site" ]] || fail "$what: a site was written"
+  pass "$what: no site written"
+  rm -rf "$fixture"
+}
+broken "a Judge row without its dev precision" docs/eval/report.charts.json \
+  'del d["rows"][0]["dev"]["precision"]' "has no valid rows[0].dev.precision"
+broken "a Judge row's Rule without its FN" docs/eval/report.charts.json \
+  'del d["rows"][0]["rules"][0]["fn"]' "has no valid rows[0].rules[0].fn"
+broken "Judge chart data without its Rules" docs/eval/report.charts.json 'del d["rules"]' "has no valid rules"
+broken "a Judge row's Rule without its precision" docs/eval/report.charts.json \
+  'del d["rows"][0]["rules"][1]["precision"]' "has no valid rows[0].rules[1].precision"
+broken "a Judge row's Rule with a recall above 1" docs/eval/report.charts.json \
+  'd["rows"][0]["rules"][0]["recall"] = 2' "has no valid rows[0].rules[0].recall"
+broken "a case with an outcome that isn't one" docs/eval/chat-report.charts.json \
+  'd["cases"][1]["outcomes"][0] = "maybe"' "has no valid cases[1].outcomes[0]"
+broken "a case with too few outcomes" docs/eval/chat-report.charts.json \
+  'd["cases"][0]["outcomes"].pop()' "has no valid cases[0].outcomes"
+broken "a column without its model" docs/eval/chat-report.charts.json \
+  'del d["columns"][1]["model"]' "has no valid columns[1].model"
+charts_fixture not-json
+printf '{"rows": [' >"$fixture/docs/eval/chat-report.charts.json"
+run_build "$fixture" "$scratch/broken-site"
+assert_equal "chart data that isn't JSON: exit 1" 1 "$code"
+assert_line "chart data that isn't JSON: an error naming it" \
+  "::error::The site can't build: docs/eval/chat-report.charts.json isn't JSON" "$out"
+[[ ! -e "$scratch/broken-site" ]] || fail "chart data that isn't JSON: a site was written"
+pass "chart data that isn't JSON: no site written"
+
+# A report with chart data but without the heading its chart sits at fails the build, naming the heading.
+# no_anchor <report> <heading>: the report without that heading fails the build, naming it.
+no_anchor() {
+  local report=$1 heading=$2
+  charts_fixture no-anchor
+  grep -vF -- "$heading" "$fixture/$report" >"$fixture/$report.new"
+  mv "$fixture/$report.new" "$fixture/$report"
+  run_build "$fixture" "$scratch/broken-site"
+  assert_equal "$report without $heading: exit 1" 1 "$code"
+  assert_line "$report without $heading: an error naming it" \
+    "::error::The site can't build: $report has no \"$heading\" heading for its chart" "$out"
+  [[ ! -e "$scratch/broken-site" ]] || fail "$report without $heading: a site was written"
+  pass "$report without $heading: no site written"
+  rm -rf "$fixture"
+}
+no_anchor docs/eval/report.md "## Summary"
+no_anchor docs/eval/report.md "## Run:"
+no_anchor docs/eval/chat-report.md "## Results"
 
 # A machine-local path or an email address in the output fails the build, naming the page, never the value.
 # plant <what> <source> <page> <text>: the text in that source fails the build, naming the page.
