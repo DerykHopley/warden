@@ -26,6 +26,7 @@ import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
 import { DEVICE_APPROVAL_PAGE, firstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
+import { PageIcon, ShieldMark } from "./marks.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
@@ -409,7 +410,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     ({ path }) => everyPage || firstDayHeaderShows(path, signedIn?.role ?? null, start.read),
   );
 
-  // The floating panel starts below the header, so the header's controls stay reachable while it floats.
+  // Under 900px the floating panel starts below the header, so the header's controls stay reachable while it floats;
+  // from 900px the header is a sidebar beside the panel, and the stylesheet sets the panel's top itself.
   const headerRef = useRef<HTMLElement>(null);
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   useEffect(() => {
@@ -430,6 +432,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     [openFloating, uncover],
   );
   const showsPage = signedIn !== null && !noTeam && page !== undefined;
+  // The active Team's name, once /api/me has answered for it: never another Team's beside this one's Role.
+  const teamName = signedIn && organization?.id === signedIn.team ? organization.name : null;
   const panelContext = pageContext ?? {
     view: page === undefined ? [] : [page.label],
     focus: null,
@@ -447,11 +451,14 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
       <div className="app-column">
         <header className="app-header" ref={headerRef}>
           <div className="app-header-inner">
-            <span className="brand">Warden</span>
+            <span className="brand">
+              <ShieldMark size={24} />
+              Warden
+            </span>
             {(me.result === "loading" || (signedIn && !noTeam)) && (
               <span className="team">
-                <span className="team-name">
-                  {signedIn && organization?.id === signedIn.team ? organization.name : "…"}
+                <span className="team-name" title={teamName ?? undefined}>
+                  {teamName ?? "…"}
                 </span>
                 <span className="role">{signedIn?.role ? ROLE_WORDS[signedIn.role] : "…"}</span>
               </span>
@@ -459,18 +466,25 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
             <div className="header-end">
               {!noTeam && (
                 <>
+                  {/* The sidebar's labels (from 900px; the top bar hides them). "Pages" is the nav's own name, so a
+                      screen reader isn't told it twice. */}
                   <nav className="page-links" aria-label="Pages">
+                    <span className="side-label" aria-hidden="true">
+                      Pages
+                    </span>
                     {headerPages.map(({ path, label }) => (
                       <a
                         key={path}
                         href={path}
                         aria-current={page?.path === path ? "page" : undefined}
                       >
+                        <PageIcon path={path} />
                         {label}
                       </a>
                     ))}
                   </nav>
                   <div className="switcher">
+                    <span className="side-label">Teams</span>
                     {switcher}
                     <a className="new-team" href={NEW_TEAM_PATH}>
                       New Team
