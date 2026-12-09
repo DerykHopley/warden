@@ -387,7 +387,7 @@ function CheckedBlock({ scan, products }: { scan: LastScan; products: readonly P
   return (
     <section className="what-checked" aria-labelledby="what-checked">
       <h2 id="what-checked">What Warden checked</h2>
-      <dl className="checked-totals">
+      <dl className="checked-totals ruled-cells">
         {cells.map(([name, count]) => (
           <div key={name}>
             <dt>{name}</dt>
