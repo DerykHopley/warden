@@ -684,7 +684,8 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
   await expect(card).toHaveAccessibleName("Invite your Team");
   await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
   await expect(setUp.getByText("Next, you could…")).toBeVisible();
-  const next = setUp.getByRole("list", { name: "Next, you could…" }).getByRole("link");
+  const nextList = setUp.getByRole("list", { name: "Next, you could…" });
+  const next = nextList.getByRole("link");
   await expect(next).toHaveText([
     "Let Warden open Fix PRs",
     "Turn on the agent hook",
@@ -692,7 +693,12 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
     "Patch: add a Product",
     "Vouch: turn on a Catalogue",
   ]);
-  const hrefs = await next.evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  // Read with `evaluate` on the list, never `evaluateAll` on its links: `evaluateAll` finds them in the page's own world,
+  // where naming the list and You're set up (their `aria-labelledby`, read as `ariaLabelledByElements`) crashes
+  // Firefox's page process; `evaluate` finds the list in Playwright's isolated world first (#1417, as #1233).
+  const hrefs = await nextList.evaluate((list) =>
+    [...list.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+  );
   expect(hrefs).toEqual([
     "/setup#setup-write",
     "/setup#setup-hook",
