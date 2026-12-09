@@ -847,13 +847,6 @@ h1,
   background: none;
   color: var(--gold);
 }
-/* Section headings sit on a hairline rule, as the landing's module sections do. */
-:root[data-look="home"] .start-here,
-:root[data-look="home"] .all-findings,
-:root[data-look="home"] .audit {
-  border-top: 1px solid var(--line);
-  padding-top: 24px;
-}
 
 /* ---------- The landing page in the app look ---------- */
 :root[data-look="app"] .landing-mark {
@@ -1075,9 +1068,9 @@ h1,
   font-size: 0.75rem;
 }
 
-/* Start here's chosen card: the same thin outline as the Finding's detail card, not a thick glow. */
+/* Start here's chosen card: a thin outline in the detail card's colour, with no glow around it. */
 :root[data-palette="warm"] .start-here .finding-card[aria-current="true"],
 .start-here .finding-card[aria-current="true"] {
   border: 1px solid var(--focus-line);
-  box-shadow: 0 0 0 3px var(--focus-bg);
+  box-shadow: none;
 }
