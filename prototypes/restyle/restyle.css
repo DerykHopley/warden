@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700&family=Instrument+Serif:ital@0;1&display=swap");
+
 /* The restyle prototype: today's Warden layout (app.css, built from main), with this sheet on top.
    After the owner's reference (an HR dashboard, 2026-12-09): a cool grey canvas, white cards with a hairline border,
    one bright blue accent, a geometric sans for everything, segmented filter tabs, and soft outlined pills.
@@ -493,4 +495,163 @@ button.secondary.ask-warden-button {
   .header-end > button {
     width: 100%;
   }
+}
+
+/* ---------- Character (owner, 2026-12-09): a display face for headings, and Start here as a contrast panel ----------
+   After Vouch's Readiness block: the one section that matters most sits on a near-black panel, with a label pill, a
+   big heading and outlined figures. The heading face is switchable (data-display): grotesk (Bricolage Grotesque, the
+   default), serif (Instrument Serif) or plain (Plus Jakarta Sans, as before). */
+:root {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif;
+  --display-weight: 600;
+  --display-track: -0.03em;
+  --panel: #111318;
+  --panel-fg: #f4f5f7;
+  --panel-muted: #a3a9b6;
+  --panel-line: #2c3039;
+  --panel-card: #181b21;
+  --panel-pill: #262a33;
+}
+:root[data-display="serif"] {
+  --font-display: "Instrument Serif", Georgia, serif;
+  --display-weight: 400;
+  --display-track: -0.01em;
+}
+:root[data-display="plain"] {
+  --font-display: var(--font-body);
+  --display-weight: 500;
+  --display-track: -0.02em;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --panel: #0b1630;
+    --panel-fg: #f4f6fb;
+    --panel-muted: #9fb0d4;
+    --panel-line: #24365e;
+    --panel-card: #0f1d3d;
+    --panel-pill: #1b2c52;
+  }
+}
+:root[data-theme="dark"] {
+  --panel: #0b1630;
+  --panel-fg: #f4f6fb;
+  --panel-muted: #9fb0d4;
+  --panel-line: #24365e;
+  --panel-card: #0f1d3d;
+  --panel-pill: #1b2c52;
+}
+
+h1,
+h2,
+.brand,
+.start-here h2,
+.what-checked h2,
+.all-findings h2,
+.audit h2,
+.setup-section h2,
+.journey-level {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-track);
+}
+h1,
+.summary-line {
+  font-size: 2.6rem;
+  line-height: 1.1;
+}
+:root[data-display="serif"] h1,
+:root[data-display="serif"] .summary-line {
+  font-size: 3rem;
+}
+.start-here h2,
+.what-checked h2,
+.all-findings h2,
+.audit h2,
+.setup-section h2 {
+  font-size: 1.5rem;
+}
+
+/* Start here: the contrast panel. */
+.start-here {
+  background: var(--panel);
+  color: var(--panel-fg);
+  border-radius: 16px;
+  padding: 26px 28px 28px;
+  margin-top: 32px;
+}
+.start-here h2 {
+  margin: 0 0 20px;
+  font-size: 2.1rem;
+  color: var(--panel-fg);
+}
+:root[data-display="serif"] .start-here h2 {
+  font-size: 2.6rem;
+}
+.start-here h2::before {
+  content: "Fix these first";
+  display: table;
+  margin-bottom: 12px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--panel-pill);
+  color: var(--panel-fg);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.start-here .finding-card {
+  background: var(--panel-card);
+  color: var(--panel-fg);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.start-here .finding-card:hover {
+  border-color: var(--panel-muted);
+}
+.start-here .finding-card[aria-current="true"] {
+  background: var(--panel-card);
+  border-color: var(--panel-fg);
+  box-shadow: 0 0 0 1px var(--panel-fg);
+}
+.start-here .card-summary,
+.start-here .card-asset,
+.start-here .asset-kind {
+  color: var(--panel-muted);
+}
+.start-here .card-top {
+  width: 100%;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+/* The rank as a big figure, like Vouch's "12 accepted of 12". */
+.start-here .card-rank {
+  background: none;
+  color: var(--panel-fg);
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: 2.4rem;
+  line-height: 1;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+}
+.start-here .sev-pill {
+  background: transparent;
+}
+.start-here .sev-critical {
+  color: #ff8a80;
+}
+.start-here .sev-high {
+  color: #fec84b;
+}
+.start-here .sev-medium {
+  color: #84adff;
+}
+.start-here .sev-low {
+  color: #d0d5dd;
+}
+.start-here .card-title {
+  font-size: 1.02rem;
 }
