@@ -571,6 +571,58 @@ describe("Ask Warden's scan_coverage (#1169)", () => {
       expect(cut).not.toMatch(/A Rule not listed has had no Scan cover it here/);
     });
   });
+
+  // The coverage read gives a Scan started on a whole second with no milliseconds (`isoDateTime`). An entry four
+  // characters shorter fits more of a result cut to fit, so a regrade could fit other entries than the answer saw, as
+  // status_history's did (#1178, #1243).
+  describe("times at full length (#1243)", () => {
+    const ASSET = { kind: "repo", ref: "https://github.com/acme/times" } as const;
+    const FOCUSED = {
+      id: "f-times",
+      module: "guard",
+      rule_id: "guard/secret-in-repo",
+      asset: ASSET,
+    } as unknown as Finding;
+    /** scan_coverage's entries when the read gives `count` Rules covered at `at`. */
+    async function entriesAt(at: string, count: number) {
+      const reads = {
+        ...throwingReads(),
+        findings: {
+          history: () => Promise.reject(new Error("read history")),
+          byIds: () => Promise.reject(new Error("read byIds")),
+          coverageSince: () =>
+            Promise.resolve(
+              Array.from({ length: count }, () => ({
+                rule_id: "guard/secret-in-repo",
+                last_covered_at: at,
+                asset: ASSET,
+              })),
+            ),
+          listByRules: () => Promise.resolve([]),
+        },
+      } as unknown as ChatToolReads;
+      return (await chatTools(reads, "team-1243", FOCUSED).get("scan_coverage")!()).entries;
+    }
+
+    it("sends a Scan started on a whole second with .000Z", async () => {
+      const [line] = await entriesAt("2026-12-01T10:00:01Z", 1);
+
+      expect(line).toBe(
+        "guard/secret-in-repo: newest covering Scan started 2026-12-01T10:00:01.000Z; Open Findings on this Asset: 0. Nothing under this Rule is Open here.",
+      );
+    });
+
+    it("fits as many entries cut to fit with whole-second times as with times that have milliseconds", async () => {
+      const whole = await entriesAt("2026-12-01T10:00:01Z", 100);
+      const other = await entriesAt("2026-12-04T10:00:01.234Z", 100);
+
+      // Over 40 entries kept, so four characters saved on each come to more than one whole entry, at any budget near it.
+      const fitted = (entries: string[]) =>
+        fitToolResult("scan_coverage", { lines: ["Scan coverage"], entries }, 8000)!;
+      expect(fitted(whole)).toMatch(/\n\d+ oldest entries left out/);
+      expect(fitted(whole).split("\n")).toHaveLength(fitted(other).split("\n").length);
+    });
+  });
 });
 
 describe("Ask Warden's agent in a stored conversation (#1185)", () => {

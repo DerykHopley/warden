@@ -301,13 +301,19 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
    * The focused Finding's Asset alone (#1169): each asked Rule a Scan covered on it, with the newest covering Scan's
    * start and the Rule's Open Findings on it. Never a Scan's id, and never another Asset's coverage or Findings. Each
    * Rule's line is an entry, least recently covered first, so a result cut to fit counts the Rules it leaves out rather
-   * than letting them read as uncovered.
+   * than letting them read as uncovered. Each time holds its milliseconds, though the read leaves them out of a Scan
+   * started on a whole second, so a result cut to fit keeps as many entries whenever the Scans started (#1243).
    */
   async function scanCoverage(): Promise<ToolText> {
     const rules = coverageRules(finding);
     const here = (await reads.findings.coverageSince(team, { rules, since: new Date(0) }))
       .filter((entry) => sameAsset(entry.asset, finding.asset))
-      // ISO times in one zone, so they sort as text; the sort is stable, keeping the read's Rule order within a time.
+      .map((entry) => ({
+        ...entry,
+        last_covered_at: new Date(entry.last_covered_at).toISOString(),
+      }))
+      // Full-length ISO times in one zone, so they sort as text; the sort is stable, keeping the read's Rule order
+      // within a time.
       .sort((a, b) =>
         a.last_covered_at < b.last_covered_at ? -1 : a.last_covered_at > b.last_covered_at ? 1 : 0,
       );
