@@ -6,6 +6,12 @@
 // missing source fails it too, naming the file, and nothing is written. Its stylesheet takes Warden's tokens from the
 // dashboard's, light and dark.
 //
+// The two eval pages carry charts (#1430), drawn here as inline SVG from the chart data each report's generator writes
+// beside it (`report.charts.json`, `chat-report.charts.json`): a hover is an SVG <title>, and the heatmap's
+// Precision/Recall switch is two radio inputs and CSS, so the charts work with no script. A missing chart data file
+// warns, naming it, and its page is built without charts; data that isn't JSON or lacks a field, or a report without
+// the heading a chart sits at, fails the build, naming the file and the field or heading, and nothing is written.
+//
 // Usage: node scripts/build-pages.mjs [--root <repo root>] <out dir>
 // The out dir must not exist yet, or be empty. The Pages workflow (.github/workflows/pages.yml) uploads it.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +40,7 @@ const REPORTS = [
     page: "judge-eval.html",
     title: "The Judge's eval",
     blurb: "whether Guard's Judge flags the right Rules on labelled Agent sessions, run by run.",
+    charts: { file: "docs/eval/report.charts.json", draw: judgeCharts },
   },
   {
     source: "docs/eval/chat-report.md",
@@ -41,6 +48,7 @@ const REPORTS = [
     title: "Ask Warden's eval",
     blurb:
       "how Ask Warden's answers are checked on labelled questions, one call against the agent.",
+    charts: { file: "docs/eval/chat-report.charts.json", draw: chatCharts },
   },
   {
     source: "docs/cohort-feedback.md",
@@ -252,6 +260,349 @@ ${body}
 `;
 }
 
+// --- The eval charts (#1430): the layout is the owner's approved prototype's, its data the generators' ---
+
+/** About how wide one character of a 14px chart label is, in viewBox units: what a label is cut to fit. */
+const CHAR = 7.5;
+/** A viewBox number: one decimal place is finer than a pixel at any width the page is shown at. */
+const num = (v) => Number(v.toFixed(1));
+/** A precision or recall as a hover shows it: two decimals, or n/a when nothing was flagged (or expected). */
+const share = (v) => (v === null ? "n/a" : v.toFixed(2));
+
+/** `name` cut to fit `width`: whole `-` words dropped from its end (`from` "end") or its start, never below one. */
+function fit(name, width, from) {
+  let words = name.split("-");
+  while (words.length > 1 && words.join("-").length * CHAR > width)
+    words = from === "end" ? words.slice(0, -1) : words.slice(1);
+  return words.join("-");
+}
+
+/**
+ * A model as a narrow column names it: the last word of its name, without its provider path, `local:`, `:tag` or
+ * version (`anthropic/claude-haiku-5.5` is haiku, `local:qwen3.8:27b` is qwen3.8). Its hover names it in full.
+ */
+const modelWord = (model) =>
+  model
+    .split("/")
+    .at(-1)
+    .replace(/^local:/, "")
+    .replace(/:.*$/, "")
+    .replace(/-\d[\w.]*$/, "")
+    .split("-")
+    .at(-1);
+
+const svgOpen = (className, width, height, label) =>
+  `<svg class="chart-svg ${className}" viewBox="0 0 ${width} ${num(height)}" role="img" aria-label="${escapeHtml(label)}">`;
+
+/** Chart data's checker for `file`: `need(path, value, ok)` fails the build, naming the file and the field, unless ok. */
+const checker = (file) => (path, value, ok) => {
+  if (!ok(value)) fail(`The site can't build: ${file} has no valid ${path}`);
+  return value;
+};
+const isText = (v) => typeof v === "string" && v !== "";
+const isCount = (v) => Number.isInteger(v) && v >= 0;
+const isShare = (v) => typeof v === "number" && v >= 0 && v <= 1;
+const isList = (v) => Array.isArray(v) && v.length > 0;
+
+/**
+ * `html` with `chart` placed at the report's first h2 whose anchor matches `id` (a pattern): just after it, or just
+ * before it. Fails the build, naming `heading`, when the report has none.
+ */
+function place(html, source, heading, id, where, chart) {
+  const found = new RegExp(`<h2 id="${id}">.*?</h2>\n`).exec(html);
+  if (!found) fail(`The site can't build: ${source} has no "${heading}" heading for its chart`);
+  const at = where === "after" ? found.index + found[0].length : found.index;
+  return `${html.slice(0, at)}${chart}\n${html.slice(at)}`;
+}
+
+/** The Judge's chart data (eval:report's `report.charts.json`), each field checked. */
+function judgeData(file, data) {
+  const need = checker(file);
+  need("precision_target", data?.precision_target, isShare);
+  const rules = need("rules", data?.rules, (v) => isList(v) && v.every(isText));
+  need("rows", data.rows, isList).forEach((row, i) => {
+    const at = `rows[${i}]`;
+    for (const key of ["run", "model", "provider"]) need(`${at}.${key}`, row?.[key], isText);
+    for (const split of ["dev", "held_out"]) {
+      need(`${at}.${split}.passed`, row[split]?.passed, isCount);
+      need(`${at}.${split}.run`, row[split]?.run, isCount);
+      need(`${at}.${split}.precision`, row[split]?.precision, (v) => v === null || isShare(v));
+    }
+    need(`${at}.rules`, row.rules, (v) => Array.isArray(v) && v.length === rules.length);
+    row.rules.forEach((cell, k) => {
+      for (const key of ["tp", "fp", "fn"]) need(`${at}.rules[${k}].${key}`, cell?.[key], isCount);
+    });
+  });
+  return data;
+}
+
+/**
+ * The dot plot: each run and model's dev precision (a circle) and held-out precision (a diamond) on a 0.5 to 1.0 axis,
+ * against the dashed precision target. A precision below 0.5 sits at the axis's left end; its hover gives the value.
+ */
+function dotPlot({ precision_target: target, rows }) {
+  const [W, L, R, top, rh] = [860, 250, 40, 34, 30];
+  const H = top + rows.length * rh + 30;
+  const x = (v) => num(L + ((Math.max(v, 0.5) - 0.5) / 0.5) * (W - L - R));
+  const parts = [0.5, 0.6, 0.7, 0.8, 0.9, 1].map(
+    (t) =>
+      `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 8}" y2="${H - 26}" stroke="var(--line)"/>` +
+      `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${t.toFixed(1)}</text>`,
+  );
+  parts.push(
+    `<line class="dot-target" x1="${x(target)}" x2="${x(target)}" y1="${top - 16}" y2="${H - 26}" ` +
+      `stroke="var(--fg)" stroke-dasharray="4 3"/>` +
+      `<text class="lab" x="${num(x(target) + 6)}" y="${top - 14}">target ${target}</text>`,
+  );
+  rows.forEach((row, i) => {
+    const y = top + i * rh + rh / 2;
+    const model = row.model.split("/").at(-1);
+    if (i === 0 || rows[i - 1].run !== row.run) {
+      const room = L - 24 - model.length * CHAR;
+      parts.push(
+        `<line x1="0" x2="${W - R}" y1="${y - rh / 2}" y2="${y - rh / 2}" stroke="var(--line)"/>` +
+          `<text class="lab" x="0" y="${y + 4}" font-weight="600">${escapeHtml(fit(row.run, room, "end"))}</text>`,
+      );
+    }
+    const [dev, held] = [row.dev.precision, row.held_out.precision];
+    const hover = [
+      `${row.run} · ${row.model}`,
+      `dev precision ${share(dev)} (${row.dev.passed}/${row.dev.run} passed)`,
+      `held-out precision ${share(held)} (${row.held_out.passed}/${row.held_out.run} passed)`,
+    ].join("\n");
+    const marks = [];
+    if (dev !== null && held !== null)
+      marks.push(
+        `<line x1="${Math.min(x(dev), x(held))}" x2="${Math.max(x(dev), x(held))}" y1="${y}" y2="${y}" ` +
+          `stroke="var(--line)" stroke-width="2"/>`,
+      );
+    if (dev !== null)
+      marks.push(
+        `<circle class="dot-dev" cx="${x(dev)}" cy="${y}" r="5.5" fill="var(--s1)" stroke="var(--surface)" stroke-width="2"/>`,
+      );
+    if (held !== null)
+      marks.push(
+        `<rect class="dot-held" x="${num(x(held) - 5.5)}" y="${y - 5.5}" width="11" height="11" ` +
+          `transform="rotate(45 ${x(held)} ${y})" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/>`,
+      );
+    parts.push(
+      `<g class="dot-row"><title>${escapeHtml(hover)}</title>` +
+        `<rect x="0" y="${y - rh / 2}" width="${W}" height="${rh}" fill="transparent"/>` +
+        `<text x="${L - 12}" y="${y + 4}" text-anchor="end">${escapeHtml(model)}</text>${marks.join("")}</g>`,
+    );
+  });
+  const label = `Dev and held-out precision for each run and model, against the ${target} target`;
+  return `${svgOpen("dots", W, H, label)}${parts.join("\n")}</svg>`;
+}
+
+/**
+ * The per-Rule heatmap for `metric` (precision or recall), on every case (the all split): a row per Rule, a column per
+ * run and model. A cell below 1 is --s1 mixed into --surface, darker the lower it is; at 1 it's --chip; with nothing
+ * to divide by (nothing flagged, or nothing expected) it's a dash on --chip.
+ */
+function heatmap({ rules, rows }, metric) {
+  const [W, L, top, rh] = [860, 210, 58, 34];
+  const cw = (W - L) / rows.length;
+  const H = top + rules.length * rh + 4;
+  const parts = [];
+  rows.forEach((row, k) => {
+    parts.push(
+      `<text x="${num(L + k * cw + cw / 2)}" y="${top - 8}" text-anchor="middle">${escapeHtml(modelWord(row.model))}</text>`,
+    );
+    if (k > 0 && rows[k - 1].run === row.run) return;
+    const span = rows.slice(k).findIndex((other) => other.run !== row.run);
+    const width = (span < 0 ? rows.length - k : span) * cw;
+    parts.push(
+      `<text class="lab" x="${num(L + k * cw + 2)}" y="16" font-weight="600">${escapeHtml(fit(row.run, width - 4, "end"))}</text>` +
+        `<line x1="${num(L + k * cw)}" x2="${num(L + k * cw)}" y1="4" y2="${H}" stroke="var(--line)"/>`,
+    );
+  });
+  rules.forEach((rule, i) => {
+    const y = top + i * rh;
+    parts.push(
+      `<text x="${L - 12}" y="${y + rh / 2 + 4}" text-anchor="end">${escapeHtml(rule.replace(/^guard\//, ""))}</text>`,
+    );
+    rows.forEach((row, k) => {
+      const { tp, fp, fn } = row.rules[i];
+      const precision = tp + fp === 0 ? null : tp / (tp + fp);
+      const recall = tp + fn === 0 ? null : tp / (tp + fn);
+      const v = metric === "precision" ? precision : recall;
+      const shade = v === null ? 0 : Math.min(88, Math.round(8 + (1 - v) * 2 * 80));
+      const fill =
+        v === null || v >= 1
+          ? "var(--chip)"
+          : `color-mix(in oklab, var(--s1) ${shade}%, var(--surface))`;
+      const ink = v !== null && v < 1 && shade > 45 ? "var(--surface)" : "var(--fg)";
+      const hover = [
+        rule,
+        `${row.run} · ${row.model}`,
+        `TP ${tp} · FP ${fp} · FN ${fn}`,
+        `precision ${share(precision)} · recall ${share(recall)}`,
+      ].join("\n");
+      const cx = L + k * cw;
+      parts.push(
+        `<g class="rule-cell"><title>${escapeHtml(hover)}</title>` +
+          `<rect x="${num(cx + 2)}" y="${y + 2}" width="${num(cw - 4)}" height="${rh - 4}" rx="4" fill="${fill}"/>` +
+          `<text x="${num(cx + cw / 2)}" y="${y + rh / 2 + 4}" text-anchor="middle" style="fill:${ink}">` +
+          `${v === null ? "–" : v >= 1 ? "1" : v.toFixed(2)}</text></g>`,
+      );
+    });
+  });
+  const label = `Per-Rule ${metric} on every case, per run and model`;
+  return `${svgOpen(`rules-${metric}`, W, H, label)}${parts.join("\n")}</svg>`;
+}
+
+/** The Judge's page with its charts: the dot plot under Summary, the heatmap just before the first Run section. */
+function judgeCharts(html, source, file, raw) {
+  const data = judgeData(file, raw);
+  const dots = `<div class="chart chart-dots">
+<p class="chart-caption">Dev and held-out precision per run and model, against the ${data.precision_target} target. Hover a row for its counts.</p>
+<p class="chart-legend"><span><i class="key key-dev"></i>dev precision</span><span><i class="key key-held"></i>held-out precision</span></p>
+<div class="chart-scroll">${dotPlot(data)}</div>
+</div>`;
+  const rules = `<div class="chart chart-rules">
+<p class="chart-caption">Per-Rule precision or recall on every case (the all split), per run and model. Hover a cell for its counts.</p>
+<input type="radio" name="rules-metric" id="rules-precision" class="chart-switch" checked><label for="rules-precision">Precision</label>
+<input type="radio" name="rules-metric" id="rules-recall" class="chart-switch"><label for="rules-recall">Recall</label>
+<div class="chart-scroll chart-precision">${heatmap(data, "precision")}</div>
+<div class="chart-scroll chart-recall">${heatmap(data, "recall")}</div>
+</div>`;
+  const withDots = place(html, source, "## Summary", "summary", "after", dots);
+  return place(withDots, source, "## Run:", 'run-[^"]*', "before", rules);
+}
+
+/** The outcomes a case grid cell can show, as `eval:chat-report` names them; a case with no line is null. */
+const CELLS = {
+  pass: {
+    kind: "pass",
+    fill: "color-mix(in oklab, var(--ok) 16%, var(--surface))",
+    mark: "✓",
+    ink: "var(--ok)",
+  },
+  fail: { kind: "fail", fill: "var(--sev-crit)", mark: "✗", ink: "var(--surface)" },
+  error: { kind: "error", fill: "var(--chip)", mark: "!", ink: "var(--fg)" },
+  "not graded": { kind: "ungraded", fill: "var(--chip)", mark: "–", ink: "var(--muted)" },
+};
+
+/** Ask Warden's chart data (eval:chat-report's `chat-report.charts.json`), each field checked. */
+function chatData(file, data) {
+  const need = checker(file);
+  const columns = need("columns", data?.columns, isList);
+  columns.forEach((column, k) => {
+    for (const key of ["run", "model"]) need(`columns[${k}].${key}`, column?.[key], isText);
+  });
+  need("cases", data.cases, isList).forEach((c, i) => {
+    for (const key of ["name", "split", "stratum"]) need(`cases[${i}].${key}`, c?.[key], isText);
+    need(
+      `cases[${i}].outcomes`,
+      c.outcomes,
+      (v) => Array.isArray(v) && v.length === columns.length,
+    );
+    c.outcomes.forEach((outcome, k) =>
+      need(`cases[${i}].outcomes[${k}]`, outcome, (v) => v === null || Object.hasOwn(CELLS, v)),
+    );
+  });
+  return data;
+}
+
+/**
+ * The case grid: a row per case, grouped by stratum (◆ marks a held-out case), a column per run and model in run-list
+ * order, each cell its outcome; a dashed cell is a case added after that run. A case with no line in any run isn't
+ * drawn: the note under the grid names it.
+ */
+function caseGrid({ columns, cases }) {
+  const drawn = cases.filter((c) => c.outcomes.some((outcome) => outcome !== null));
+  const [W, L, top, rh] = [860, 230, 50, 22];
+  const cw = (W - L) / columns.length;
+  const H = top + drawn.length * rh + new Set(drawn.map((c) => c.stratum)).size * 22 + 6;
+  const parts = columns.map(({ run, model }, k) => {
+    const cx = num(L + k * cw + cw / 2);
+    return (
+      `<g class="case-col"><title>${escapeHtml(`${run} · ${model}`)}</title>` +
+      `<text class="lab" x="${cx}" y="${top - 28}" text-anchor="middle">${escapeHtml(fit(run, cw - 4, "start"))}</text>` +
+      `<text x="${cx}" y="${top - 12}" text-anchor="middle">${escapeHtml(modelWord(model))}</text></g>`
+    );
+  });
+  let y = top;
+  drawn.forEach((c, i) => {
+    if (i === 0 || drawn[i - 1].stratum !== c.stratum) {
+      parts.push(
+        `<text class="lab" x="0" y="${y + 15}" font-weight="600">${escapeHtml(c.stratum)}</text>` +
+          `<line x1="0" x2="${W}" y1="${y + 2}" y2="${y + 2}" stroke="var(--line)"/>`,
+      );
+      y += 22;
+    }
+    const name = c.name.startsWith(`${c.stratum}-`) ? c.name.slice(c.stratum.length + 1) : c.name;
+    const label = `${name}${c.split === "held-out" ? " ◆" : ""}`;
+    const cells = c.outcomes.map((outcome, k) => {
+      const [x, w] = [num(L + k * cw + 3), num(cw - 6)];
+      const { run, model } = columns[k];
+      const hover = escapeHtml(
+        [
+          `${c.name} (${c.split})`,
+          `${run} · ${model}`,
+          outcome ?? "no line: the case was added after this run",
+        ].join("\n"),
+      );
+      const box = `x="${x}" y="${y + 2}" width="${w}" height="${rh - 4}" rx="3"`;
+      if (outcome === null)
+        return (
+          `<g class="case-cell case-absent"><title>${hover}</title>` +
+          `<rect ${box} fill="transparent" stroke="var(--line)" stroke-dasharray="3 3"/></g>`
+        );
+      const cell = CELLS[outcome];
+      return (
+        `<g class="case-cell case-${cell.kind}"><title>${hover}</title><rect ${box} fill="${cell.fill}"/>` +
+        `<text x="${num(x + w / 2)}" y="${y + rh / 2 + 4}" text-anchor="middle" style="fill:${cell.ink};font-weight:700">` +
+        `${cell.mark}</text></g>`
+      );
+    });
+    parts.push(
+      `<g class="case-row"><text x="${L - 12}" y="${y + rh / 2 + 4}" text-anchor="end">${escapeHtml(label)}</text>` +
+        `${cells.join("")}</g>`,
+    );
+    y += rh;
+  });
+  return `${svgOpen("cases", W, H, "Each Ask Warden case's outcome in each run")}${parts.join("\n")}</svg>`;
+}
+
+/** Ask Warden's page with its case grid at the top of Results. */
+function chatCharts(html, source, file, raw) {
+  const data = chatData(file, raw);
+  const unrun = data.cases.filter((c) => c.outcomes.every((outcome) => outcome === null));
+  const note =
+    unrun.length === 0
+      ? ""
+      : `\n<p class="chart-note">${data.cases.length - unrun.length} of ${data.cases.length} cases: ` +
+        `${escapeHtml(unrun.map((c) => c.name).join(", "))} ${unrun.length === 1 ? "has" : "have"} no line in any run yet</p>`;
+  const grid = `<div class="chart chart-cases">
+<p class="chart-caption">Each case's outcome in each run, the runs in order. Hover a cell for its case, run and model.</p>
+<p class="chart-legend"><span>✓ pass</span><span>✗ fail</span><span>! error</span><span>– not graded</span><span>dashed: added after the run</span><span>◆ held-out case</span></p>
+<div class="chart-scroll">${caseGrid(data)}</div>${note}
+</div>`;
+  return place(html, source, "## Results", "results", "after", grid);
+}
+
+/**
+ * `html`, a report's page body, with its charts drawn from its chart data. Missing chart data warns, naming the file,
+ * and leaves the page without charts; chart data that isn't JSON fails the build, naming it.
+ */
+function withCharts(html, root, { source, charts }) {
+  if (!charts) return html;
+  const path = join(root, charts.file);
+  if (!existsSync(path)) {
+    console.error(`::warning::${charts.file} is missing: its page is built without charts`);
+    return html;
+  }
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    fail(`The site can't build: ${charts.file} isn't JSON`);
+  }
+  return charts.draw(html, source, charts.file, raw);
+}
+
 /**
  * The site's stylesheet: Warden's tokens, light and dark, as the dashboard's stylesheet declares them, then a layout
  * that uses only those tokens (docs/design.md, Tokens), so the site holds no colour of its own.
@@ -289,6 +640,31 @@ code { font-family: var(--font-mono); font-size: 0.875em; }
 pre { background: var(--chip); padding: 1rem; overflow-x: auto; border-radius: var(--radius); }
 .pages { padding-left: 1.25rem; }
 .pages li { margin-block: 0.5rem; }
+/* The eval charts: each scrolls inside its own box, so a narrow page never scrolls sideways. */
+.chart { position: relative; margin-block: 1rem 1.5rem; }
+.chart-caption, .chart-legend, .chart-note { color: var(--muted); font-size: 0.875rem; margin-block: 0.5rem; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.key { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.key-dev { background: var(--s1); border-radius: 50%; }
+.key-held { background: var(--s2); border-radius: 2px; transform: rotate(45deg); }
+.chart-scroll {
+  overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 0.75rem;
+}
+.chart-svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.chart-svg text { fill: var(--muted); font-size: 14px; font-family: var(--font-body); }
+.chart-svg .lab { fill: var(--fg); }
+/* The heatmap's Precision/Recall switch: two radio inputs and their labels, with no script. */
+.chart-switch { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.chart-switch + label {
+  display: inline-block; margin: 0 0.25rem 0.5rem 0; padding: 0.2rem 0.75rem; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 0.875rem; cursor: pointer;
+}
+.chart-switch:checked + label { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.chart-switch:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chart-recall { display: none; }
+#rules-recall:checked ~ .chart-recall { display: block; }
+#rules-recall:checked ~ .chart-precision { display: none; }
 `;
 }
 
@@ -330,17 +706,20 @@ function main() {
   }
   if (existsSync(out) && readdirSync(out).length > 0)
     fail(`The site can't build: ${out} isn't empty`);
-  const stylesheet = style(readFileSync(join(root, TOKENS), "utf8"));
-  const map = mapPage(readFileSync(join(root, MAP.source), "utf8"));
-
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "style.css"), stylesheet);
-  writeFileSync(join(out, MAP.page), map);
+  // Every page is built before anything is written, so a build that fails writes nothing.
+  const files = new Map([
+    ["style.css", style(readFileSync(join(root, TOKENS), "utf8"))],
+    [MAP.page, mapPage(readFileSync(join(root, MAP.source), "utf8"))],
+  ]);
   for (const report of REPORTS) {
-    const body = render(readFileSync(join(root, report.source), "utf8"), report.source);
+    const body = withCharts(
+      render(readFileSync(join(root, report.source), "utf8"), report.source),
+      root,
+      report,
+    );
     const footer = `Rendered from <a href="${BLOB}/${report.source}">${report.source}</a> in the <a href="${REPO}">Warden repository</a>.`;
-    writeFileSync(
-      join(out, report.page),
+    files.set(
+      report.page,
       page({ title: `${report.title} · Warden`, current: report.page, body, footer }),
     );
   }
@@ -353,8 +732,8 @@ published from its repository, each time one of them changes on <code>main</code
 <ul class="pages">
 ${list.join("\n")}
 </ul>`;
-  writeFileSync(
-    join(out, "index.html"),
+  files.set(
+    "index.html",
     page({
       title: "Warden",
       current: "",
@@ -362,6 +741,9 @@ ${list.join("\n")}
       footer: `<a href="${REPO}">The Warden repository</a>.`,
     }),
   );
+
+  mkdirSync(out, { recursive: true });
+  for (const [name, text] of files) writeFileSync(join(out, name), text);
 
   const found = problems(out);
   if (found.length > 0) {

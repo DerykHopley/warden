@@ -49,13 +49,14 @@ Each token is defined in light and dark. Starting values are in the prototype's 
 | `--tint-crit`, `--tint-high`, `--tint-med`, `--tint-low` | `:root` | severity pill backgrounds, behind the matching `--sev-*` | rows, cards |
 | `--focus-bg`, `--focus-line` | `:root` | the detail card: the item the chat is talking about | anything else |
 | `--ok` | `:root` | Fixed, confirmed | |
+| `--s1`, `--s2` | `:root` | chart series marks on the Pages eval charts: `--s1` dev precision and the heatmap's shading, `--s2` held-out precision | text, backgrounds, anything but chart marks |
 | `--font-head` | `:root` | page and section headings (serif) | body, tables |
 | `--font-body` | `:root` | everything else (sans) | |
 | `--font-mono` | `:root` | Rule ids, Finding ids, evidence, the view path | prose |
 | `--radius` | `:root` | cards, panel, buttons, inputs (10px; pills are fully round) | |
 | `--shadow` | `:root` | cards and the panel only | text, tables |
 
-Dark mode redefines the same tokens; it never adds new ones.
+Dark mode redefines the same tokens; it never adds new ones. One narrow exception: the chart series tokens (`--s1`, `--s2`) are defined in both modes for chart marks only, as no existing token draws two series apart (#1430).
 
 **Checklist:** every colour is a token (`scripts/design-lint.py` passes); each token used in light is defined in dark.
 
