@@ -117,6 +117,38 @@ export function panelShownAs(mode: PanelMode, windowWidth: number): PanelShownAs
   return mode;
 }
 
+/** The sidebar's width from 900px: the stylesheet's `--side-width` (keep the two in step). */
+const SIDE_WIDTH = 248;
+/** A floating panel's inset from the window's edges: the stylesheet's `--panel-inset` (keep the two in step). */
+const PANEL_INSET = 16;
+/**
+ * The narrowest page column an open panel leaves from 1100px: a phone's width, the narrowest every page is checked at
+ * (docs/design.md, Layout; #1503).
+ */
+const COLUMN_FLOOR = 390;
+
+/**
+ * The widest a panel in `mode` shows at a window width, at most 680px: from 1100px an open panel leaves the page column
+ * at least 390px (the window less the sidebar, a floating panel's two insets, and the column), never under 320px.
+ * Under 1100px (over the page, or full screen) and closed, no cap but the limit.
+ */
+export function panelWidthCap(mode: PanelMode, windowWidth: number): number {
+  const shownAs = panelShownAs(mode, windowWidth);
+  if (windowWidth < PIN_FROM || (shownAs !== "floating" && shownAs !== "pinned"))
+    return PANEL_WIDTH.max;
+  const insets = shownAs === "floating" ? 2 * PANEL_INSET : 0;
+  const room = windowWidth - SIDE_WIDTH - insets - COLUMN_FLOOR;
+  return Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, room));
+}
+
+/**
+ * The width a panel shows at a window width: its stored width, capped from 1100px (`panelWidthCap`). The stored width
+ * itself never changes: a wider window shows it again.
+ */
+export function panelShownWidth(state: PanelState, windowWidth: number): number {
+  return Math.min(state.width, panelWidthCap(state.mode, windowWidth));
+}
+
 /** Whether a panel shown as `shownAs` covers the page (floating, or full screen): the panel `uncover` closes. */
 export function coversPage(shownAs: PanelShownAs): boolean {
   return shownAs === "floating" || shownAs === "full-screen";

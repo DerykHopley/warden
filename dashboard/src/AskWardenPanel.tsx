@@ -39,6 +39,8 @@ import {
   PANEL_WIDTH,
   panelReducer,
   panelShownAs,
+  panelShownWidth,
+  panelWidthCap,
   PIN_FROM,
   startingPanel,
   type PagePanel,
@@ -125,8 +127,10 @@ function useWindowWidth(): number {
 }
 
 export type PanelControls = {
-  /** What shows. */
+  /** What shows. Its width is the stored one; `shownWidth` is what the window has room for. */
   state: PanelState;
+  /** The width that shows at the window's width now (`panelShownWidth`): it follows the window as it resizes. */
+  shownWidth: number;
   /** The person's choice of mode: it shows, and it's stored. */
   choose: (mode: PanelMode) => void;
   /** A mode that shows without being stored. */
@@ -189,7 +193,8 @@ export function usePanelState(): PanelControls {
   useEffect(() => {
     focusAfterUncover?.notice.current?.focus();
   }, [focusAfterUncover]);
-  return { state: shown, choose, show, resize, commit, openFloating, uncover };
+  const shownWidth = panelShownWidth(shown, useWindowWidth());
+  return { state: shown, shownWidth, choose, show, resize, commit, openFloating, uncover };
 }
 
 export type AskWardenChat = {
@@ -633,7 +638,12 @@ export function AskWardenPanel(props: {
       aria-labelledby="ask-warden-title"
     >
       {shownAs === "pinned" && (
-        <Divider width={panel.state.width} onResize={panel.resize} onCommit={panel.commit} />
+        <Divider
+          width={panel.shownWidth}
+          max={panelWidthCap("pinned", windowWidth)}
+          onResize={panel.resize}
+          onCommit={panel.commit}
+        />
       )}
       <div className="panel-header">
         <h2 id="ask-warden-title">Ask Warden</h2>
@@ -802,14 +812,19 @@ export function ContextLine({ context }: { context: PanelContext }) {
 
 /**
  * The pinned panel's divider: a focusable separator. Dragging it resizes the panel, stored when the drag ends; ← widens
- * and → narrows it by 24px, each step stored. The width stays within 320 to 680px either way.
+ * and → narrows it by 24px from the width that shows, each step stored. The stored width stays within 320 to 680px
+ * either way; what shows, and what it says, is capped at `max`, so the page column keeps 390px (#1503).
  */
 function Divider({
   width,
+  max,
   onResize,
   onCommit,
 }: {
+  /** The width that shows (`panelShownWidth`). */
   width: number;
+  /** The widest it shows at the window's width (`panelWidthCap`). */
+  max: number;
   onResize: (width: number) => void;
   onCommit: () => void;
 }) {
@@ -836,7 +851,7 @@ function Divider({
       aria-label="Resize Ask Warden"
       aria-valuenow={width}
       aria-valuemin={PANEL_WIDTH.min}
-      aria-valuemax={PANEL_WIDTH.max}
+      aria-valuemax={max}
       tabIndex={0}
       className="panel-divider"
       data-dragging={dragging ? "true" : undefined}

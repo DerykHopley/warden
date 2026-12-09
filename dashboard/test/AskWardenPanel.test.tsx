@@ -215,6 +215,38 @@ describe("the divider", () => {
     for (let i = 0; i < 20; i++) fireEvent.keyDown(divider(), { key: "ArrowRight" });
     expect(divider()).toHaveAttribute("aria-valuenow", "320");
   });
+
+  it("says the width that shows, capped so the page column keeps 390px, and its cap as the most; the stored width stays (#1503)", async () => {
+    atWidth(1100);
+    localStorage.setItem(STORED, JSON.stringify({ mode: "pinned", width: 680 }));
+    open();
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    // 1100px less the 248px sidebar and a 390px column.
+    expect(divider()).toHaveAttribute("aria-valuenow", "462");
+    expect(divider()).toHaveAttribute("aria-valuemax", "462");
+    expect(divider()).toHaveAttribute("aria-valuemin", "320");
+    const frame = panel().closest<HTMLElement>(".app-frame")!;
+    expect(frame.style.getPropertyValue("--panel-width")).toBe("462px");
+    expect(localStorage.getItem(STORED)).toBe(JSON.stringify({ mode: "pinned", width: 680 }));
+
+    // Widened, the stored width shows again, with no new choice.
+    act(() => {
+      window.innerWidth = 1600;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(divider()).toHaveAttribute("aria-valuenow", "680");
+    expect(divider()).toHaveAttribute("aria-valuemax", "680");
+    expect(frame.style.getPropertyValue("--panel-width")).toBe("680px");
+
+    // Back at 1100px, → steps from the width that shows.
+    act(() => {
+      window.innerWidth = 1100;
+      window.dispatchEvent(new Event("resize"));
+    });
+    fireEvent.keyDown(divider(), { key: "ArrowRight" });
+    expect(divider()).toHaveAttribute("aria-valuenow", "438");
+    expect(stored()).toEqual({ mode: "pinned", width: 438 });
+  });
 });
 
 describe("an Organization switch", () => {

@@ -424,9 +424,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  // The panel's width sits on the frame (why: the `.app-frame` rule in styles.css).
+  // The panel's width sits on the frame (why: the `.app-frame` rule in styles.css): the width that shows, capped from
+  // 1100px so the page column keeps 390px (`panelShownWidth`, #1503).
   const frameStyle = {
-    "--panel-width": `${panelState.state.width}px`,
+    "--panel-width": `${panelState.shownWidth}px`,
     ...(headerHeight === null ? {} : { "--header-height": `${headerHeight}px` }),
   } as CSSProperties;
   // Whether the page asks the panel to wait (Me, while an Admin's first-day path shows; #945, #1358): the panel waits
