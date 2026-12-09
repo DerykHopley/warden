@@ -1753,10 +1753,11 @@ describe("LaptopProfilesSection: a refused Standing acceptance", () => {
   }
 
   it.each([
+    // A 400 reads by field (#1232, below); any other refusal shows in the server's words.
     [
-      "a 400, in the server's words",
-      () => json(400, { error: "reviewAt: reviewAt must be at most a year from now" }),
-      "reviewAt: reviewAt must be at most a year from now",
+      "a 500, in the server's words",
+      () => json(500, { error: "Internal error" }),
+      "Internal error",
     ],
     ["a 409 for a Team not opened", () => json(409, {}), TEAM_NOT_OPENED],
     ["a 429", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
@@ -1805,6 +1806,114 @@ describe("LaptopProfilesSection: a refused Standing acceptance", () => {
     await expectRefusedWith(ONLY_ADMIN_SETS);
     expect(refreshMe).toHaveBeenCalledOnce();
     expect(roleChanged).not.toHaveBeenCalled();
+  });
+
+  // #1232: a 400 reads as the Laptop profile form's does, one plain sentence under each field it names.
+  it("on a 400 naming the review date, shows one sentence under Review date, with focus there and no code name", async () => {
+    renderSection("admin", {
+      setStandingAcceptance: () => json(400, { error: "reviewAt: is over a year from now" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    const sentence = await within(setForm()).findByText(
+      "Pick a review date at most a year from today.",
+    );
+    expect(sentence).toHaveClass("field-problem");
+    expect(dateField()).toHaveAttribute("aria-invalid", "true");
+    expect(dateField()).toHaveAttribute("aria-describedby", sentence.id);
+    expect(dateField()).toHaveFocus();
+    for (const other of [ruleField(), devicesField(), reasonField()]) {
+      expect(other).not.toHaveAttribute("aria-invalid");
+    }
+    expect(within(setForm()).queryByRole("alert")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/reviewAt/);
+    // The form keeps what was typed.
+    expect(reasonField()).toHaveValue("  Contractors sign in to the client's org ");
+    expect(dateField()).toHaveValue(DAY);
+  });
+
+  it.each([
+    [
+      "the Rule",
+      "ruleId: isn't one Warden takes",
+      ruleField,
+      "Warden doesn't take this Rule. Reload the page and pick one again.",
+    ],
+    [
+      "the Devices",
+      "deviceKind: isn't one Warden takes",
+      devicesField,
+      "Warden doesn't take these Devices. Reload the page and pick again.",
+    ],
+    [
+      "the reason",
+      "reason: is over 2000 characters",
+      reasonField,
+      "A reason can be at most 2,000 characters.",
+    ],
+  ] as const)(
+    "on a 400 naming %s, shows its sentence under that field",
+    async (_case, words, field, sentence) => {
+      renderSection("admin", { setStandingAcceptance: () => json(400, { error: words }) });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await fillSet();
+      await userEvent.click(setButton());
+
+      const shown = await within(setForm()).findByText(sentence);
+      expect(field()).toHaveAttribute("aria-invalid", "true");
+      expect(field()).toHaveAttribute("aria-describedby", shown.id);
+      expect(field()).toHaveFocus();
+      expect(within(setForm()).queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["naming no field on screen", "setBy: holds a field Warden doesn't take: setBy"],
+    ["with no <path>: shape", "Something went wrong"],
+  ])(
+    "on a 400 %s, says only the line under Set, never the server's words",
+    async (_case, words) => {
+      renderSection("admin", { setStandingAcceptance: () => json(400, { error: words }) });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await fillSet();
+      await userEvent.click(setButton());
+
+      await expectRefusedWith(
+        "Warden refused this Standing acceptance. Check each field and try again.",
+      );
+      expect(screen.queryByText(words)).toBeNull();
+      for (const field of [ruleField(), devicesField(), reasonField(), dateField()]) {
+        expect(field).not.toHaveAttribute("aria-invalid");
+      }
+    },
+  );
+
+  it("takes a field's sentence away when that field is edited, leaving the others", async () => {
+    renderSection("admin", {
+      setStandingAcceptance: () =>
+        json(400, { error: "reason: is over 2000 characters; reviewAt: is over a year from now" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+    await within(setForm()).findByText("Pick a review date at most a year from today.");
+    pickDay(earliestUntil(new Date(Date.now() + 19 * DAYS)));
+
+    expect(
+      within(setForm()).queryByText("Pick a review date at most a year from today."),
+    ).toBeNull();
+    expect(dateField()).not.toHaveAttribute("aria-invalid");
+    expect(dateField()).not.toHaveAttribute("aria-describedby");
+    expect(
+      within(setForm()).getByText("A reason can be at most 2,000 characters."),
+    ).toBeInTheDocument();
+    expect(reasonField()).toHaveAttribute("aria-invalid", "true");
   });
 
   it("on a 404, says the profile is gone, keeps the form with what was typed, and reads the list again", async () => {

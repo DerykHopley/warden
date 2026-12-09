@@ -341,6 +341,52 @@ test("story 3: an Admin sets a Standing acceptance on a Laptop profile, a reload
   await expect(entries(profilesSection(page)).getByText(renewed)).toBeVisible();
 });
 
+const OVER_A_YEAR = "Pick a review date at most a year from today.";
+
+// #1232: the server's 400 reads as the Laptop profile form's does, one plain sentence under the field it names.
+test("story 3: a review date over a year out, which the server refuses, shows one sentence under Review date with focus there, at every width", async ({
+  page,
+  signIn,
+}, testInfo) => {
+  const name = `Kauri refused ${testInfo.project.name} ${Date.now()}`;
+  const reason = "Contractors sign in to the client's org for the migration";
+
+  await signIn(ROSALIND, KAURI);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  await addProfile(section, name);
+  await section.getByRole("button", { name: `Set a Standing acceptance in ${name}` }).click();
+  const form = section.getByRole("form", { name: `Set a Standing acceptance in ${name}` });
+  await form.getByRole("textbox", { name: "Reason" }).fill(reason);
+  const dateField = form.getByLabel("Review date");
+  // Past the field's max, which the form lets through (noValidate) for the server to refuse.
+  await dateField.fill(dayIn(400));
+  await form.getByRole("button", { name: "Set" }).click();
+
+  await expect(form.getByText(OVER_A_YEAR)).toBeVisible();
+  await expect(dateField).toBeFocused();
+  await expect(dateField).toHaveAttribute("aria-invalid", "true");
+  await expect(dateField).toHaveAccessibleDescription(OVER_A_YEAR);
+  await expect(form.getByRole("textbox", { name: "Reason" })).not.toHaveAttribute("aria-invalid");
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("reviewAt");
+  await expect(form.getByRole("textbox", { name: "Reason" })).toHaveValue(reason);
+  await expect(entryOf(section, name).getByText("None. Every Device Finding")).toBeVisible();
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(form.getByText(OVER_A_YEAR)).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  }
+
+  // Put right, it sets, and the sentence goes with the form.
+  await dateField.fill(dayIn(30));
+  await expect(form.getByText(OVER_A_YEAR)).toHaveCount(0);
+  await expect(dateField).not.toHaveAttribute("aria-invalid");
+  await form.getByRole("button", { name: "Set" }).click();
+  await expect(form).toHaveCount(0);
+});
+
 const INSTALL = "Install Guard Local on a laptop";
 const YOU_HAVE = "You have this profile.";
 /** Any card's "Use on my laptop" button, named for its profile (#1267). */

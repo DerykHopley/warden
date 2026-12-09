@@ -10,6 +10,7 @@ import {
   type LaptopProfileAgent,
   type LaptopProfileMode,
 } from "@warden/contracts";
+import { firstPerField, readRefusal, type FieldRefusal, type Sentences } from "./field-refusal.ts";
 import type { LaptopProfileSave } from "./laptop-profiles.ts";
 
 /** A schema issue, as the contract's schemas report one. */
@@ -41,7 +42,7 @@ export const FIELDS: readonly LaptopProfileField[] = [
 ];
 
 /** One sentence for each field with something wrong. */
-export type FieldSentences = Partial<Record<LaptopProfileField, string>>;
+export type FieldSentences = Sentences<LaptopProfileField>;
 
 export const NAME_TOO_LONG = `A Laptop profile's name can be at most ${LAPTOP_PROFILE_NAME_MAX} characters.`;
 const NO_ORGS = "Add at least one Claude org UUID.";
@@ -97,13 +98,6 @@ export function bodyOf(draft: LaptopProfileDraft, keyStored: boolean): LaptopPro
 /** Each sent org's line on screen, from 1, by its place in the body: a blank line on screen isn't sent. */
 const orgLines = (orgs: string) =>
   orgs.split(/\r?\n/).flatMap((line, at) => (line.trim() === "" ? [] : [at + 1]));
-
-/** The sentences `found` adds, each field keeping the first it was given. */
-function firstPerField(found: [LaptopProfileField, string][][]): FieldSentences {
-  const sentences: FieldSentences = {};
-  for (const [field, sentence] of found.flat()) sentences[field] ??= sentence;
-  return sentences;
-}
 
 /**
  * What's wrong with the form as typed, by field: the body `bodyOf` makes, checked against the contract's schema the
@@ -165,19 +159,13 @@ const EMPTY = /^(is empty|is missing|is under 1 \w+)$/;
 export function refusalByField(
   words: string,
   draft: LaptopProfileDraft,
-): { fields: FieldSentences; general: string | null } {
+): FieldRefusal<LaptopProfileField> {
   const lines = orgLines(draft.orgs);
-  let general: string | null = null;
-  const found = words.split("; ").map((part) => {
-    const colon = part.indexOf(":");
-    const read =
-      colon === -1
-        ? []
-        : partSentences(part.slice(0, colon), part.slice(colon + 1).trim(), draft, lines);
-    if (read.length === 0) general = REFUSED_FIELDS;
-    return read;
-  });
-  return { fields: firstPerField(found), general };
+  return readRefusal(
+    words,
+    (path, said) => partSentences(path, said, draft, lines),
+    REFUSED_FIELDS,
+  );
 }
 
 /**

@@ -122,6 +122,8 @@ export type StandingAcceptanceSetResult =
   | { kind: "gone" }
   /** Sent, and may have been stored: no answer, or a 2xx whose body isn't a Standing acceptance. */
   | { kind: "maybe-set" }
+  /** 400: the server's `<path>: <words>`, which the form reads into a sentence by each field (#1232). */
+  | { kind: "invalid"; words: string }
   | ChangeRefused;
 
 /**
@@ -145,6 +147,7 @@ export async function setStandingAcceptance(
   if (res.status === 404 && (await serverError(res.clone())) === NO_SUCH_LAPTOP_PROFILE) {
     return { kind: "gone" };
   }
+  if (res.status === 400) return { kind: "invalid", words: (await serverError(res)) ?? "" };
   const refusal = await refusalOf(res, "The Standing acceptance wasn't set.");
   if (refusal !== undefined) return refusal;
   const acceptance = await parsed(res, StandingAcceptance);
