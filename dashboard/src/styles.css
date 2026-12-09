@@ -33,8 +33,7 @@
   --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
   --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --radius: 10px;
-  --shadow: 0 1px 2px rgba(60, 50, 30, 0.06), 0 4px 14px rgba(60, 50, 30, 0.05);
+  --radius: 6px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -68,8 +67,7 @@
     --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
     --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
-    --radius: 10px;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 14px rgba(0, 0, 0, 0.18);
+    --radius: 6px;
   }
 }
 
@@ -156,7 +154,6 @@ body {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .card > :first-child {
@@ -430,6 +427,23 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-left: auto;
 }
 
+/* The small label (docs/design.md, Components, Small label; spec #1448, story 5): the sidebar's "Pages" and "Teams",
+   the page links and New Team at every width, the table headers and the form field labels, in small uppercase Source
+   Serif 4, never monospace. Only the case on screen changes: the markup's words and accessible names stay as written.
+   Each rule below that names one of these sets its colour, never its type. */
+.side-label,
+.page-links a,
+.new-team,
+.findings-table th,
+.people th,
+.field-label {
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
 /* The links wrap onto a second line when they don't fit (four of them at 390px in a wide fallback font), so the
    header never scrolls sideways; each link keeps its 44px target. */
 .page-links {
@@ -458,10 +472,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--chip);
 }
 
-/* The current page: accent, bold and underlined, so it isn't told by colour alone. */
+/* The current page: accent and underlined, so it isn't told by colour alone; it keeps the label's weight. */
 .page-links a[aria-current="page"] {
   color: var(--accent);
-  font-weight: 600;
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 6px;
@@ -570,7 +583,6 @@ html {
     display: block;
     padding: 0 10px 8px;
     color: var(--muted);
-    font-size: 0.82rem;
   }
 
   .page-links {
@@ -664,8 +676,6 @@ html {
 
 .people th {
   color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 /* In a row with a picker, the name and date line up with the middle of the 44px select on the row's first line. A row
@@ -760,7 +770,6 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -1031,11 +1040,6 @@ html {
   margin-top: 8px;
 }
 
-/* Only the label is smaller: the select keeps the Role picker's size. */
-.profile-picker .field-label {
-  font-size: 0.875rem;
-}
-
 .profile-picker .role-picker {
   width: 100%;
 }
@@ -1164,7 +1168,6 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -1431,7 +1434,6 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .landing-example h2 {
@@ -1728,7 +1730,6 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -1738,9 +1739,7 @@ html {
 
 .finding-card[aria-current="true"] {
   border-color: var(--accent);
-  box-shadow:
-    0 0 0 1px var(--accent),
-    var(--shadow);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .card-top {
@@ -1885,8 +1884,6 @@ html {
 
 .findings-table th {
   color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .findings-table tbody tr:has(.finding-link) {
@@ -2349,7 +2346,6 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -2551,15 +2547,12 @@ html {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
 .journey-card[data-state="current"] {
   border-color: var(--accent);
-  box-shadow:
-    0 0 0 1px var(--accent),
-    var(--shadow);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .journey-level {
@@ -2721,10 +2714,6 @@ html {
   z-index: 20;
 }
 
-.ask-warden-button {
-  box-shadow: var(--shadow);
-}
-
 /* Under 640px the page's text runs the window's full width, so the closed button sits in a strip across the window's
    bottom, which the page scrolls under: no line shows cut off beside the button (#424). The page's bottom padding
    (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control's whole ring or
@@ -2767,7 +2756,6 @@ html {
   width: min(var(--panel-width), calc(100vw - 2 * var(--panel-inset)));
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   animation: panel-slide-in 150ms ease-out;
 }
 
@@ -3424,7 +3412,6 @@ html {
 .field-label {
   padding: 0;
   color: var(--muted);
-  font-weight: 600;
 }
 
 .field textarea,
