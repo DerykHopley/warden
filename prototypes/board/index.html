@@ -20,6 +20,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Warden board prototype</title>
+    <!-- G's font trial (&font=): loaded for the prototype only; the dashboard doesn't use these. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap"
+    />
     <style>
       :root {
         /* Kept from docs/design.md (E) */
@@ -2448,6 +2455,26 @@
         font-family: var(--font-body);
         font-size: 14px;
       }
+      /* G's font trial. In mixed, geist and plex the ids, tags, refs and counts stay monospace. */
+      .v-G.gf-inter,
+      .v-G.gf-mixed {
+        --font-body: "Inter", system-ui, sans-serif;
+        --g-mono: "JetBrains Mono", ui-monospace, monospace;
+      }
+      .v-G.gf-geist {
+        --font-body: "Geist", "Inter", system-ui, sans-serif;
+        --g-mono: "Geist Mono", ui-monospace, monospace;
+      }
+      .v-G.gf-plex {
+        --font-body: "IBM Plex Sans", "Inter", system-ui, sans-serif;
+        --g-mono: "IBM Plex Mono", ui-monospace, monospace;
+      }
+      .v-G.gf-mixed :is(.g-id, .g-tag, .g-ref, .g-age, .g-chip, .mono, .ids, .count, .g-tab .n),
+      .v-G.gf-geist :is(.g-id, .g-tag, .g-ref, .g-age, .g-chip, .mono, .ids, .count, .g-tab .n),
+      .v-G.gf-plex :is(.g-id, .g-tag, .g-ref, .g-age, .g-chip, .mono, .ids, .count, .g-tab .n) {
+        font-family: var(--g-mono);
+        font-size: 0.92em;
+      }
       .v-G .g-rail {
         font-size: 14px;
       }
@@ -2461,6 +2488,9 @@
       .g-sub {
         color: var(--muted);
         font-size: 12.5px;
+      }
+      .g-team .g-sub {
+        white-space: nowrap;
       }
       .g-rail nav {
         display: flex;
@@ -3079,6 +3109,7 @@
 
       // ---------------- state ----------------
       const q = new URLSearchParams(location.search);
+      const G_FONTS = ["mixed", "inter", "geist", "plex", "mono"];
       const S = {
         variant: q.get("variant") || "A",
         page: q.get("page") || "findings",
@@ -3089,6 +3120,8 @@
         overriding: false,
         fixBusy: false,
         theme: q.get("theme") || "",
+        // G's font trial: mono (the first G), inter, mixed (Inter with mono ids and tags), geist, plex.
+        font: G_FONTS.includes(q.get("font")) ? q.get("font") : "mixed",
         agent: q.get("agent") || "warden",
         esel: null,
         // Pinned sections in Warden: open on desktop, folded to one line on a phone.
@@ -3140,6 +3173,7 @@
           return;
         }
         if (S.page === "findings") p.set("tab", S.tab);
+        if (S.variant === "G") p.set("font", S.font);
         if (S.sel) p.set("sel", S.sel);
         if (S.theme) p.set("theme", S.theme);
         history.replaceState(null, "", "?" + p);
@@ -3833,9 +3867,9 @@
         const det = detail();
         const noRail = S.variant === "C";
         document.getElementById("root").innerHTML =
-          `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${isG() ? "v-F" : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
+          `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${isG() ? `v-F gf-${S.font}` : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
     ${noRail ? topbar() : (isG() ? gRail() : rail()) + mobbar()}<main class="main">${main}</main>${det}</div>
-    <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button></div>`;
+    <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button>${isG() ? `<button class="theme" data-font-t>font: ${S.font}</button>` : ""}</div>`;
         // On a phone the page tabs scroll sideways: keep the current one in view (Me is the last).
         const cur = document.querySelector(".mobbar nav a.current");
         if (cur) cur.parentElement.scrollLeft = cur.offsetLeft - 16;
@@ -3848,7 +3882,7 @@
       }
       document.addEventListener("click", (e) => {
         const t = e.target.closest(
-          "[data-page],[data-tab],[data-modf],[data-mod],[data-sel],[data-act],[data-sw],[data-theme-t]",
+          "[data-page],[data-tab],[data-modf],[data-mod],[data-sel],[data-act],[data-sw],[data-theme-t],[data-font-t]",
         );
         if (!t) return;
         if (t.tagName === "A") e.preventDefault();
@@ -3860,6 +3894,10 @@
         if (t.dataset.sw) {
           const k = Object.keys(VARIANTS);
           S.variant = k[(k.indexOf(S.variant) + +t.dataset.sw + k.length) % k.length];
+          return render();
+        }
+        if (t.dataset.fontT !== undefined) {
+          S.font = G_FONTS[(G_FONTS.indexOf(S.font) + 1) % G_FONTS.length];
           return render();
         }
         if (t.dataset.themeT !== undefined) {
@@ -4349,7 +4387,7 @@
           <aside class="e-quick ag-${a}" aria-label="Quick actions"><h2>Quick actions</h2>${eQuick(a)}<h2>${AGENTS[a].name}</h2><div class="facts">${facts}</div></aside>
           <nav class="e-strip" aria-label="Agents">${AG_ORDER.map((x) => `<button class="ag-${x} ${a === x ? "sel" : ""}" data-agent="${x}" aria-label="${AGENTS[x].name}">${eAvatar(x, "sm")}${eWait(x) ? `<span class="dotw">${eWait(x)}</span>` : ""}</button>`).join("")}</nav>
         </div>
-        <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button></div>`;
+        <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button>${isG() ? `<button class="theme" data-font-t>font: ${S.font}</button>` : ""}</div>`;
         if (S.eref) {
           const el = document.querySelector(`[data-esel="${S.eref}"]`);
           if (el) el.scrollIntoView({ block: "center" });
