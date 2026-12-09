@@ -61,10 +61,15 @@ const viewInAddress = () =>
 const here = () => location.pathname + location.search;
 
 /**
- * How long the page waits for What Warden checked's read after the Findings list answers, before it shows without the
- * block (#1293). An answer after that isn't shown on this page load, so Start here and the table never move down.
+ * How long the page waits for What Warden checked's read (#1293), and for the repos its line under the summary reads
+ * (#1297), after the Findings list answers, before it shows without them. An answer after that isn't shown on this page
+ * load, so Start here and the table never move down.
  */
 export const COVERAGE_WAIT_MS = 1000;
+
+/** A page whose line under the summary reads no repos: a Member with Findings, or no Team. Never asks Warden. */
+const REPOS_NOT_READ = { kind: "not-read" } as const;
+type ReposRead = ReposResult | typeof REPOS_NOT_READ;
 
 type Choice<V> = { value: V; label: string };
 
@@ -170,6 +175,33 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     !coverageLate && coverage.result !== "loading" && coverage.result.kind === "coverage"
       ? coverage.result.last_scan
       : null;
+  // The Team's repos, for the line under the summary (#1297). A Lead or an Admin reads them with or without Findings, so
+  // they're asked beside the list; a Member only with none, once the list says so. They join the coverage wait, on the
+  // same bound, so the line comes with the summary, never above Start here later. A new Team asks them again.
+  const readsRepos = startsScans(me.role) || findings?.length === 0;
+  const askRepos = useCallback(
+    (): Promise<ReposRead> =>
+      readsRepos && me.team !== null ? fetchRepos(getToken) : Promise.resolve(REPOS_NOT_READ),
+    [getToken, me.team, readsRepos],
+  );
+  const reposCall = useWardenCall<ReposRead>(askRepos, onSessionEnded);
+  // The repos read the wait ran out on: its answer isn't shown on this page load, as a late coverage read's isn't.
+  const [timedOutRepos, setTimedOutRepos] = useState<typeof askRepos | null>(null);
+  const reposLate = timedOutRepos === askRepos;
+  const waitingForRepos =
+    findings !== null && readsRepos && reposCall.result === "loading" && !reposLate;
+  useEffect(() => {
+    if (!waitingForRepos) return;
+    const wait = setTimeout(() => setTimedOutRepos(() => askRepos), COVERAGE_WAIT_MS);
+    return () => clearTimeout(wait);
+  }, [waitingForRepos, askRepos]);
+  // The line is a pointer: nothing while the repos are asked for, late, or can't be read (a 403, a 409, a body that
+  // doesn't parse), rather than a notice.
+  const repos =
+    !reposLate && reposCall.result !== "loading" && reposCall.result.kind === "repos"
+      ? reposCall.result.repos
+      : null;
+  const waiting = waitingForCoverage || waitingForRepos;
   // A focused id the Team's list doesn't have selects nothing; until the list arrives it's kept as the address has it.
   const focused =
     findings === null || findings.some((f) => f.id === view.finding) ? view.finding : undefined;
@@ -249,19 +281,17 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           {FINDING_GONE}
         </p>
       )}
-      {(list.result === "loading" || waitingForCoverage) && (
-        <p className="muted">Loading Findings…</p>
-      )}
+      {(list.result === "loading" || waiting) && <p className="muted">Loading Findings…</p>}
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
-      {findings !== null && !waitingForCoverage && (
+      {findings !== null && !waiting && (
         <>
           {me.level !== null && <LevelLine level={me.level} />}
           <h1 className="summary-line">{summaryLine(findings)}</h1>
           {findings.length === 0 ? (
-            <NoFindingsLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
+            <NoFindingsLine repos={repos} role={me.role} />
           ) : (
-            <FindingsScanLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
+            <FindingsScanLine repos={repos} role={me.role} />
           )}
           {lastScan !== null && <CheckedBlock scan={lastScan} products={products} />}
           <TopFive
@@ -319,34 +349,22 @@ function LevelLine({ level }: { level: Level }) {
   );
 }
 
-/** A line under the summary that reads the Team's repos. */
-type ReposLineProps = Pick<PageProps, "getToken" | "onSessionEnded"> & { role: Role | null };
-
 /**
- * The Team's linked repos, for a line under the summary. `null` while they're asked for, or when they can't be read
- * (a 403, a 409, a body that doesn't parse): the line is a pointer, so it shows nothing rather than a notice.
+ * A line under the summary, from the Team's linked repos the page read: `null` when it has none to show (late, or
+ * unreadable).
  */
-function useListedRepos(
-  getToken: PageProps["getToken"],
-  onSessionEnded: PageProps["onSessionEnded"],
-): ListedRepoBody[] | null {
-  const ask = useCallback(() => fetchRepos(getToken), [getToken]);
-  const repos = useWardenCall<ReposResult>(ask, onSessionEnded);
-  if (repos.result === "loading" || repos.result.kind !== "repos") return null;
-  return repos.result.repos;
-}
+type ReposLineProps = { repos: ListedRepoBody[] | null; role: Role | null };
 
 /**
  * With no Findings, the line under the summary that says how the first Findings come. While the Team has no linked
  * repos, an Admin gets the link to connect GitHub on Setup, and a Lead or Member is told who connects it; with linked
- * repos, it's the Scan now line for a Lead or an Admin. Nothing while the repos are asked for, or when they can't be
- * read: the summary already says there are no Findings.
+ * repos, it's the Scan now line for a Lead or an Admin. Nothing when the repos can't be shown: the summary already says
+ * there are no Findings.
  */
-function NoFindingsLine(props: ReposLineProps) {
-  const repos = useListedRepos(props.getToken, props.onSessionEnded);
+function NoFindingsLine({ repos, role }: ReposLineProps) {
   if (repos === null) return null;
-  if (repos.length > 0) return startsScans(props.role) ? <ScanLine /> : null;
-  if (props.role !== "admin") {
+  if (repos.length > 0) return startsScans(role) ? <ScanLine /> : null;
+  if (role !== "admin") {
     return <p className="setup-line">An Admin connects GitHub on Setup to run the first Scan.</p>;
   }
   return (
@@ -358,18 +376,11 @@ function NoFindingsLine(props: ReposLineProps) {
 
 /**
  * With Findings, the Scan now line, by the same rule as with none (#349): only once the Team's repos answer with at least
- * one linked repo, since Setup has nothing to Scan without one. Nothing while they're asked for, or when they can't be
- * read. A Member starts no Scan, so the repos aren't asked for.
+ * one linked repo, since Setup has nothing to Scan without one. Nothing when they can't be shown. A Member starts no
+ * Scan, so the page doesn't ask for the repos.
  */
-function FindingsScanLine(props: ReposLineProps) {
-  if (!startsScans(props.role)) return null;
-  return <ScanLineOnceLinked {...props} />;
-}
-
-/** Its own component, so the repos are asked for only once the Role is known to start Scans. */
-function ScanLineOnceLinked(props: ReposLineProps) {
-  const repos = useListedRepos(props.getToken, props.onSessionEnded);
-  if (repos === null || repos.length === 0) return null;
+function FindingsScanLine({ repos, role }: ReposLineProps) {
+  if (!startsScans(role) || repos === null || repos.length === 0) return null;
   return <ScanLine />;
 }
 

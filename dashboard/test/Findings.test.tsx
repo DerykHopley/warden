@@ -249,12 +249,16 @@ describe("the Scan now line (#342)", () => {
   );
 
   it("with Findings, shows the table and summary but no Scan now while the repos haven't answered", async () => {
+    // The page waits for the repos at most COVERAGE_WAIT_MS (#1297): the clock is moved past it, not waited out.
+    fakeTimeouts();
     const held = deferred<Response>();
     open("/findings", demoFindings, { repos: () => held.promise }, "admin");
+    await answersRead();
+    await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
 
-    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
-    await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(1));
+    expect(callsTo("/api/repos")).toHaveLength(1);
     expect(scanNow()).not.toBeInTheDocument();
   });
 
@@ -311,6 +315,95 @@ describe("the Scan now line (#342)", () => {
       expect(scanNow()).not.toBeInTheDocument();
     },
   );
+});
+
+// The repos line joins the page's coverage wait, on the same bound (#1297): the page shows once the repos answer, so the
+// line never lands above Start here later. Only the timeouts are fake, so the test holds each read and moves the wait.
+describe("the repos line and the page's wait (#1297)", () => {
+  beforeEach(fakeTimeouts);
+
+  const LINKED = {
+    repos: [
+      {
+        asset: { kind: "repo", ref: "https://github.com/acme/web" },
+        installation_id: 42,
+        listed_at: "2026-11-25T09:00:00.000Z",
+        last_scan: null,
+      },
+    ],
+  };
+  /** The line under the summary, read as one paragraph whatever links it holds. */
+  const lineSaying = (words: string) =>
+    screen.queryByText((_, element) => element?.tagName === "P" && element.textContent === words);
+
+  const cases = [
+    [
+      "an Admin with no Findings",
+      "admin",
+      [],
+      { repos: [] },
+      "Connect GitHub on Setup to run the first Scan.",
+    ],
+    ["a Lead with Findings", "lead", demoFindings, LINKED, "Scan now on Setup."],
+    [
+      "a Member with no Findings",
+      "member",
+      [],
+      { repos: [] },
+      "An Admin connects GitHub on Setup to run the first Scan.",
+    ],
+  ] as const;
+
+  it.each(cases)(
+    "for %s, keeps loading until the repos answer, then shows the line with the summary",
+    async (_, role, list, body, line) => {
+      const held = deferred<Response>();
+      open("/findings", [...list], { repos: () => held.promise }, role);
+      await answersRead();
+      expect(callsTo("/api/repos")).toHaveLength(1);
+      expect(screen.getByText("Loading Findings…")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+
+      held.resolve(json(200, body));
+      await answersRead();
+
+      const summary = screen.getByRole("heading", { level: 1 });
+      const shown = lineSaying(line);
+      expect(shown).toBeInTheDocument();
+      expect(
+        summary.compareDocumentPosition(shown!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(cases)(
+    "for %s, shows the page with no line once the wait runs out, and no line comes with a later answer",
+    async (_, role, list, body, line) => {
+      const held = deferred<Response>();
+      open("/findings", [...list], { repos: () => held.promise }, role);
+      await answersRead();
+      await act(() => vi.advanceTimersByTimeAsync(COVERAGE_WAIT_MS));
+
+      expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+      expect(screen.queryByText("Loading Findings…")).not.toBeInTheDocument();
+      expect(lineSaying(line)).not.toBeInTheDocument();
+
+      held.resolve(json(200, body));
+      await answersRead();
+
+      expect(lineSaying(line)).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+    },
+  );
+
+  it("doesn't wait on the repos for a Member with Findings, who reads none", async () => {
+    open("/findings", demoFindings, { repos: () => deferred<Response>().promise }, "member");
+    await answersRead();
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(callsTo("/api/repos")).toEqual([]);
+  });
 });
 
 describe("What Warden checked (spec #1275, story 10)", () => {
