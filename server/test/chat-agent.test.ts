@@ -26,7 +26,7 @@ import {
 } from "../src/modules/chat/chat-agent.ts";
 import { CUT_MARK } from "../src/modules/chat/chat-prompt.ts";
 import { CHAT_FAILED, chatRoutes } from "../src/modules/chat/chat-routes.ts";
-import { createFixPrs, type FixPrs } from "../src/modules/guard/fix-prs.ts";
+import { createFixPrs, type FixPr, type FixPrs } from "../src/modules/guard/fix-prs.ts";
 import { OPENROUTER_PROVIDER } from "../src/modules/guard/judge-model.ts";
 import { createWriteGrants, type WriteGrants } from "../src/modules/guard/write-grants.ts";
 import { createPatchAssessment, type PatchAssessments } from "../src/modules/patch/assessment.ts";
@@ -501,6 +501,7 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
     if (row.grant)
       await writeGrants.grant(team, { installationId: installation(), grantedBy: ADMIN });
     const url = `https://github.com/acme/shop-web/pull/${randomInt(1, 9_999)}`;
+    let newest: FixPr | undefined;
     if (row.pr) {
       await fixPrs.record(team, {
         findingId: finding.id,
@@ -509,7 +510,7 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
         branch: "warden/fix-1",
         openedBy: MEMBER,
       });
-      await fixPrs.record(team, {
+      newest = await fixPrs.record(team, {
         findingId: finding.id,
         url,
         number: 7,
@@ -544,6 +545,10 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
     if (row.pr) {
       expect(result).toContain(`Newest Fix PR: number 7, ${url}, opened `);
       expect(result).not.toContain("/pull/1,");
+      // Warden's record holds no Fix PR state (#1212): the line says so, rather than leave the agent to guess it's open.
+      expect(result).toContain(
+        `Newest Fix PR: number 7, ${url}, opened ${newest!.openedAt.toISOString()}. Warden's record doesn't show whether it is still open, merged or closed; its link on GitHub does.\n`,
+      );
     } else {
       expect(result).toContain("Fix PR: none.");
     }

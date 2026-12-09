@@ -99,6 +99,13 @@ export const CARD_WHY_NOT = {
   noGrant: `The card offers no button. It says: to an Admin, the link "${FIX_PR_WHY_NOT.grantOnSetup}", to Setup's Grant write access; to a Lead or a Member, "${CARD_NO_WRITE_GRANT}"`,
 } as const;
 
+/**
+ * What `fix_pr` says after a recorded Fix PR (#1212): `fix_prs` holds its link, number, branch, who and when, never
+ * whether it is still open, merged or closed, so the record's answer is that it doesn't show that.
+ */
+const FIX_PR_STATE_UNKNOWN =
+  "Warden's record doesn't show whether it is still open, merged or closed; its link on GitHub does.";
+
 /** The four read tools, as each call sends them. None takes an argument. */
 export const CHAT_TOOLS: readonly ToolSpec[] = [
   {
@@ -255,13 +262,17 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
     };
   }
 
+  /**
+   * The newest Fix PR, or none, then the card's offer. Warden's record holds no Fix PR state, so the line says so
+   * rather than leave the model to take a merged or closed one for open (#1212).
+   */
   async function fixPr(): Promise<ToolText> {
     const newest = await reads.fixPrs.newest(team, finding.id);
     return {
       lines: [
         newest === undefined
           ? "Fix PR: none."
-          : `Newest Fix PR: number ${newest.number}, ${newest.url}, opened ${newest.openedAt.toISOString()}.`,
+          : `Newest Fix PR: number ${newest.number}, ${newest.url}, opened ${newest.openedAt.toISOString()}. ${FIX_PR_STATE_UNKNOWN}`,
         await cardOffer(),
       ],
       entries: [],
