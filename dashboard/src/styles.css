@@ -12,10 +12,10 @@
   --chip: #ece8df;
   --accent: #1c1a17;
   --accent-fg: #ffffff;
-  --gold: #8b6a32;
+  --gold: #80612e;
   --sev-crit: #b4382a;
-  --sev-high: #b0661a;
-  --sev-med: #8b6a32;
+  --sev-high: #955716;
+  --sev-med: #80612e;
   --sev-low: #6e675d;
   --tint-crit: #f8ebe7;
   --tint-high: #f8efe2;
@@ -23,7 +23,7 @@
   --tint-low: #ece8df;
   --focus-bg: #f5efe3;
   --focus-line: #d6c4a0;
-  --ok: #4f7a4a;
+  --ok: #497044;
   --panel: #2b251f;
   --panel-fg: #f6f1e8;
   --panel-muted: #b9ad9a;

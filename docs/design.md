@@ -162,7 +162,7 @@ Warden runs both in a small desktop-app window and on a wide browser screen, so 
 
 ## Accessibility floor
 
-- Text contrast at least 4.5:1 (3:1 for large text and icons), in light and dark. Checked for E on 2026-11-24: every text pair passes; the two severity colours that failed in the prototype (light High on its tint, Low in both themes) were darkened before recording.
+- Text contrast at least 4.5:1 (3:1 for large text and icons), in light and dark. Checked for the warm tokens on 2026-12-09: every text pair passes; four light text tokens that fell short in the restyle prototype (`--sev-high`, `--sev-med`, `--gold`, `--ok`) were darkened in the same hue, so their light values differ from the prototype's (#1452). The dashboard test `token-contrast.test.ts` keeps it there: it checks each text token (`--fg`, `--muted`, `--gold`, `--ok`, `--sev-*`) on each background it sits on (`--bg`, `--surface`, `--chip`, `--focus-bg`, each `--sev-*` on its `--tint-*`, and `--panel-fg`, `--panel-muted` on `--panel`), in both themes. A slice that puts a text token on a new background adds that pair to it.
 - A visible focus ring on everything that takes focus. Tab or Shift+Tab to a control at the window's edge scrolls its whole ring into view, not only the control: the page keeps 5px clear at the window's top and bottom, and under 640px the closed Ask Warden strip's height as well (#1257). A landing page section a jump lands on still meets the window's top.
 - Touch targets at least 44 by 44px. A target that can sit at a fractional y gets 45px: Firefox measures a 44px box there just under 44 (#1305, #1309, #1314).
 - Colour is never the only cue: a label, icon or shape goes with it. Severity always shows its word.
