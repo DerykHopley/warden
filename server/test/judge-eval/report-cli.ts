@@ -1,13 +1,14 @@
 // Writes the Judge eval's report (spec #225, story 17; slice 13a) from the run list and the results files it names,
 // with no database and no model: `pnpm --filter @warden/server eval:report`, which writes `docs/eval/report.md` from
-// `docs/eval/runs.json`, or `eval:report -- <runs.json> <report.md>`. The results files sit in `results/` beside the
+// `docs/eval/runs.json`, or `eval:report -- <runs.json> <report.md>`, and the Pages site's chart data beside it
+// (`report.charts.json`, #1430). The results files sit in `results/` beside the
 // run list. Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a report path that is one of
 // the files it reads (by any name, a hard link included: #548), an empty results file, and a run's results file
 // missing a case for a model in it (#546).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cliArgs, isMain, leavesFolder, sameFile } from "./cli.ts";
+import { chartsFileFor, cliArgs, isMain, leavesFolder, sameFile } from "./cli.ts";
 import {
   evalSetFiles,
   firstIssue,
@@ -15,13 +16,15 @@ import {
   loadEvalTargets,
   type EvalCase,
 } from "./eval-cases.ts";
-import { renderReport, ReportRuns, type ReportInputs } from "./report.ts";
+import { renderReport, renderReportCharts, ReportRuns, type ReportInputs } from "./report.ts";
 import { byModel, readResults, type EvalResultLine } from "./results.ts";
 
 const REPO_DIR = fileURLToPath(new URL("../../../", import.meta.url));
 /** The committed run list, and the report rendered from it. */
 export const RUNS_FILE = join(REPO_DIR, "docs/eval/runs.json");
 export const REPORT_FILE = join(REPO_DIR, "docs/eval/report.md");
+/** The committed report's chart data, which the Pages site draws its charts from (#1430). */
+export const CHARTS_FILE = chartsFileFor(REPORT_FILE);
 
 const USAGE = "usage: pnpm --filter @warden/server eval:report [-- <runs.json> <report.md>]";
 
@@ -124,12 +127,16 @@ function main(argv: readonly string[]): number {
     args.length === 0 ? [RUNS_FILE, REPORT_FILE] : args.map((given) => resolve(from, given));
   try {
     const { inputs, files } = readReportInputs(runsFile!);
+    const outputs = [reportFile!, chartsFileFor(reportFile!)];
     // By the file on disk, not its spelling: a symlink or a hard link to an input is that input.
-    if (files.some((file) => sameFile(reportFile!, file)))
-      throw new Error(`${reportFile} is one of eval:report's inputs`);
-    const report = renderReport(inputs);
-    writeFileSync(reportFile!, report);
-    console.log(`wrote ${reportFile}`);
+    for (const output of outputs)
+      if (files.some((file) => sameFile(output, file)))
+        throw new Error(`${output} is one of eval:report's inputs`);
+    const written = [renderReport(inputs), renderReportCharts(inputs)];
+    outputs.forEach((output, i) => {
+      writeFileSync(output, written[i]!);
+      console.log(`wrote ${output}`);
+    });
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

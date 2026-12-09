@@ -43,3 +43,7 @@ export function leavesFolder(relativePath: string): boolean {
 
 /** A script's arguments (`process.argv.slice(2)`), without the `--` that `pnpm <script> --` passes on before them. */
 export const cliArgs = (argv: readonly string[]) => (argv[0] === "--" ? argv.slice(1) : argv);
+
+/** Where a report generator writes the chart data for the report at `report` (#1430): beside it, its `.md` swapped
+ * for `.charts.json`. */
+export const chartsFileFor = (report: string) => report.replace(/(?:\.md)?$/, ".charts.json");

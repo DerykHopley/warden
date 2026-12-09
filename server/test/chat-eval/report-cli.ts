@@ -1,6 +1,7 @@
 // Writes Ask Warden's eval report (spec #1072, slice 1c-ii-a, #1092) from the run list and the results files it names,
 // with no database and no model: `pnpm --filter @warden/server eval:chat-report`, which writes
-// `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`.
+// `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`,
+// and the Pages site's chart data beside it (`chat-report.charts.json`, #1430).
 // The results files sit in `chat-results/` beside the run list, and the hand labels in `chat-hand-labels.json` beside
 // it (#1110; none when it's missing). Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a
 // report path that is one of the files it reads (by any name) or lies inside `chat-results/`, an empty results file, a
@@ -20,7 +21,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
-import { cliArgs, isMain, leavesFolder, sameFile } from "../judge-eval/cli.ts";
+import { chartsFileFor, cliArgs, isMain, leavesFolder, sameFile } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
   ChatHandLabels,
@@ -28,6 +29,7 @@ import {
   handLabelProblem,
   modelLabel,
   renderChatReport,
+  renderChatReportCharts,
   runCovers,
   type ChatReportInputs,
   type ChatReportRun,
@@ -38,6 +40,8 @@ const REPO_DIR = fileURLToPath(new URL("../../../", import.meta.url));
 /** The committed run list, and the report rendered from it. */
 export const CHAT_RUNS_FILE = join(REPO_DIR, "docs/eval/chat-runs.json");
 export const CHAT_REPORT_FILE = join(REPO_DIR, "docs/eval/chat-report.md");
+/** The committed report's chart data, which the Pages site draws its case grid from (#1430). */
+export const CHAT_CHARTS_FILE = chartsFileFor(CHAT_REPORT_FILE);
 
 const USAGE =
   "usage: pnpm --filter @warden/server eval:chat-report [-- <chat-runs.json> <report.md>]";
@@ -237,13 +241,19 @@ function main(argv: readonly string[]): number {
     const { inputs, files } = readChatReportInputs(runsFile!);
     // By the file a write lands on, not its spelling: a symlink (dangling or not) or a hard link to an input is that
     // input. A missing hand-labels file is an input too: the next render would read the report as its labels.
-    const target = writeTarget(reportFile!);
-    if (files.some((file) => sameFile(reportFile!, file) || target === writeTarget(file)))
-      throw new Error(`${reportFile} is one of eval:chat-report's inputs`);
-    if (insideResults(target, runsFile!))
-      throw new Error(`${reportFile} is inside chat-results/, which holds the raw results`);
-    writeFileSync(reportFile!, renderChatReport(inputs));
-    console.log(`wrote ${reportFile}`);
+    const outputs = [reportFile!, chartsFileFor(reportFile!)];
+    for (const output of outputs) {
+      const target = writeTarget(output);
+      if (files.some((file) => sameFile(output, file) || target === writeTarget(file)))
+        throw new Error(`${output} is one of eval:chat-report's inputs`);
+      if (insideResults(target, runsFile!))
+        throw new Error(`${output} is inside chat-results/, which holds the raw results`);
+    }
+    const written = [renderChatReport(inputs), renderChatReportCharts(inputs)];
+    outputs.forEach((output, i) => {
+      writeFileSync(output, written[i]!);
+      console.log(`wrote ${output}`);
+    });
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
