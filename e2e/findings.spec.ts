@@ -1,9 +1,10 @@
 // Story 9, end to end: a Member opening Warden lands on the Findings page with their Team's seeded Findings, the
 // top 5 in order, filters that change the table and step back with Back, and a selection a reload keeps.
 import type { Page } from "@playwright/test";
+import type { FindingsBody, MeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { isOnTop } from "./on-top.ts";
-import { expect, GRACE, test } from "./session.ts";
+import { ADA, expect, GRACE, test } from "./session.ts";
 
 const TOP_FIVE = [
   "A live Stripe secret key is committed",
@@ -102,6 +103,72 @@ for (const width of [390, 1024, 1600]) {
     expect(overflow).toBeLessThanOrEqual(0);
     await expectTargets([toggle]);
     await expectRings(page, [toggle]);
+  });
+}
+
+// #1297: the repos line under the summary answers inside the page's wait, so nothing below it moves when it arrives.
+// GET /api/repos is held REPOS_DELAY_MS, well under the wait (COVERAGE_WAIT_MS, 1s), and answers one linked repo. Ada
+// reads Acme only: her Role is read as a Lead's, or her Team's list as empty, in the browser, so no seeded data changes.
+// With no Findings there's no Start here: the heading under the line is What Warden checked's. The heading's top is
+// recorded in the page the moment it's first put there, so the check doesn't hang on how fast the test reads it.
+const REPOS_DELAY_MS = 300;
+const LINKED_REPO = {
+  asset: { kind: "repo", ref: "https://github.com/acme/shop-web" },
+  installation_id: 42,
+  listed_at: "2026-11-25T09:00:00.000Z",
+  last_scan: null,
+};
+
+for (const { who, heading, fake } of [
+  {
+    who: "an Admin with no Findings",
+    heading: "What Warden checked",
+    fake: (page: Page) =>
+      page.route("**/api/findings", async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as FindingsBody;
+        await route.fulfill({ response, json: { ...body, findings: [] } satisfies FindingsBody });
+      }),
+  },
+  {
+    who: "a Lead with Findings",
+    heading: "Start here",
+    fake: (page: Page) =>
+      page.route("**/api/me", async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        const body = (await response.json()) as MeBody;
+        await route.fulfill({ response, json: { ...body, role: "lead" } satisfies MeBody });
+      }),
+  },
+]) {
+  test(`for ${who}, a late GET /api/repos inside the wait doesn't move ${heading} when its line arrives (#1297)`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(ADA);
+    await fake(page);
+    await page.route("**/api/repos", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, REPOS_DELAY_MS));
+      await route.fulfill({ json: { repos: [LINKED_REPO] } });
+    });
+    await page.addInitScript((name) => {
+      const shown = window as Window & { firstTop?: number };
+      new MutationObserver((_, observer) => {
+        const below = [...document.querySelectorAll("h2")].find((h) => h.textContent === name);
+        if (below === undefined) return;
+        shown.firstTop = below.getBoundingClientRect().top;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    }, heading);
+    await page.goto("/findings");
+
+    await expect(page.getByText("Scan now on Setup.")).toBeVisible();
+
+    const below = page.getByRole("heading", { level: 2, name: heading });
+    const firstTop = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
+    expect(firstTop).toBeDefined();
+    expect(await below.evaluate((h) => h.getBoundingClientRect().top)).toBe(firstTop);
   });
 }
 
