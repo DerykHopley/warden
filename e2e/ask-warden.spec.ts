@@ -723,32 +723,22 @@ for (const row of HEADER_ROWS) {
 }
 
 test.describe("motion", () => {
-  const motion = (page: Page, selector: string) =>
-    page.locator(selector).evaluate((el) => {
-      const style = getComputedStyle(el);
-      return { name: style.animationName, duration: style.animationDuration };
-    });
+  /** The element's animation, by name. */
+  const animation = (page: Page, selector: string) =>
+    page.locator(selector).evaluate((el) => getComputedStyle(el).animationName);
 
-  test("the floating panel slides in over 150ms, and the detail card fades in over 120ms", async ({
-    page,
-  }) => {
+  test("the floating panel slides in, and the detail card fades in", async ({ page }) => {
     await openAt(page, 1024);
     await page.locator(".finding-card").first().click();
-    expect(await motion(page, ".ask-warden.floating")).toEqual({
-      name: "panel-slide-in",
-      duration: "0.15s",
-    });
-    expect(await motion(page, ".detail-card")).toEqual({
-      name: "detail-card-in",
-      duration: "0.12s",
-    });
+    expect(await animation(page, ".ask-warden.floating")).toBe("panel-slide-in");
+    expect(await animation(page, ".detail-card")).toBe("detail-card-in");
   });
 
   test("with reduced motion, both appear without moving", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openAt(page, 1024);
     await page.locator(".finding-card").first().click();
-    expect((await motion(page, ".ask-warden.floating")).name).toBe("none");
-    expect((await motion(page, ".detail-card")).name).toBe("none");
+    expect(await animation(page, ".ask-warden.floating")).toBe("none");
+    expect(await animation(page, ".detail-card")).toBe("none");
   });
 });

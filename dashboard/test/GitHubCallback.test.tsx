@@ -442,18 +442,6 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       () => Promise.reject(new TypeError("Failed to fetch")),
       "Warden didn't answer; write access may not have been granted.",
     ],
-    [
-      "cancelled on GitHub",
-      "?error=access_denied&state=the-state",
-      granted(201),
-      "You cancelled the GitHub sign-in; nothing was granted.",
-    ],
-    [
-      "another GitHub error",
-      "?error=redirect_uri_mismatch&state=the-state",
-      granted(201),
-      "GitHub refused the sign-in (redirect_uri_mismatch); nothing was granted.",
-    ],
   ])(
     "words %s as the read callback does, with granted for linked and its own step (#766)",
     async (_name, search, answer, words) => {

@@ -37,7 +37,8 @@ type Cast = Record<
 > & { noDiscord: Staged & { token: null } };
 
 /**
- * The people e2e/name-your-team.spec.ts signs in as: one cast of the fakes' two. The Clerk fake answers their tokens,
+ * The cast e2e/name-your-team.spec.ts signs in from: one of the fakes' two. That spec signs in as each of them but
+ * noGuildsScope, whose answer team-creation-api.spec.ts covers with its own cast. The Clerk fake answers their tokens,
  * and this fake their servers.
  */
 export const DISCORD_PEOPLE = {

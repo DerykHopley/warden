@@ -3,6 +3,7 @@
 import type { Page } from "@playwright/test";
 import type { FindingsBody, MeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import { isOnTop } from "./on-top.ts";
 import { ADA, expect, GRACE, test } from "./session.ts";
 
@@ -107,10 +108,10 @@ for (const width of [390, 1024, 1600]) {
 }
 
 // #1297: the repos line under the summary answers inside the page's wait, so nothing below it moves when it arrives.
-// GET /api/repos is held REPOS_DELAY_MS, well under the wait (COVERAGE_WAIT_MS, 1s), and answers one linked repo. Ada
+// GET /api/repos is held REPOS_DELAY_MS, well under the wait (READ_WAIT_MS, 1 s), and answers one linked repo. Ada
 // reads Acme only: her Role is read as a Lead's, or her Team's list as empty, in the browser, so no seeded data changes.
 // With no Findings there's no Start here: the heading under the line is What Warden checked's. The heading's top is
-// recorded in the page the moment it's first put there, so the check doesn't hang on how fast the test reads it.
+// recorded in the page the moment it first shows (`recordFirstTop`).
 const REPOS_DELAY_MS = 300;
 const LINKED_REPO = {
   asset: { kind: "repo", ref: "https://github.com/acme/shop-web" },
@@ -152,23 +153,13 @@ for (const { who, heading, fake } of [
       await new Promise((resolve) => setTimeout(resolve, REPOS_DELAY_MS));
       await route.fulfill({ json: { repos: [LINKED_REPO] } });
     });
-    await page.addInitScript((name) => {
-      const shown = window as Window & { firstTop?: number };
-      new MutationObserver((_, observer) => {
-        const below = [...document.querySelectorAll("h2")].find((h) => h.textContent === name);
-        if (below === undefined) return;
-        shown.firstTop = below.getBoundingClientRect().top;
-        observer.disconnect();
-      }).observe(document, { childList: true, subtree: true });
-    }, heading);
+    await recordFirstTop(page, heading);
     await page.goto("/findings");
 
     await expect(page.getByText("Scan now on Setup.")).toBeVisible();
 
     const below = page.getByRole("heading", { level: 2, name: heading });
-    const firstTop = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
-    expect(firstTop).toBeDefined();
-    expect(await below.evaluate((h) => h.getBoundingClientRect().top)).toBe(firstTop);
+    await expectAtFirstTop(below, { read: "GET /api/repos", ms: REPOS_DELAY_MS });
   });
 }
 
