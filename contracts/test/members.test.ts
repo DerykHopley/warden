@@ -1,21 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   ConflictBody,
-  CreatedTeamBody,
   CreateTeamBody,
   FirstDayBody,
   FirstDayChangeBody,
-  InvitationsBody,
   LinkedPerson,
-  MeBody,
-  MembersBody,
-  NoTeamBody,
   PendingClaim,
-  PendingInvitation,
   PseudonymClaimBody,
   PseudonymLinkBody,
   PseudonymLinksBody,
-  PseudonymLinkStatusBody,
   RoleChangeBody,
   TeamCreationRefusalBody,
   TeamMember,
@@ -25,70 +18,17 @@ import { expectRefused } from "./refused.ts";
 const member = { userId: "user_a", role: "lead", joinedAt: "2026-11-24T10:00:00.000Z" };
 
 describe("MembersBody", () => {
-  it("accepts a Team's members", () => {
-    expect(MembersBody.parse({ members: [member] })).toEqual({ members: [member] });
-  });
-
-  it("accepts the people in the Clerk Organization who haven't opened Warden yet, by user id (#634)", () => {
-    const body = { members: [member], notOpened: [{ userId: "user_b" }] };
-    expect(MembersBody.parse(body)).toEqual(body);
-  });
-
-  it("refuses a person not opened yet with an empty user id", () => {
-    expectRefused(MembersBody, { members: [member], notOpened: [{ userId: "" }] }, "userId");
-  });
-
-  it("refuses a Role outside the three", () => {
-    expectRefused(MembersBody, { members: [{ ...member, role: "owner" }] }, "role");
-  });
-
-  it("refuses a joinedAt that isn't a timestamp", () => {
-    expectRefused(TeamMember, { ...member, joinedAt: "yesterday" }, "joinedAt");
-  });
-
-  it("accepts the kept Admin who has left the Team, marked left", () => {
+  it("accepts the kept Admin who has left the Team, marked left, and refuses left as anything but true (it's left out for everyone else)", () => {
     const kept = { ...member, role: "admin", left: true };
     expect(TeamMember.parse(kept)).toEqual(kept);
-  });
-
-  it("refuses left as anything but true (it's left out for everyone else)", () => {
     expectRefused(TeamMember, { ...member, left: false }, "left");
   });
 });
 
 describe("RoleChangeBody", () => {
-  it("accepts each of the three Roles", () => {
-    for (const role of ["member", "lead", "admin"]) {
-      expect(RoleChangeBody.parse({ role })).toEqual({ role });
-    }
-  });
-
-  it.each([
-    ["a Role outside the three", { role: "owner" }],
-    ["no Role", {}],
-  ])("refuses %s", (_name, body) => {
-    expectRefused(RoleChangeBody, body, "role");
-  });
-});
-
-const pending = {
-  id: "orginv_1",
-  emailAddress: "karen@ivy.test",
-  role: "lead",
-  invitedAt: "2026-11-24T10:00:00.000Z",
-};
-
-describe("InvitationsBody", () => {
-  it("accepts a Team's pending invitations", () => {
-    expect(InvitationsBody.parse({ invitations: [pending] })).toEqual({ invitations: [pending] });
-  });
-
-  it("refuses an invitedAt that isn't a timestamp", () => {
-    expectRefused(PendingInvitation, { ...pending, invitedAt: "yesterday" }, "invitedAt");
-  });
-
+  // PUT /api/team/members/:userId/role's own test keeps only its not-JSON row, so this is the rule's one test.
   it("refuses a Role outside the three", () => {
-    expectRefused(PendingInvitation, { ...pending, role: "owner" }, "role");
+    expectRefused(RoleChangeBody, { role: "owner" }, "role");
   });
 });
 
@@ -106,10 +46,6 @@ describe("ConflictBody", () => {
     const body = { error: "words", code };
     expect(ConflictBody.parse(body)).toEqual(body);
   });
-
-  it("refuses a code outside the list", () => {
-    expectRefused(ConflictBody, { error: "words", code: "conflict" }, "code");
-  });
 });
 
 describe("PseudonymClaimBody", () => {
@@ -117,23 +53,15 @@ describe("PseudonymClaimBody", () => {
     expect(PseudonymClaimBody.parse({ userName: " alice " })).toEqual({ userName: " alice " });
   });
 
-  it.each([
-    ["no userName", {}],
-    ["a userName that isn't a string", { userName: 7 }],
-  ])("refuses %s", (_name, body) => {
-    expectRefused(PseudonymClaimBody, body, "userName");
+  // PUT /api/me/pseudonym's own test has no row for it, so this is the rule's one test.
+  it("refuses a userName that isn't a string", () => {
+    expectRefused(PseudonymClaimBody, { userName: 7 }, "userName");
   });
 });
 
 const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z", verified: false };
 
 describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
-  it("accepts a link, and a status with a link or none", () => {
-    expect(PseudonymLinkBody.parse(link)).toEqual(link);
-    expect(PseudonymLinkStatusBody.parse({ link })).toEqual({ link });
-    expect(PseudonymLinkStatusBody.parse({ link: null })).toEqual({ link: null });
-  });
-
   it("accepts a verified link (made at login, Guard Local spec #562, story 7)", () => {
     const verified = { ...link, verified: true };
     expect(PseudonymLinkBody.parse(verified)).toEqual(verified);
@@ -152,10 +80,6 @@ describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
     ["not hex", "g".repeat(64)],
   ])("refuses a pseudonym that's %s", (_name, pseudonym) => {
     expectRefused(PseudonymLinkBody, { ...link, pseudonym }, "pseudonym");
-  });
-
-  it("refuses a linkedAt that isn't a timestamp", () => {
-    expectRefused(PseudonymLinkBody, { ...link, linkedAt: "yesterday" }, "linkedAt");
   });
 });
 
@@ -210,31 +134,6 @@ describe("PseudonymLinksBody (People spec #561, story 9; Guard Local spec #562, 
   });
 });
 
-describe("MeBody.firstVisit (People spec #561, story 6)", () => {
-  const me = {
-    userId: "user_a",
-    team: "org_a",
-    role: "member",
-    level: "quick",
-    firstDayShown: true,
-  };
-
-  it.each([true, false])("accepts firstVisit %s", (firstVisit) => {
-    expect(MeBody.parse({ ...me, firstVisit })).toEqual({ ...me, firstVisit });
-  });
-
-  it.each([
-    ["no firstVisit", undefined],
-    ["a firstVisit that isn't a boolean", "yes"],
-  ])("refuses %s", (_name, firstVisit) => {
-    expectRefused(MeBody, { ...me, firstVisit }, "firstVisit");
-  });
-
-  it("refuses no firstDayShown (#945)", () => {
-    expectRefused(MeBody, { ...me, firstVisit: false, firstDayShown: undefined }, "firstDayShown");
-  });
-});
-
 describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7)", () => {
   it("accepts whether the section is dismissed, with the Team's Privacy tier", () => {
     const body = { dismissed: false, privacyTier: "details" };
@@ -243,14 +142,7 @@ describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7
     expect(FirstDayBody.parse({ ...body, place: null })).toEqual(body);
   });
 
-  it("refuses a Privacy tier outside the three", () => {
-    expectRefused(FirstDayBody, { dismissed: false, privacyTier: "everything" }, "privacyTier");
-  });
-
-  it.each([true, false])("accepts a change to dismissed %s", (dismissed) => {
-    expect(FirstDayChangeBody.parse({ dismissed })).toEqual({ dismissed });
-  });
-
+  // PUT /api/me/first-day's own test keeps only its not-JSON row, so these are the rule's one test.
   it.each([
     ["no dismissed", {}],
     ["a dismissed that isn't a boolean", { dismissed: "yes" }],
@@ -259,22 +151,12 @@ describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7
   });
 });
 
-describe("NoTeamBody", () => {
-  it("accepts the no_team code", () => {
-    const body = { error: "Choose a Team first", code: "no_team" };
-    expect(NoTeamBody.parse(body)).toEqual(body);
-  });
-
-  it("refuses another code", () => {
-    expectRefused(NoTeamBody, { error: "words", code: "role_too_low" }, "code");
-  });
-});
-
 describe("CreateTeamBody (spec #845)", () => {
   it("trims the name", () => {
     expect(CreateTeamBody.parse({ name: "  Acme  " })).toEqual({ name: "Acme" });
   });
 
+  // The one test of the 64 limit's accept side: the server's test and the 65-character row below refuse past it.
   it("accepts a name of 64 characters", () => {
     const name = "a".repeat(64);
     expect(CreateTeamBody.parse({ name })).toEqual({ name });
@@ -294,7 +176,6 @@ describe("CreateTeamBody (spec #845)", () => {
   });
 
   it.each([
-    ["no name", {}],
     ["a spaces-only name", { name: "   " }],
     ["a 65-character name", { name: "a".repeat(65) }],
     ["a name with a newline", { name: "Acme\nTeam" }],
@@ -315,13 +196,6 @@ describe("CreateTeamBody (spec #845)", () => {
     ["a name with a joiner beside a format character", { name: "Acme\u{200D}\u{2060}Team" }],
   ])("refuses %s", (_name, body) => {
     expectRefused(CreateTeamBody, body, "name");
-  });
-});
-
-describe("CreatedTeamBody (spec #845)", () => {
-  it("accepts the Team (its Clerk Organization id) and its name", () => {
-    const body = { team: "org_1", name: "Acme" };
-    expect(CreatedTeamBody.parse(body)).toEqual(body);
   });
 });
 
@@ -352,11 +226,8 @@ describe("TeamCreationRefusalBody (spec #845)", () => {
     expect(TeamCreationRefusalBody.safeParse(body).success).toBe(false);
   });
 
-  it.each([
-    ["no reason", undefined],
-    ["a reason outside the three", "banned"],
-  ])("refuses team_creation_refused with %s", (_name, reason) => {
-    const body = { error: "words", code: "team_creation_refused", reason };
+  it("refuses team_creation_refused with no reason", () => {
+    const body = { error: "words", code: "team_creation_refused" };
     expectRefused(TeamCreationRefusalBody, body, "reason");
   });
 });

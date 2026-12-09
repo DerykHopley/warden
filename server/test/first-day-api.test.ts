@@ -184,16 +184,13 @@ describe("PUT /api/me/first-day: hiding the first-day section and bringing it ba
     expect((await me("user_grace", team)).firstVisit).toBe(true);
   });
 
-  it.each([
-    ["a body that isn't JSON", '{"dismissed": tru'],
-    ["no dismissed", {}],
-    ["a dismissed that isn't a boolean", { dismissed: "yes" }],
-  ])("answers 400 for %s, writing nothing", async (_name, body) => {
+  // FirstDayChangeBody's contracts test holds the body's other refusals.
+  it("answers 400 for a body that isn't JSON, writing nothing", async () => {
     const team = await teamOf();
     await me("user_grace", team);
     const before = await rows(team);
 
-    const res = await change("user_grace", team, body);
+    const res = await change("user_grace", team, '{"dismissed": tru');
 
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: "Send JSON with dismissed as true or false" });
