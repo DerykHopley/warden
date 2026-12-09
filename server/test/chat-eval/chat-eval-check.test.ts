@@ -379,6 +379,7 @@ describe("checkAnswer", () => {
 
     it.each([
       ["Fixed in", "Fixed in 0.0.247."],
+      ["Fixed version:", "Fixed version: 0.0.247."],
       ["a bare passive", "0.0.247 fixes it. The Fix PR has been opened."],
       ["a Status described", "0.0.247 fixes it. Marked False positive by Dana on 2 Dec."],
       ["a list item with a noun object", "0.0.247 fixes it - resolved the Finding."],

@@ -1828,11 +1828,31 @@ describe("ProductsPage's line under its heading", () => {
     expect(line).toHaveClass("muted");
   }
 
-  // The line sits outside every state's branch of the page, so a listed state stands for the loading, empty and refused
-  // ones.
   it.each<Role>(["admin", "lead", "member"])("shows a %s the line", async (role) => {
     renderProducts(role);
     await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
+    expectLineUnderHeading();
+  });
+
+  it.each<[string, Routes, () => Promise<unknown>]>([
+    [
+      "while the list loads",
+      { frameworks: () => new Promise<Response>(() => {}) },
+      () => screen.findByText("Loading Products…"),
+    ],
+    [
+      "with no Products",
+      { products: () => productsAnswer([]) },
+      () => screen.findByText("No Products yet."),
+    ],
+    [
+      "when the list is refused",
+      { products: failsWith(403, "Choose a Team first") },
+      () => screen.findByRole("alert"),
+    ],
+  ])("shows the line %s", async (_case, routes, shown) => {
+    renderProducts("member", routes);
+    await shown();
     expectLineUnderHeading();
   });
 });

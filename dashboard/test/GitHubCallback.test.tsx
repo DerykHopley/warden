@@ -183,6 +183,7 @@ describe("GitHubCallbackPage", () => {
   it.each([
     ["no kept attempt", "?code=the-code&state=the-state", false],
     ["no code", "?state=the-state", true],
+    ["no state", "?code=the-code", true],
     ["a state that doesn't match", "?code=the-code&state=another-state", true],
   ])(
     "with %s, says the sign-in didn't start here and sends nothing",
@@ -350,8 +351,8 @@ describe("GitHubCallbackPage", () => {
   });
 });
 
-const granted = () =>
-  json(201, {
+const granted = (status: 200 | 201) => () =>
+  json(status, {
     installation_id: 42,
     granted_by: "user_1",
     granted_at: "2026-11-26T09:14:00.000Z",
@@ -360,7 +361,7 @@ const granted = () =>
 /** Opens the write app's callback at `search` (null: the address as it is), over the fake API. */
 function renderWriteCallback(search: string | null, routes: Routes = {}) {
   if (search !== null) window.history.replaceState(null, "", `${WRITE_CALLBACK}${search}`);
-  serve({ me: meIn(TEAM), grantWrite: granted, ...routes });
+  serve({ me: meIn(TEAM), grantWrite: granted(201), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
     me: {
@@ -386,25 +387,28 @@ const NOT_STARTED_HERE =
   "This GitHub sign-in didn't start here. Grant write access again from Setup.";
 
 describe("WriteAppCallbackPage (#224, story 5)", () => {
-  it("on a 201, grants write access through the kept installation, posting once, with no query left, and links to Findings", async () => {
-    keepWrite();
-    renderWriteCallback("?code=the-code&state=the-state", { grantWrite: granted });
+  it.each([201, 200] as const)(
+    "on a %s, grants write access through the kept installation, posting once, with no query left, and links to Findings",
+    async (status) => {
+      keepWrite();
+      renderWriteCallback("?code=the-code&state=the-state", { grantWrite: granted(status) });
 
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Grant write access" }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText(GRANTED)).toBeInTheDocument();
-    expectSeeFindingsAboveBackToSetup();
-    expect(backToSetup()).toHaveAttribute("href", "/setup");
-    expect(address()).toBe(WRITE_CALLBACK);
-    expect(grants()).toHaveLength(1);
-    expect(JSON.parse(String(grants()[0]![1]!.body))).toEqual({
-      installation_id: 42,
-      code: "the-code",
-      code_verifier: VERIFIER,
-    });
-    expect(links()).toEqual([]);
-  });
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Grant write access" }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText(GRANTED)).toBeInTheDocument();
+      expectSeeFindingsAboveBackToSetup();
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(address()).toBe(WRITE_CALLBACK);
+      expect(grants()).toHaveLength(1);
+      expect(JSON.parse(String(grants()[0]![1]!.body))).toEqual({
+        installation_id: 42,
+        code: "the-code",
+        code_verifier: VERIFIER,
+      });
+      expect(links()).toEqual([]);
+    },
+  );
 
   it.each([
     [409, "This installation's permissions aren't the write app's"],
@@ -444,7 +448,7 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
     },
   );
 
-  // The read callback's tests cover the other ways a sign-in didn't start here (no kept attempt, no code).
+  // The read callback's tests cover the other ways a sign-in didn't start here (no kept attempt, no code, no state).
   it("with a state that doesn't match, says the sign-in didn't start here in its own words and sends nothing", async () => {
     keepWrite();
     renderWriteCallback("?code=the-code&state=another-state");
@@ -555,29 +559,34 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   type Words = (done: string, step: string) => string;
   const forEachCallback = <Row extends readonly unknown[]>(rows: Row[]) =>
     callbacks.flatMap((callback) => rows.map((row) => [callback.app, ...row, callback] as const));
-  // Rows the read callback alone takes: each ends on a line the write callback shares, which its own 429 rows (above)
-  // and #669's write row (below) check in its words.
-  const forRead = <Row extends readonly unknown[]>(rows: Row[]) =>
-    rows.map((row) => [callbacks[1].app, ...row, callbacks[1]] as const);
+  // Rows the read callback alone takes: /api/me's 503 and no answer each end on the Team check's not-answering line,
+  // which the write callback's "another Team" row ends on too, and #669's write row (below) checks in its words.
+  const forRead = <Row extends readonly unknown[]>(rows: Row[]) => {
+    const read = callbacks.find((callback) => callback.app === "read")!;
+    return rows.map((row) => [read.app, ...row, read] as const);
+  };
 
-  it.each([
-    ...forEachCallback<[string, Me, Words]>([
+  it.each(
+    forEachCallback<[string, Me, Words]>([
       [
         "409",
         () => json(409, { error: "Team not opened" }),
         (done) =>
           `This Team wasn't set up on Warden, so nothing was ${done}. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.`,
       ],
-    ]),
-    ...forRead<[string, Me, Words]>([
       [
         "429",
         () => json(429, {}, { "Retry-After": "120" }),
         (done, step) =>
           `Too many tries, so nothing was ${done}. ${step} again from Setup in 2 min.`,
       ],
+      [
+        "429 with no Retry-After",
+        () => json(429, {}),
+        (done, step) => `Too many tries, so nothing was ${done}. ${step} again from Setup later.`,
+      ],
     ]),
-  ])(
+  )(
     "the %s callback, on /api/me's %s, says nothing was done and to take its step again from Setup",
     async (_app, _status, me, words, { done, step, render, kept }) => {
       kept();

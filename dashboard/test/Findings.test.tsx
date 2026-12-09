@@ -258,8 +258,8 @@ describe("the Scan now line (#342)", () => {
 
   it.each([
     ["a 403", () => json(403, { error: "no team" })],
-    // A body that doesn't parse is the same: the page reads anything but the repos' answer as no line.
     ["a 409", () => json(409, { error: "team not opened" })],
+    ["a body that doesn't parse", () => json(200, { repos: "not a list" })],
   ])(
     "with Findings, shows no Scan now and no notice when the repos answer %s",
     async (_, repos) => {

@@ -178,26 +178,35 @@ describe("the landing page by Role", () => {
   });
 
   // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
-  // With no kept return path, /sso-callback is read as /, so a first visit lands as the first-visit tests at / show.
-  it("signed in at /sso-callback, takes a Member to their landing page, as at /, replacing the address", async () => {
-    window.history.replaceState(null, "", "/sso-callback");
-    clerk.auth.orgId = "org_a";
-    serve({
-      me: () => me("org_a", "member", false, false),
-      findings: () => json(200, { team: "org_a", findings: [] }),
-      firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
-      ...meReads,
-    });
-    const entries = history.length;
-    render(<App />);
+  it.each([
+    [
+      "a Member",
+      false,
+      "/findings",
+      "No Findings yet: they appear after the first Scan or Spot run.",
+    ],
+    ["a first visit", true, "/me", "Your first day"],
+  ])(
+    "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
+    async (_who, firstVisit, landing, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = "org_a";
+      serve({
+        // A first visit's first day shows (the server's answer), so the shell reads its start.
+        me: () => me("org_a", "member", firstVisit, firstVisit),
+        findings: () => json(200, { team: "org_a", findings: [] }),
+        firstDayStart: () => json(200, HEADER_NOTHING_STARTED),
+        ...meReads,
+      });
+      const entries = history.length;
+      render(<App />);
 
-    expect(
-      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
-    ).toBeInTheDocument();
-    expect(location.pathname).toBe("/findings");
-    expect(history.length).toBe(entries);
-    expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe(landing);
+      expect(history.length).toBe(entries);
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    },
+  );
 
   // The return path the Discord start kept (#892): Clerk may sign the person in before its navigation runs.
   it("signed in at /sso-callback with /setup/github?installation_id=1 kept, replaces the address with it and shows Connect GitHub", async () => {
@@ -302,8 +311,8 @@ describe("the landing page by Role", () => {
   });
 
   it.each([
-    // /setup/github shows Connect GitHub in the kept-return-path test above, its header link set by the same line.
     ["/setup", "Setup"],
+    ["/setup/github", "Connect GitHub"],
     ["/setup/github/callback", "Connect GitHub"],
     ["/setup/github/write", "Grant write access"],
     ["/setup/github/write/callback", "Grant write access"],

@@ -1237,6 +1237,28 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
     expect(logs()).not.toContain("MARKER");
   });
 
+  it("ends with failed and CHAT_FAILED when scan_coverage's coverageSince throws, logging step tool and scan_coverage only (#1169)", async () => {
+    const { team, finding } = await teamWith();
+    const { app, entries, logs } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["scan_coverage"]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+      reads: readsWith({
+        coverageSince: () => Promise.reject(new Error("MARKER connection to 10.0.0.1 refused")),
+      }),
+    });
+
+    const answer = await ask(app, team, finding.id, "What did the last Scan cover?");
+
+    expect(answer.events).toEqual([{ type: "failed", error: CHAT_FAILED }]);
+    const logged = entries().filter((entry) => entry.step === "tool");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ step: "tool", tool: "scan_coverage" });
+    expect(Object.keys(logged[0]!).sort()).toEqual(["message", "severity", "step", "time", "tool"]);
+    expect(logs()).not.toContain("MARKER");
+  });
+
   it("makes no later call once the person has left: the open call is read to its end and settled, and nothing more is reserved", async () => {
     const { team, finding } = await teamWith();
     let release!: () => void;

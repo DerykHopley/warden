@@ -690,6 +690,11 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
 
   it.each([
     [
+      "while the write app's call waits",
+      () => deferred<Response>().promise,
+      "Asking Warden's server about the write app…",
+    ],
+    [
       "on its 403",
       () => json(403, { error: "Only an Admin can do this" }),
       "An Admin grants write access.",
@@ -1570,13 +1575,24 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       () => json(404, { error: "No such Catalogue" }),
       "No such Catalogue",
     ],
+    [
+      "a 404 with no words",
+      () => new Response("Not Found", { status: 404 }),
+      "Nothing was changed.",
+    ],
     ["a 409", () => json(409, { error: "not opened" }), TEAM_NOT_OPENED],
     [
       "a 429 with Retry-After: 120",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
       "Too many sign-in attempts. Try again in 2 minutes.",
     ],
-    // No answer is "not-answering" too, the same case of the page's switch.
+    [
+      "no answer",
+      (): Response => {
+        throw new TypeError("Failed to fetch");
+      },
+      NOT_ANSWERING,
+    ],
     ["a 200 that isn't a Catalogue", () => json(200, { on: true }), NOT_ANSWERING],
   ])(
     "shows %s as an alert, keeps the entry, gives the button back, and clears it at the next click",
@@ -1691,6 +1707,11 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       "no Team",
       () => json(403, { error: "no team" }),
       "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "too many attempts",
+      () => json(429, { error: "too many" }, { "Retry-After": "120" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
     ],
   ])(
     "shows the list's refusal, with the other sections there: %s",

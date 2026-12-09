@@ -1149,24 +1149,36 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       expect(line!.cost_usd).toBeCloseTo(0.006, 10);
     }, 120_000);
 
-    it("saves no cost by key on an agent case whose calls were all answered on the first key only (#1174)", async () => {
-      const file = resultsPath();
-      const paid = fakePaid({ anthropic: agentCase, models: () => modelsList(PRICES) });
+    it.each([
+      ["on the first key only", BOTH, ANTHROPIC_KEY, "first"],
+      [
+        "started on the backup",
+        { ...BOTH, WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+        BACKUP_KEY,
+        "backup",
+      ],
+    ] as const)(
+      "saves no cost by key on an agent case whose calls were all answered %s (#1174)",
+      async (_row, keys, apiKey, on) => {
+        const file = resultsPath();
+        const paid = fakePaid({ anthropic: agentCase, models: () => modelsList(PRICES) });
 
-      await run(settingsFrom({ ...BOTH, WARDEN_EVAL_CHAT_MODE: "agent" }, file, [a!]), {
-        fetch: paid.fetch,
-      });
+        await run(settingsFrom({ ...keys, WARDEN_EVAL_CHAT_MODE: "agent" }, file, [a!]), {
+          fetch: paid.fetch,
+        });
 
-      expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
-        ANTHROPIC_KEY,
-        ANTHROPIC_KEY,
-        ANTHROPIC_KEY,
-      ]);
-      const [line] = readChatResults(file);
-      expect(line).toMatchObject({ mode: "agent", pass: true, anthropic_key: "first" });
-      expect(line).not.toHaveProperty("answer_cost_by_key");
-      expect(line!.cost_usd).toBeCloseTo(0.006, 10);
-    }, 120_000);
+        expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+          apiKey,
+          apiKey,
+          apiKey,
+        ]);
+        const [line] = readChatResults(file);
+        expect(line).toMatchObject({ mode: "agent", pass: true, anthropic_key: on });
+        expect(line).not.toHaveProperty("answer_cost_by_key");
+        expect(line!.cost_usd).toBeCloseTo(0.006, 10);
+      },
+      120_000,
+    );
 
     it("regrades a switched agent line with no cost by key, and the report books the regrade's cost under its grader's key alone (#1174)", async () => {
       const file = resultsPath();
@@ -1310,50 +1322,14 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       ...keys,
     });
 
-    // A stop names its variable from the one key state the answer calls use, whose backup the answer-call tests above
-    // stop on, so the grader's stops run on the first key alone. A grader call answered 500 is the one test of a failed
-    // grader call saving the backup's key, so it runs started on the backup too.
-    const FIRST_ALONE = { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY };
-    const FIRST_VARIABLE = "WARDEN_EVAL_ANTHROPIC_API_KEY";
-
-    it("at the second case's grader call, on WARDEN_EVAL_ANTHROPIC_API_KEY alone, saves the case with the grader's key, stops and names the grader (#1129)", async () => {
-      const file = resultsPath();
-      // The answers go to OpenRouter, so Anthropic's second call is the second case's grader call.
-      const paid = fakePaid({
-        anthropic: runsOut({ [ANTHROPIC_KEY]: 2 }),
-        openRouter: openRouterReplies(),
-        models: () => modelsList(PRICES),
-      });
-
-      const ran = await run(settingsFrom(ossGradedBySonnet(FIRST_ALONE), file, [a!, b!, c!]), {
-        fetch: paid.fetch,
-      });
-
-      const message = gradingStop(b!.name, FIRST_VARIABLE);
-      expect(ran.outOfCredit).toEqual({ variable: FIRST_VARIABLE, message });
-      expect(ran.printed).toContain(message);
-      expect(ran.started).toEqual([a!.name, b!.name]);
-      const [first, second] = readChatResults(file);
-      expect(readChatResults(file)).toEqual(ran.ran);
-      expect(first).toMatchObject({
-        case: a!.name,
-        pass: true,
-        grader: { model: SONNET, anthropic_key: "first" },
-      });
-      expect(first).not.toHaveProperty("grader_anthropic_key");
-      expect(second).toMatchObject({
-        case: b!.name,
-        provider: "openrouter",
-        pass: null,
-        grader_anthropic_key: "first",
-        error: "Ask Warden's grader call answered 402: the key is out of credit",
-      });
-      expect(second).not.toHaveProperty("grader");
-      expect(second).not.toHaveProperty("anthropic_key");
-    }, 120_000);
-
-    it.each([
-      ["on WARDEN_EVAL_ANTHROPIC_API_KEY alone", FIRST_ALONE, ANTHROPIC_KEY, "first"],
+    const STARTED_ON = [
+      [
+        "on WARDEN_EVAL_ANTHROPIC_API_KEY alone",
+        { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+        ANTHROPIC_KEY,
+        "first",
+        "WARDEN_EVAL_ANTHROPIC_API_KEY",
+      ],
       [
         "started on the backup",
         {
@@ -1363,8 +1339,51 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         },
         BACKUP_KEY,
         "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
       ],
-    ] as const)(
+    ] as const;
+
+    it.each(STARTED_ON)(
+      "at the second case's grader call, %s, saves the case with the grader's key, stops and names the grader (#1129)",
+      async (_row, keys, apiKey, on, variable) => {
+        const file = resultsPath();
+        // The answers go to OpenRouter, so Anthropic's second call is the second case's grader call.
+        const paid = fakePaid({
+          anthropic: runsOut({ [apiKey]: 2 }),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        });
+
+        const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!, c!]), {
+          fetch: paid.fetch,
+        });
+
+        const message = gradingStop(b!.name, variable);
+        expect(ran.outOfCredit).toEqual({ variable, message });
+        expect(ran.printed).toContain(message);
+        expect(ran.started).toEqual([a!.name, b!.name]);
+        const [first, second] = readChatResults(file);
+        expect(readChatResults(file)).toEqual(ran.ran);
+        expect(first).toMatchObject({
+          case: a!.name,
+          pass: true,
+          grader: { model: SONNET, anthropic_key: on },
+        });
+        expect(first).not.toHaveProperty("grader_anthropic_key");
+        expect(second).toMatchObject({
+          case: b!.name,
+          provider: "openrouter",
+          pass: null,
+          grader_anthropic_key: on,
+          error: "Ask Warden's grader call answered 402: the key is out of credit",
+        });
+        expect(second).not.toHaveProperty("grader");
+        expect(second).not.toHaveProperty("anthropic_key");
+      },
+      120_000,
+    );
+
+    it.each(STARTED_ON)(
       "at a grader call answered 500, %s, saves the case with the grader's key and goes on (#1129)",
       async (_row, keys, apiKey, on) => {
         const file = resultsPath();
@@ -1424,6 +1443,11 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         );
         return file;
       }
+
+      // A regrade grades through the same gradeCase and names its stop through the same outOfCredit as the grader calls
+      // above, whose rows started on the backup check its key and variable, so a regrade runs on the first key alone.
+      const FIRST_ALONE = { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY };
+      const FIRST_VARIABLE = "WARDEN_EVAL_ANTHROPIC_API_KEY";
 
       it("out of credit on WARDEN_EVAL_ANTHROPIC_API_KEY alone, saves the regrade with the grader's key, stops and names the grader", async () => {
         const file = await answeredByOss();
