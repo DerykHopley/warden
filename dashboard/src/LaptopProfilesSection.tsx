@@ -22,6 +22,7 @@ import {
 } from "react";
 import { CHOOSE_A_TEAM } from "./api.ts";
 import { refusalWords } from "./change-refused.ts";
+import { firstWithSentence } from "./field-refusal.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import { GuardLocalCommands } from "./GuardLocalCommands.tsx";
 import {
@@ -46,15 +47,20 @@ import {
 } from "./laptop-profiles.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import {
+  ACCEPTANCE_FIELDS,
+  ACCEPTANCE_FOCUS,
   acceptanceBody,
   acceptanceFocus,
   acceptanceReady,
+  acceptanceRefusal,
   EMPTY_ACCEPTANCE,
   SET_ACCEPTANCE,
   StandingAcceptanceForm,
   StandingAcceptanceList,
   withAcceptance,
+  withoutEdited,
   type AcceptanceDraft,
+  type AcceptanceSentences,
 } from "./StandingAcceptances.tsx";
 import { CallRefused, TeamRefused, useLastAnswer, useTeamRead } from "./warden-call.tsx";
 
@@ -209,11 +215,15 @@ type OpenForm = {
   gone: boolean;
 };
 
-/** The open Set form: its profile and the name it opened with, what's typed, its refusal line, and a 404's gone. */
+/**
+ * The open Set form: its profile and the name it opened with, what's typed, the server's 400 by field (#1232), its
+ * refusal line, and a 404's gone.
+ */
 type OpenSet = {
   profileId: string;
   name: string;
   draft: AcceptanceDraft;
+  problems: AcceptanceSentences;
   refusal: string | null;
   gone: boolean;
 };
@@ -382,6 +392,7 @@ function LaptopProfiles({
       profileId: profile.id,
       name: profile.name,
       draft: EMPTY_ACCEPTANCE,
+      problems: {},
       refusal: null,
       gone: false,
     });
@@ -394,8 +405,9 @@ function LaptopProfiles({
     setStanding(null);
   }
 
+  // A refusal other than a 400 names no field, so the last 400's sentences go with it.
   const refuseSet = (refusal: string) =>
-    setStanding((old) => (old === null ? old : { ...old, refusal }));
+    setStanding((old) => (old === null ? old : { ...old, problems: {}, refusal }));
 
   async function set(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -427,13 +439,23 @@ function LaptopProfiles({
       case "gone":
         // The form moves above the list in this commit, so its Rule takes focus there rather than drop to <body>.
         focusOn("acceptance-rule");
-        setStanding((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
+        setStanding((old) =>
+          old === null ? old : { ...old, gone: true, problems: {}, refusal: GONE },
+        );
         readAgain(pressedOn);
         return;
       case "maybe-set":
         refuseSet(MAYBE_SET);
         readAgain(pressedOn);
         return;
+      case "invalid": {
+        // By field, as the Laptop profile form's 400 is (#1232); a part naming no field on screen is the line under Set.
+        const { fields, general } = acceptanceRefusal(result.words);
+        const first = firstWithSentence(ACCEPTANCE_FIELDS, fields);
+        if (first !== undefined) focusOn(ACCEPTANCE_FOCUS[first]);
+        setStanding((old) => (old === null ? old : { ...old, problems: fields, refusal: general }));
+        return;
+      }
       case "forbidden":
         refreshMe();
         break;
@@ -625,7 +647,14 @@ function LaptopProfiles({
     <StandingAcceptanceForm
       profileName={open.name}
       draft={open.draft}
-      onDraft={(draft) => setStanding((old) => (old === null ? old : { ...old, draft }))}
+      onDraft={(draft) =>
+        setStanding((old) =>
+          old === null
+            ? old
+            : { ...old, draft, problems: withoutEdited(old.problems, old.draft, draft) },
+        )
+      }
+      problems={open.problems}
       refusal={open.refusal}
       busy={setting}
       waiting={rereading}

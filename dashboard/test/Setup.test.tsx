@@ -12,7 +12,7 @@ import {
 } from "@warden/contracts";
 import { useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_ANSWERING, TEAM_NOT_OPENED } from "../src/api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { ATTEMPT_KEY, WRITE_ATTEMPT_KEY } from "../src/github-setup.ts";
 import { goTo } from "../src/navigate.ts";
@@ -1839,6 +1839,95 @@ describe("SetupPage: landing on a section's anchor (#423, #464)", () => {
       expect(scrolled.mock.contexts[0]).toBe(
         screen.getByRole("heading", { level: 2, name: heading }),
       );
+      // A keyboard or screen-reader user starts where the page landed (#1330).
+      expect(screen.getByRole("heading", { level: 2, name: heading })).toHaveFocus();
+    },
+  );
+
+  /** Waits for every section that asks to answer, so Setup has landed if it's going to. */
+  async function allAnswered() {
+    await within(screen.getByRole("region", { name: "Catalogues" })).findByRole("listitem");
+    for (const answered of Object.values(ANSWERED_BY)) await answered();
+  }
+
+  /** Changes only the address's anchor, as editing it in the address bar does, and waits for its `hashchange`. */
+  async function changeAnchor(hash: string) {
+    await act(async () => {
+      const changed = new Promise((resolve) =>
+        window.addEventListener("hashchange", resolve, { once: true }),
+      );
+      location.hash = hash;
+      await changed;
+    });
+  }
+
+  it("gives every section's heading an id and tabIndex -1, so a landing on any of them can focus it (#1330)", async () => {
+    window.history.replaceState(null, "", "/setup");
+    renderSetup("admin");
+    await allAnswered();
+
+    const headings = [...document.querySelectorAll<HTMLElement>(".setup-section > h2")];
+    expect(headings.map((heading) => heading.textContent)).toEqual([
+      "GitHub",
+      "Grant write access",
+      "Repos",
+      "Catalogues",
+      "Agent hook",
+      "Laptop profiles",
+    ]);
+    for (const heading of headings) {
+      expect(heading.id).not.toBe("");
+      expect(heading).toHaveAttribute("tabindex", "-1");
+    }
+  });
+
+  it("moves focus to another section's heading when only the address's anchor changes to it (#1330)", async () => {
+    window.history.replaceState(null, "", "/setup#setup-write");
+    renderSetup("admin");
+    await allAnswered();
+    await vi.waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2, name: "Grant write access" })).toHaveFocus(),
+    );
+
+    await changeAnchor("#setup-repos");
+    expect(screen.getByRole("heading", { level: 2, name: "Repos" })).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(2);
+    expect(scrolled.mock.contexts[1]).toBe(
+      screen.getByRole("heading", { level: 2, name: "Repos" }),
+    );
+  });
+
+  it("leaves focus on the heading it landed on when the anchor changes to one Setup doesn't have, or to none (#1330)", async () => {
+    window.history.replaceState(null, "", "/setup#setup-write");
+    renderSetup("admin");
+    await allAnswered();
+    const write = screen.getByRole("heading", { level: 2, name: "Grant write access" });
+    await vi.waitFor(() => expect(write).toHaveFocus());
+
+    await changeAnchor("#nope");
+    expect(write).toHaveFocus();
+    await changeAnchor("");
+    expect(write).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an anchor Setup doesn't have", "/setup#nope"],
+    ["no anchor", "/setup"],
+  ])(
+    "opened at %s, leaves focus where it was once every section has answered (#1330)",
+    async (_case, address) => {
+      window.history.replaceState(null, "", address);
+      const late = deferred<Response>();
+      renderSetup("admin", { laptopProfiles: () => late.promise });
+      const install = await github().findByRole("link", { name: "Install the GitHub app" });
+      install.focus();
+      expect(install).toHaveFocus();
+
+      late.resolve(SETUP_ROUTES.laptopProfiles());
+      await allAnswered();
+      expect(install).toHaveFocus();
+      expect(scrolled).not.toHaveBeenCalled();
     },
   );
 });
@@ -2127,6 +2216,57 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(picker()).toHaveValue("details");
     expect(picker()).toBeEnabled();
     expect(block()).toEqual(hookBlock("details"));
+  });
+
+  // #1232: the hook has no typed field, so a 400's parts, field-shaped or not, are only its line, never its words.
+  it.each([
+    ["naming a field", 'privacy_tier: isn\'t "metadata", "details" or "content"'],
+    ["with no <path>: shape", "Something went wrong"],
+  ])(
+    "on a 400 for the tier %s, says Warden refused it, never in the server's words",
+    async (_case, words) => {
+      renderSetup("admin", { setPrivacyTier: () => json(400, { error: words }) });
+      await hook().findByText("No hook token yet.");
+
+      await userEvent.selectOptions(picker(), "content");
+
+      expect((await hook().findByRole("alert")).textContent).toBe(
+        "Warden refused this Privacy tier. Reload the page and try again.",
+      );
+      expect(hook().queryByText(words)).toBeNull();
+      expect(screen.queryByText(/privacy_tier/)).toBeNull();
+      expect(picker()).toHaveValue("details");
+    },
+  );
+
+  it.each([
+    ["issuing", { issueHookToken: () => json(429, {}, { "Retry-After": "30" }) }],
+    ["the tier", { setPrivacyTier: () => json(429, {}, { "Retry-After": "30" }) }],
+  ] as const)("on a 429 for %s, says when to try again", async (what, routes) => {
+    renderSetup("admin", routes);
+    await hook().findByText("No hook token yet.");
+
+    if (what === "issuing") {
+      await userEvent.click(hook().getByRole("button", { name: "Issue a hook token" }));
+    } else {
+      await userEvent.selectOptions(picker(), "metadata");
+    }
+
+    expect((await hook().findByRole("alert")).textContent).toBe(tryAgainIn(30));
+  });
+
+  it("on a 400 for issuing, says Warden refused it under Rotate, never in the server's words", async () => {
+    renderSetup("admin", {
+      issueHookToken: () => json(400, { error: "body: isn't a JSON object" }),
+    });
+
+    await userEvent.click(await hook().findByRole("button", { name: "Issue a hook token" }));
+
+    expect((await hook().findByRole("alert")).textContent).toBe(
+      "Warden refused to issue a hook token. Reload the page and try again.",
+    );
+    expect(screen.queryByText(/isn't a JSON object/)).toBeNull();
+    expect(hook().queryByText(ONCE)).toBeNull();
   });
 
   it("on a refused POST, shows no token and an alert, leaves the settings, and issues again on the next click", async () => {

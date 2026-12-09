@@ -135,10 +135,11 @@ describe("setStandingAcceptance", () => {
   });
 
   it.each([
+    // #1232: the form reads a 400 by field, so it's told apart from every other refusal.
     [
-      "a 400, in the server's words",
-      () => json(400, { error: "reviewAt: reviewAt must be at most a year from now" }),
-      { kind: "refused", words: "reviewAt: reviewAt must be at most a year from now" },
+      "a 400 as invalid, with the server's words",
+      () => json(400, { error: "reviewAt: is over a year from now" }),
+      { kind: "invalid", words: "reviewAt: is over a year from now" },
     ],
     ["a 403", () => json(403, { error: "Only an Admin can do this" }), { kind: "forbidden" }],
     [
