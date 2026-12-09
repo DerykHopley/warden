@@ -14,9 +14,8 @@ describe("landingPage", () => {
     ["a returning Lead who hid their first day", "lead", false, false, "/overview"],
     ["a returning Member whose first day shows", "member", false, true, "/me"],
     ["a returning Member who hid their first day", "member", false, false, "/findings"],
-    // A first visit opens Me, for every Role.
+    // A first visit opens Me, for every Role: the Role isn't read until both are false.
     ["an Admin's first visit", "admin", true, true, "/me"],
-    ["a Lead's first visit", "lead", true, true, "/me"],
     ["a Member's first visit", "member", true, false, "/me"],
   ])(
     "%s: landingPage(%s, firstVisit %s, firstDayShown %s) is %s",

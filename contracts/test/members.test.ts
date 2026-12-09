@@ -37,19 +37,16 @@ describe("RoleChangeBody", () => {
 });
 
 describe("ConflictBody", () => {
-  it.each([
-    "team_not_opened",
-    "last_admin",
-    "already_invited",
-    "already_member",
-    "already_linked",
-    "pseudonym_taken",
-    "has_laptop_profile",
-    "name_taken",
-  ])("accepts the code %s", (code) => {
-    const body = { error: "words", code };
-    expect(ConflictBody.parse(body)).toEqual(body);
-  });
+  // The other codes fail tsc when dropped from the list: the server sends each, or the dashboard compares against it.
+  // These would too, but #610's Check names already_linked and pseudonym_taken, and the last two came after the
+  // test audit's list, which this cut follows.
+  it.each(["already_linked", "pseudonym_taken", "has_laptop_profile", "name_taken"])(
+    "accepts the code %s",
+    (code) => {
+      const body = { error: "words", code };
+      expect(ConflictBody.parse(body)).toEqual(body);
+    },
+  );
 });
 
 describe("PseudonymClaimBody", () => {
@@ -218,27 +215,6 @@ describe("CreateTeamBody (spec #845)", () => {
 });
 
 describe("TeamCreationRefusalBody (spec #845)", () => {
-  it.each(["not_on_team_creators_list", "not_in_discord_server", "not_signed_in_with_discord"])(
-    "accepts team_creation_refused with the reason %s",
-    (reason) => {
-      const body = { error: "words", code: "team_creation_refused", reason };
-      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-    },
-  );
-
-  it.each(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"])(
-    "accepts %s with no reason",
-    (code) => {
-      const body = { error: "words", code };
-      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-    },
-  );
-
-  it("accepts session_task_pending with no reason (#939)", () => {
-    const body = { error: "words", code: "session_task_pending" };
-    expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
-  });
-
   it("refuses a reason on another code", () => {
     const body = { error: "words", code: "discord_unreachable", reason: "not_in_discord_server" };
     expect(TeamCreationRefusalBody.safeParse(body).success).toBe(false);

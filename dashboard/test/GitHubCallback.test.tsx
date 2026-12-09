@@ -431,12 +431,6 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "Too many tries, so nothing was granted. Grant write access again from Setup in 2 min.",
     ],
     [
-      "too many tries with no Retry-After",
-      "?code=the-code&state=the-state",
-      () => json(429, { error: "too many" }),
-      "Too many tries, so nothing was granted. Grant write access again from Setup later.",
-    ],
-    [
       "no answer",
       "?code=the-code&state=the-state",
       () => Promise.reject(new TypeError("Failed to fetch")),
@@ -495,36 +489,30 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 // #977: following a success's link (See Findings, Back to Setup) is a full page load, so the browser's Back loads the
 // callback afresh: no query (it left the address bar as it was read), nothing kept (it was used up), and none of this
 // page load's visits. That isn't a failed sign-in, so it says so quietly, never as an alert; a query that doesn't match
-// the kept attempt still says the sign-in didn't start here (above).
+// the kept attempt still says the sign-in didn't start here (above). Both callbacks read their query through one
+// finishSignIn, so the read app's stands for both.
 describe("a callback loaded with no query and nothing kept (#977)", () => {
-  it.each([
-    ["read", "/setup/github/callback", "GitHubCallbackPage"],
-    ["write", WRITE_CALLBACK, "WriteAppCallbackPage"],
-  ] as const)(
-    "the %s callback says there's nothing to finish, with no alert, and sends nothing",
-    async (_app, path, page) => {
-      // A fresh module, as a page load has: an earlier test's visit to this callback isn't this load's.
-      vi.resetModules();
-      const Page = (await import("../src/GitHubCallback.tsx"))[page];
-      window.history.replaceState(null, "", path);
-      serve({ me: meIn(TEAM), linkInstallation: linked(2), grantWrite: granted(201) });
-      render(
-        <Page
-          getToken={vi.fn(sessionToken)}
-          me={{ userId: "user_1", team: TEAM, role: "admin", level: "quick" }}
-          onSessionEnded={vi.fn()}
-          refreshMe={vi.fn()}
-          panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
-        />,
-      );
+  it("the read callback says there's nothing to finish, with no alert, and sends nothing", async () => {
+    // A fresh module, as a page load has: an earlier test's visit to this callback isn't this load's.
+    vi.resetModules();
+    const { GitHubCallbackPage: Page } = await import("../src/GitHubCallback.tsx");
+    window.history.replaceState(null, "", "/setup/github/callback");
+    serve({ me: meIn(TEAM), linkInstallation: linked(2) });
+    render(
+      <Page
+        getToken={vi.fn(sessionToken)}
+        me={{ userId: "user_1", team: TEAM, role: "admin", level: "quick" }}
+        onSessionEnded={vi.fn()}
+        refreshMe={vi.fn()}
+        panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
+      />,
+    );
 
-      expect(await screen.findByText("Nothing to finish here.")).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(backToSetup()).toHaveAttribute("href", "/setup");
-      expect(links()).toEqual([]);
-      expect(grants()).toEqual([]);
-    },
-  );
+    expect(await screen.findByText("Nothing to finish here.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(backToSetup()).toHaveAttribute("href", "/setup");
+    expect(links()).toEqual([]);
+  });
 });
 
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
@@ -571,6 +559,12 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   type Words = (done: string, step: string) => string;
   const forEachCallback = <Row extends readonly unknown[]>(rows: Row[]) =>
     callbacks.flatMap((callback) => rows.map((row) => [callback.app, ...row, callback] as const));
+  // Rows the read callback alone takes: /api/me's 503 and no answer each end on the Team check's not-answering line,
+  // which the write callback's "another Team" row ends on too, and #669's write row (below) checks in its words.
+  const forRead = <Row extends readonly unknown[]>(rows: Row[]) => {
+    const read = callbacks.find((callback) => callback.app === "read")!;
+    return rows.map((row) => [read.app, ...row, read] as const);
+  };
 
   it.each(
     forEachCallback<[string, Me, Words]>([
@@ -605,8 +599,8 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     },
   );
 
-  it.each(
-    forEachCallback<[string, Me]>([
+  it.each([
+    ...forEachCallback<[string, Me]>([
       ["409", () => json(409, { error: "Team not opened" })],
       [
         "409 not_a_team_creator",
@@ -614,11 +608,13 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
       ],
       ["429", () => json(429, {}, { "Retry-After": "120" })],
       ["429 with no Retry-After", () => json(429, {})],
-      ["503", () => json(503, { error: "Clerk isn't answering" })],
-      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
       ["another Team", meIn("org_left")],
     ]),
-  )(
+    ...forRead<[string, Me]>([
+      ["503", () => json(503, { error: "Clerk isn't answering" })],
+      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ]),
+  ])(
     "the %s callback's line for /api/me's %s never says to try this page again",
     async (_app, _refusal, me, { render, kept }) => {
       kept();

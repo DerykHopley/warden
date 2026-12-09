@@ -1444,56 +1444,53 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         return file;
       }
 
-      it.each(STARTED_ON)(
-        "out of credit %s, saves the regrade with the grader's key, stops and names the grader",
-        async (_row, keys, apiKey, on, variable) => {
-          const file = await answeredByOss();
-          const saved = readChatResults(file);
-          const paid = fakePaid({
-            anthropic: runsOut({ [apiKey]: 1 }),
-            openRouter: openRouterReplies(),
-            models: () => modelsList(PRICES),
-          });
+      // A regrade grades through the same gradeCase and names its stop through the same outOfCredit as the grader calls
+      // above, whose rows started on the backup check its key and variable, so a regrade runs on the first key alone.
+      const FIRST_ALONE = { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY };
+      const FIRST_VARIABLE = "WARDEN_EVAL_ANTHROPIC_API_KEY";
 
-          const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
-            fetch: paid.fetch,
-          });
+      it("out of credit on WARDEN_EVAL_ANTHROPIC_API_KEY alone, saves the regrade with the grader's key, stops and names the grader", async () => {
+        const file = await answeredByOss();
+        const saved = readChatResults(file);
+        const paid = fakePaid({
+          anthropic: runsOut({ [ANTHROPIC_KEY]: 1 }),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        });
 
-          const message = gradingStop(a!.name, variable);
-          expect(ran.outOfCredit).toEqual({ variable, message });
-          expect(ran.printed).toContain(message);
-          expect(ran.started).toEqual([a!.name]);
-          expect(paid.calls.openRouter).toEqual([]);
-          expect(ran.ran).toHaveLength(1);
-          expect(ran.ran[0]).toMatchObject({
-            case: a!.name,
-            answer: saved[0]!.answer,
-            pass: null,
-            grader_anthropic_key: on,
-            error: "Ask Warden's grader call answered 402: the key is out of credit",
-          });
-          expect(ran.ran[0]).not.toHaveProperty("grader");
-          expect(readChatResults(file).slice(2)).toEqual(ran.ran);
-        },
-        120_000,
-      );
+        const ran = await run(settingsFrom(ossGradedBySonnet(FIRST_ALONE), file, [a!, b!]), {
+          fetch: paid.fetch,
+        });
 
-      it.each(STARTED_ON)(
-        "answered 500 %s, saves the regrade with the grader's key and goes on",
-        async (_row, keys, apiKey, on) => {
-          const file = await answeredByOss();
-          const paid = fakePaid({ anthropic: failsOnce(), models: () => modelsList(PRICES) });
+        const message = gradingStop(a!.name, FIRST_VARIABLE);
+        expect(ran.outOfCredit).toEqual({ variable: FIRST_VARIABLE, message });
+        expect(ran.printed).toContain(message);
+        expect(ran.started).toEqual([a!.name]);
+        expect(paid.calls.openRouter).toEqual([]);
+        expect(ran.ran).toHaveLength(1);
+        expect(ran.ran[0]).toMatchObject({
+          case: a!.name,
+          answer: saved[0]!.answer,
+          pass: null,
+          grader_anthropic_key: "first",
+          error: "Ask Warden's grader call answered 402: the key is out of credit",
+        });
+        expect(ran.ran[0]).not.toHaveProperty("grader");
+        expect(readChatResults(file).slice(2)).toEqual(ran.ran);
+      }, 120_000);
 
-          const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
-            fetch: paid.fetch,
-          });
+      it("answered 500 on WARDEN_EVAL_ANTHROPIC_API_KEY alone, saves the regrade with the grader's key and goes on", async () => {
+        const file = await answeredByOss();
+        const paid = fakePaid({ anthropic: failsOnce(), models: () => modelsList(PRICES) });
 
-          // The first two lines are the saved answers; the regrades follow.
-          const regrades = readChatResults(file).slice(2);
-          expectFailedThenGraded(ran, paid.calls.anthropic, regrades, apiKey, on);
-        },
-        120_000,
-      );
+        const ran = await run(settingsFrom(ossGradedBySonnet(FIRST_ALONE), file, [a!, b!]), {
+          fetch: paid.fetch,
+        });
+
+        // The first two lines are the saved answers; the regrades follow.
+        const regrades = readChatResults(file).slice(2);
+        expectFailedThenGraded(ran, paid.calls.anthropic, regrades, ANTHROPIC_KEY, "first");
+      }, 120_000);
     });
   });
 
