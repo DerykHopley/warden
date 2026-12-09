@@ -6,6 +6,7 @@
 //
 // Every page, opened directly at one width per layout mode (#1412), scrolls nothing sideways: Products in Cedar (its
 // Products stay out of Acme's Findings counts), Setup as Ada, the rest as Grace in Acme.
+import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { cedarCveFinding, openCveCard } from "./cedar-cve.ts";
@@ -18,6 +19,8 @@ import {
   expect,
   GRACE,
   HEDY,
+  IRENE,
+  IVY,
   KATHERINE,
   signInEachTest,
   SIGNS_IN_ITSELF,
@@ -364,6 +367,149 @@ test("at 1100px with the panel pinned 680px wide, nothing scrolls sideways and t
   expect(new Set(boxes.map((b) => b.top)).size).toBe(5);
   expect(await visibleColumns(page)).toEqual(["Severity", "Finding", "Status"]);
 });
+
+// People and Me at 1100px with the panel 680px wide (#1492): the column is 140px floating (1100px less the 248px
+// sidebar, the panel and its two 16px insets) or 172px pinned, a phone's. People's tables, and the invitations and
+// Devices tables that share their `.people` look, fit it: nothing inside the page runs under the panel. From 640px of
+// column (1024px, panel closed) People's table keeps its 16px padding and its Joined column.
+
+/** Every element inside `main.page` whose right edge is past the Ask Warden panel's left edge, and the sideways scroll. */
+async function expectNothingUnderThePanel(page: Page) {
+  const panelLeft = await page
+    .locator(".ask-warden")
+    .evaluate((panel) => panel.getBoundingClientRect().left);
+  const underThePanel = await page
+    .locator("main.page *")
+    .evaluateAll(
+      (all, left) =>
+        all
+          .filter((el) => el.getBoundingClientRect().right > left + 0.5)
+          .map((el) => el.outerHTML.slice(0, 80)),
+      panelLeft,
+    );
+  expect(underThePanel).toEqual([]);
+  await expectNoSidewaysScroll(page);
+}
+
+/** Opens `path` at 1100px with the panel stored 680px wide: pinned, or closed and then opened floating from its button. */
+async function openBesideTheWidePanel(
+  page: Page,
+  path: string,
+  state: "floating" | "pinned",
+  loaded: (page: Page) => Locator,
+) {
+  await page.addInitScript(
+    (stored) => localStorage.setItem("warden.askWardenPanel", stored),
+    JSON.stringify({ mode: state === "pinned" ? "pinned" : "closed", width: 680 }),
+  );
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(path);
+  await expect(loaded(page)).toBeVisible();
+  // An Admin's Devices and invitations are read after the people: wait for every read, so their tables are measured.
+  await page.waitForLoadState("networkidle");
+  if (state === "pinned") {
+    await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
+  } else {
+    await openFloating(page);
+  }
+}
+
+const BESIDE_THE_WIDE_PANEL: {
+  who: string;
+  path: string;
+  person: Person;
+  loaded: (page: Page) => Locator;
+}[] = [
+  // An Admin's People: a Role picker in each row but the only Admin's.
+  {
+    who: "an Admin",
+    path: "/people",
+    person: ADA,
+    loaded: (page) => page.locator(".people .role-picker").first(),
+  },
+  // A Member's People: the Role word in each row.
+  {
+    who: "a Member",
+    path: "/people",
+    person: GRACE,
+    loaded: (page) => page.locator(".people tbody tr").first(),
+  },
+  {
+    who: "a Member",
+    path: "/me",
+    person: GRACE,
+    loaded: (page) => page.getByRole("region", { name: "Your sessions" }),
+  },
+];
+
+for (const { who, path, person, loaded } of BESIDE_THE_WIDE_PANEL) {
+  for (const state of ["floating", "pinned"] as const) {
+    test(
+      `${path} as ${who} at 1100px with the panel ${state} 680px wide: nothing runs under the panel`,
+      SIGNS_IN_ITSELF,
+      async ({ page, signIn }) => {
+        await signIn(person, ACME);
+        await openBesideTheWidePanel(page, path, state, loaded);
+        await expectNothingUnderThePanel(page);
+      },
+    );
+  }
+}
+
+test(
+  "/people at 1024px keeps its table's 16px padding and Joined column; opening the 680px panel floating at 1100px narrows them",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await page.addInitScript(() =>
+      localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 680 })),
+    );
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/people");
+    const table = page.getByRole("table", { name: "The Team's people" });
+    await expect(table.locator(".role-picker").first()).toBeVisible();
+    const paddingLeft = () =>
+      table
+        .locator("td")
+        .first()
+        .evaluate((td) => getComputedStyle(td).paddingLeft);
+    expect(await paddingLeft()).toBe("16px");
+    await expect(table.getByRole("columnheader", { name: "Joined" })).toBeVisible();
+
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await openFloating(page);
+    expect(await paddingLeft()).toBe("10px");
+    await expect(table.getByRole("columnheader", { name: "Joined" })).toBeHidden();
+  },
+);
+
+test(
+  "/people as an Admin with an invitation not accepted yet, at 1100px with the panel floating 680px wide: nothing in the invitations runs under the panel",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(IRENE, IVY);
+    // A new address each run, so the row found is this test's: Ivy's Clerk fake keeps it, as invitation.spec.ts's does.
+    const address = `pending-layout-${randomUUID().slice(0, 8)}@ivy.test`;
+    await openBesideTheWidePanel(page, "/people", "floating", (page) =>
+      page.getByRole("form", { name: "Invite someone" }),
+    );
+    // Sent with the panel open: the form fits the 140px column too.
+    const form = page.getByRole("form", { name: "Invite someone" });
+    await form.getByRole("textbox", { name: "Email address" }).fill(address);
+    await form.getByRole("combobox", { name: "Role" }).selectOption({ label: "Lead" });
+    await form.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
+    const pending = page.getByRole("table", { name: "Invited, not joined yet" });
+    await expect(pending.getByRole("row", { name: new RegExp(address) })).toBeVisible();
+    await expect(
+      pending.getByRole("button", { name: `Revoke the invitation to ${address}` }),
+    ).toBeVisible();
+
+    await expectNothingUnderThePanel(page);
+  },
+);
 
 test("at 390px, a title holding a 60-character word with no break in it still doesn't scroll sideways", async ({
   page,
