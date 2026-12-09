@@ -236,6 +236,28 @@ for (const width of [390, 1024, 1600]) {
   });
 }
 
+// #1476: the 44px targets below What Warden checked's big figures and the Start here cards (the filter tabs, and the
+// table's Finding and Asset links) measure 44px as `boundingBox()` reads them. At 1100 and 1280px Firefox read the tabs
+// as 43.99993896px: the figures' and the Severity pill's fractional lines put them at a fractional y.
+for (const width of [1100, 1280]) {
+  test(`at ${width}px, Findings' filter tabs and the table's links are 44px targets (#1476)`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(GRACE);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/findings");
+    await expect(bodyRows(page)).toHaveCount(7);
+    await page.evaluate(() => document.fonts.ready);
+
+    const tabs = await page.locator(".filter-tab").all();
+    expect(tabs.length).toBeGreaterThan(0);
+    await expectTargets(tabs);
+    const table = page.getByRole("table", { name: "All Findings" });
+    await expectTargets(await table.locator(".finding-link, .asset-link").all());
+  });
+}
+
 // #1469: from 640px of the page's column the Scan's line and its button share one row, the line wrapping its own words
 // to make room; under 640px (390px) the button sits under the line. Windows under 900px have no sidebar, so the
 // column is the window; from 900px the sidebar takes its share, so a 910px window's column is just past 640px.
