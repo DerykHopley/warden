@@ -1738,10 +1738,12 @@ html {
   color: var(--fg);
 }
 
+/* Under 640px of column the line and its button stack, the button at the block's left edge, whichever label it wears
+   and however short the line (#1472): a wrap on fit moved the shorter "Hide the Rules" up beside the line on a click. */
 .checked-line {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px 16px;
   padding-top: 12px;
@@ -1757,10 +1759,11 @@ html {
 
 /* From 640px of column the line and its button always share a row (#1469): the button keeps its width and one line of
    words at the row's right, and the line wraps its own words to make room, rather than the row wrapping the button
-   under it. Under 640px the button still wraps under the line. */
+   under it. */
 @container app-column (min-width: 640px) {
   .checked-line {
-    flex-wrap: nowrap;
+    flex-direction: row;
+    align-items: center;
   }
 
   .checked-line p {
