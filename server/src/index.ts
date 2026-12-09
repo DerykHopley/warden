@@ -1,6 +1,5 @@
 // Starts Warden's server: configuration checked first, then the pool, the app and the listener on PORT.
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { createClerkClient } from "@clerk/backend";
 import { serve } from "@hono/node-server";
 import { createApp, type AppDeps } from "./app.ts";
@@ -12,6 +11,7 @@ import {
 } from "./clerk-organizations.ts";
 import { clerkSessionTasks } from "./clerk-sessions.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { dashboardDirFor } from "./dashboard-dir.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
 import { createDiscordCheck } from "./discord-check.ts";
 import { discordServers } from "./discord.ts";
@@ -83,10 +83,7 @@ try {
   process.exit(1);
 }
 
-// The built dashboard: `dashboard/dist` unless WARDEN_DASHBOARD_DIR names another build (the browser tests' own).
-const dashboardDir =
-  process.env.WARDEN_DASHBOARD_DIR ||
-  fileURLToPath(new URL("../../dashboard/dist", import.meta.url));
+const dashboardDir = dashboardDirFor(process.env);
 // Every new connection checks the role first; one that can get around row-level security stops the server before
 // anything is answered from it.
 const pool = createPool(logger, {
