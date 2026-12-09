@@ -457,12 +457,16 @@ test("at 1024px, a Start here card, the Ask Warden button and the floating panel
     .first()
     .evaluate((element) => {
       const style = getComputedStyle(element);
-      return { family: style.fontFamily, transform: style.textTransform, size: style.fontSize };
+      return {
+        family: style.fontFamily,
+        transform: style.textTransform,
+        size: parseFloat(style.fontSize),
+      };
     });
   expect(header.family).toMatch(/^"?Source Serif 4"?,/);
   expect(header.transform).toBe("uppercase");
-  // 0.72rem of the root's 16px.
-  expect(header.size).toBe("11.52px");
+  // 0.72rem of the root's 16px; Firefox rounds 11.52px to 11.5167px.
+  expect(header.size).toBeCloseTo(11.52, 1);
 });
 
 /** Each token's value as the page computes it: a colour token as `rgb(…)`, a font token as its family list. */
