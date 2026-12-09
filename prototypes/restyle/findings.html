@@ -45,13 +45,30 @@
             <h1 class="summary-line">7 open Findings, 2 Critical</h1>
             <section class="card what-checked" aria-labelledby="what-checked">
               <h2 id="what-checked">What Warden checked</h2>
-              <p>
-                Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 0 passed, 3 found
-                something.
-              </p>
-              <button type="button" class="secondary" aria-expanded="false">
-                Show the Rules by topic
-              </button>
+              <dl class="wc-totals">
+                <div>
+                  <dt>Repos</dt>
+                  <dd>1</dd>
+                </div>
+                <div>
+                  <dt>Rules</dt>
+                  <dd>3</dd>
+                </div>
+                <div>
+                  <dt>Passed</dt>
+                  <dd>0</dd>
+                </div>
+                <div>
+                  <dt>Found something</dt>
+                  <dd>3</dd>
+                </div>
+              </dl>
+              <div class="wc-line">
+                <p>Last Scan: 1 Repo, 3 Rules in secrets and agent permissions.</p>
+                <button type="button" class="secondary" aria-expanded="false">
+                  Show the Rules by topic
+                </button>
+              </div>
             </section>
             <section class="start-here" aria-labelledby="start-here">
               <h2 id="start-here">Start here</h2>

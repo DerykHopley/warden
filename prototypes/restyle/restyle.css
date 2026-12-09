@@ -982,3 +982,102 @@ h1,
 :root[data-look="home"] .landing-button.primary {
   color: var(--accent-fg);
 }
+
+/* ---------- The home look leads (owner, 2026-12-09) ---------- */
+/* The brand mark is the landing page's shield, in ink. */
+.brand::before {
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+:root[data-look="home"] .brand {
+  font-weight: 600;
+}
+
+/* What Warden checked as the landing page's totals: an open box of ruled cells, a small monospace name over a big
+   serif figure, and the Scan's line under it. The cells are new markup (wc-totals): today the counts sit in a sentence. */
+.what-checked.card {
+  max-width: none;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.what-checked h2 {
+  margin: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-look="home"] .what-checked h2 {
+  font-size: 1.25rem;
+}
+.wc-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+.wc-totals > div {
+  padding: 22px 16px;
+  text-align: center;
+  border-left: 1px solid var(--line);
+}
+.wc-totals > div:nth-child(odd) {
+  border-left: 0;
+}
+.wc-totals > div:nth-child(n + 3) {
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 640px) {
+  .wc-totals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .wc-totals > div:nth-child(odd) {
+    border-left: 1px solid var(--line);
+  }
+  .wc-totals > div:first-child {
+    border-left: 0;
+  }
+  .wc-totals > div:nth-child(n + 3) {
+    border-top: 0;
+  }
+}
+.wc-totals dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.wc-totals dd {
+  margin: 6px 0 0;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  font-size: 2.4rem;
+  line-height: 1.1;
+}
+.wc-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.what-checked .wc-line p {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+/* Start here's chosen card: the same thin outline as the Finding's detail card, not a thick glow. */
+:root[data-palette="warm"] .start-here .finding-card[aria-current="true"],
+.start-here .finding-card[aria-current="true"] {
+  border: 1px solid var(--focus-line);
+  box-shadow: 0 0 0 3px var(--focus-bg);
+}

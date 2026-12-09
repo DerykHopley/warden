@@ -23,7 +23,7 @@
   let theme = read("theme", "auto");
   let display = read("display", "grotesk");
   let palette = read("palette", "warm");
-  let look = read("look", "app");
+  let look = read("look", "home");
   const onHome = location.pathname.endsWith("home.html");
   const apply = () => {
     document.getElementById("restyle").disabled = style === "old";
