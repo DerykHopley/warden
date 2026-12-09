@@ -340,3 +340,157 @@ button.secondary.ask-warden-button {
   background: transparent;
   border-top: 0;
 }
+
+/* ---------- Left navigation (owner, 2026-12-09) ----------
+   From 900px wide the header becomes a fixed sidebar: the mark and name, the Team as a profile block, "Pages" with
+   an icon per link, then the Team switcher, the person and Sign out at the foot. Phones keep the top bar. Same
+   markup as today: only CSS moves it. */
+@media (min-width: 900px) {
+  :root {
+    --side-w: 248px;
+  }
+  .app-frame {
+    --header-height: 0px !important;
+  }
+  .app-column {
+    padding-left: var(--side-w);
+  }
+  .app-header {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--side-w);
+    z-index: 30;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+  }
+  .app-header-inner {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+    height: 100%;
+    max-width: none;
+    padding: 22px 16px 16px;
+  }
+  .brand {
+    padding: 0 6px 18px;
+  }
+  /* The Team as the reference's profile block: a hairline box under the name. */
+  .team {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    margin-bottom: 18px;
+  }
+  .header-end {
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    margin-left: 0;
+    gap: 6px;
+  }
+  .page-links {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .page-links::before {
+    content: "Pages";
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 500;
+    padding: 0 10px 8px;
+  }
+  .page-links a {
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 40px;
+    padding: 0 10px;
+    position: relative;
+  }
+  .page-links a[aria-current="page"] {
+    box-shadow: none;
+    background: var(--chip);
+  }
+  /* The reference's blue bar at the sidebar's edge, beside the current page. */
+  .page-links a[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    right: -17px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .page-links a::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    flex: none;
+    background: currentColor;
+    -webkit-mask: var(--ico) center / contain no-repeat;
+    mask: var(--ico) center / contain no-repeat;
+  }
+  .page-links a[href^="findings"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z'/%3E%3Cpath d='M12 8v5M12 16h.01'/%3E%3C/svg%3E");
+  }
+  .page-links a[href^="overview"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7v9H4z'/%3E%3Cpath d='M10 20v-5h4v5'/%3E%3C/svg%3E");
+  }
+  .page-links a[href^="products"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 4.5v9L12 21l-8-4.5v-9z'/%3E%3Cpath d='M4 7.5l8 4.5 8-4.5M12 12v9'/%3E%3C/svg%3E");
+  }
+  .page-links a[href^="people"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M2.5 20c.6-3.5 3.2-5.5 6.5-5.5s5.9 2 6.5 5.5'/%3E%3Cpath d='M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2'/%3E%3C/svg%3E");
+  }
+  .page-links a[href^="setup"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M12 2.5v3M12 18.5v3M4.2 6.5l2.6 1.5M17.2 16l2.6 1.5M4.2 17.5l2.6-1.5M17.2 8l2.6-1.5'/%3E%3C/svg%3E");
+  }
+  .page-links a[href^="me"] {
+    --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6.5 8-6.5s7.2 2.5 8 6.5'/%3E%3C/svg%3E");
+  }
+  /* The Team switcher under a "Teams" label, then the person and Sign out at the foot. */
+  .switcher {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    margin-top: 18px;
+  }
+  .switcher::before {
+    content: "Teams";
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 500;
+    padding: 0 10px 8px;
+  }
+  .switcher > span {
+    padding: 0 10px;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    font-weight: 600;
+  }
+  .new-team {
+    justify-content: flex-start;
+    min-height: 40px;
+    padding: 0 10px;
+    color: var(--muted);
+  }
+  .person {
+    margin-top: auto;
+    padding: 14px 10px 4px;
+    border-top: 1px solid var(--line);
+    font-size: 0.9rem;
+  }
+  .header-end > button {
+    width: 100%;
+  }
+}

@@ -33,7 +33,7 @@
   bar.className = "proto-switch";
   // Styled inline, so it looks the same with either stylesheet.
   bar.style.cssText =
-    "position:fixed;left:12px;bottom:14px;z-index:99;display:flex;gap:4px;padding:5px;border-radius:999px;background:#111;box-shadow:0 4px 16px rgba(0,0,0,.25);font:13px system-ui,sans-serif";
+    "position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:99;display:flex;gap:4px;padding:5px;border-radius:999px;background:#111;box-shadow:0 4px 16px rgba(0,0,0,.25);font:13px system-ui,sans-serif";
   const btnCss =
     "min-height:32px;padding:0 14px;border-radius:999px;border:0;background:#2a2a2a;color:#fff;cursor:pointer;font:inherit";
   bar.setAttribute("role", "toolbar");
