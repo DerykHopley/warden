@@ -236,6 +236,7 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Use a Laptop profile on 
   const stripTop = await windowBottomEdge(page);
   const midway = ((await stepInside(item)).link.bottom + (await ringBox(item, grow)).bottom) / 2;
   await blurAndScrollBy(page, midway - stripTop);
+  // Preconditions, true by the scroll above, not the test's proof: they guard the setup if the layout moves.
   expect((await stepInside(item)).link.bottom, "the link, above the strip").toBeLessThan(stripTop);
   expect((await ringBox(item, grow)).bottom, "the ring, reaching under the strip").toBeGreaterThan(
     stripTop,
@@ -286,13 +287,23 @@ test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Use a
   // that line's box (its padding included), over "(optional)", follows the link.
   const { lines, linkLines, optional } = await stepInside(item);
   expect(lines).toBeGreaterThan(1);
-  const box = linkLines.find((line) => line.top < optional.top && line.bottom > optional.top);
-  expect(box, "a line of the link above (optional)").toBeDefined();
-  expect(optional.top, "(optional), inside the link's padding").toBeLessThan(box!.bottom - 2);
-  const left = Math.max(box!.left, optional.left);
-  const right = Math.min(box!.right, optional.right);
+  // The line whose bottom padding, 2px above its bottom, reaches over "(optional)"'s top: where the click lands.
+  const above = linkLines.find((line) => line.top < optional.top && line.bottom - 2 > optional.top);
+  if (!above) throw new Error("no line of the link has (optional) inside its bottom padding");
+  const left = Math.max(above.left, optional.left);
+  const right = Math.min(above.right, optional.right);
   expect(right).toBeGreaterThan(left);
-  await page.mouse.click((left + right) / 2, box!.bottom - 2);
+  await page.mouse.click((left + right) / 2, above.bottom - 2);
+  await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
+
+  // #1264's own case: a click 2px above the bottom of the link's last line's box, in its bottom padding, follows the
+  // link too. With this font nothing sits under the last line, so the click above is the one that fails without the
+  // link's positioning; this one keeps the last line's padding a target, as docs/design.md's Your modules row says.
+  await page.goto("/me");
+  await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+  const last = (await stepInside(item)).linkLines.at(-1);
+  if (!last) throw new Error("the link has no line boxes");
+  await page.mouse.click((last.left + last.right) / 2, last.bottom - 2);
   await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
 });
 
