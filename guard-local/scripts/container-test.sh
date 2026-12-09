@@ -3,7 +3,8 @@
 # (guard-local/tests/container/), starts it with --systemd=always, and runs the in-container script there, as root
 # for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services. First, it
 # downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test (from the cache
-# folder GUARD_LOCAL_LAST_RELEASE_CACHE names, when it's set and the archive is there, as in CI, #1352).
+# folder GUARD_LOCAL_LAST_RELEASE_CACHE names, when it's set and the archive is there, as in CI, #1352; a cached
+# archive that fails its check falls back to a download, with a warning naming the cache entry, #1368).
 #   guard-local/scripts/container-test.sh
 # Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
 # test container runs is staged in a temporary folder, removed when it ends.
@@ -86,14 +87,15 @@ trap cleanup EXIT
 # cache step restores, keyed on the tag and hash, #1352), an archive found there is used instead of a download, and
 # checked against the pin just the same; with none there, the downloaded archive is copied in once it has passed the
 # check, for the cache step to save. So the release page counts CI only on a cache miss. Unset, it's downloaded.
+# A cached archive that fails the check falls back to a download, checked the same way (#1368): a cache key is never
+# overwritten, so failing on it would fail every later run. Once the download passes, a GitHub Actions warning names
+# the entry to delete: its key, from GUARD_LOCAL_LAST_RELEASE_CACHE_KEY (CI sets it from the restore step), or the
+# cache folder when that's unset. The good archive isn't copied into the cache, as CI saves none after a hit.
 mkdir "$stage/last-release"
 last_archive=$stage/last-release/guard-local-$target.tar.gz
 last_release_cache=${GUARD_LOCAL_LAST_RELEASE_CACHE:-}
-if [[ -n $last_release_cache && -f $last_release_cache/${last_archive##*/} ]]; then
-  echo "--- the last release, $last_release_tag, from the cache ($last_release_cache)"
-  cp -- "$last_release_cache/${last_archive##*/}" "$last_archive"
-  cached=1
-else
+last_release_cache_key=${GUARD_LOCAL_LAST_RELEASE_CACHE_KEY:-}
+download_last_release() {
   echo "--- downloading the last release, $last_release_tag"
   if ! said=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$last_archive" "$last_release_url" 2>&1)
   then
@@ -101,7 +103,22 @@ else
       "(curl: ${said:-no reason given}), so there's no upgrade to test." >&2
     exit 1
   fi
-  cached=
+}
+cached=
+bad_cached_sha256= # the hash of a cached archive that failed the check, once a download replaced it
+if [[ -n $last_release_cache && -f $last_release_cache/${last_archive##*/} ]]; then
+  echo "--- the last release, $last_release_tag, from the cache ($last_release_cache)"
+  cp -- "$last_release_cache/${last_archive##*/}" "$last_archive"
+  got=$(sha256sum "$last_archive" | cut -d' ' -f1)
+  if [[ $got == "$last_release_sha256" ]]; then
+    cached=1
+  else
+    echo "--- the cached archive has SHA-256 $got, not the pinned $last_release_sha256, so it's downloaded instead"
+    bad_cached_sha256=$got
+    download_last_release
+  fi
+else
+  download_last_release
 fi
 got=$(sha256sum "$last_archive" | cut -d' ' -f1)
 if [[ $got != "$last_release_sha256" ]]; then
@@ -110,7 +127,17 @@ if [[ $got != "$last_release_sha256" ]]; then
   exit 1
 fi
 echo "--- the last release's archive matches the pinned SHA-256, $last_release_sha256"
-if [[ -n $last_release_cache && -z $cached ]]; then
+if [[ -n $bad_cached_sha256 ]]; then
+  bad_cache_said="container-test.sh: the cached last release archive ($last_release_tag) had SHA-256"
+  bad_cache_said+=" $bad_cached_sha256, not the pinned one, so this run used a checked download instead."
+  if [[ -n $last_release_cache_key ]]; then
+    echo "::warning::$bad_cache_said Delete the bad cache entry: gh cache delete $last_release_cache_key"
+  else
+    echo "::warning::$bad_cache_said Delete the bad archive in the cache folder:" \
+      "rm $last_release_cache/${last_archive##*/}"
+  fi
+fi
+if [[ -n $last_release_cache && -z $cached && -z $bad_cached_sha256 ]]; then
   mkdir -p -- "$last_release_cache"
   cp -- "$last_archive" "$last_release_cache/"
   echo "--- saved the last release's archive to the cache ($last_release_cache)"

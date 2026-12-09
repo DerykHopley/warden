@@ -10,8 +10,10 @@
 #     and a failed download, or bytes that aren't the pinned SHA-256, stop the run before any build or podman call;
 #   - nothing in the environment replaces the pinned SHA-256 (the runs that pass use a copy pinned to the fake bytes);
 #   - with GUARD_LOCAL_LAST_RELEASE_CACHE set (CI's cache folder, #1352), a cached archive is used with no download,
-#     a miss downloads and copies the checked archive in, and a cached archive with the wrong SHA-256 fails the run
-#     with the same message as a bad download.
+#     a miss downloads and copies the checked archive in, and a cached archive with the wrong SHA-256 falls back to a
+#     download (#1368): a right one goes on with one ::warning:: line naming the cache entry (its key from
+#     GUARD_LOCAL_LAST_RELEASE_CACHE_KEY and `gh cache delete <key>`, or the folder with no key), and a wrong or
+#     failed one fails the run as it does on a miss, with no warning.
 # Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/guard-local-container-test.test.sh
 set -euo pipefail
@@ -316,19 +318,89 @@ assert_line "a cache miss with a bad download: names both hashes" \
 [[ ! -e $cache/$archive_name ]] || fail "a cache miss with a bad download: nothing is copied into the cache"
 pass "a cache miss with a bad download: nothing is copied into the cache"
 
-# A cached archive with the wrong SHA-256 fails the run as a bad download does, with the same message, before any
-# build or podman call, and without a download to replace it.
+# A cache hit with the right bytes, in CI (GUARD_LOCAL_LAST_RELEASE_CACHE_KEY set): no warning either.
+cache_key=guard-local-last-release-$pinned_tag-$last_release_sha256
+cache=$scratch/cache-hit-ci
+mkdir -p "$cache"
+cp "$last_release" "$cache/$archive_name"
+run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache" GUARD_LOCAL_LAST_RELEASE_CACHE_KEY="$cache_key")
+download_env=(FAKE_CURL_STATUS=22) # a download would fail: a hit must not need one
+run_container_test
+assert_equal "a cache hit in CI: exit 0" 0 "$code"
+assert_equal "a cache hit in CI: no curl call" "" "$curl"
+assert_no_line "a cache hit in CI: no warning" "::warning::" "$out"
+
+# A cached archive with the wrong SHA-256 heals (#1368): the cache's key is never overwritten, so failing on it would
+# fail every later run the same way. It falls back to a download, checked just as strictly, and the run goes on with
+# the downloaded archive, warning once with the cache key and the command that deletes the bad entry.
 cache=$scratch/cache-wrong-hash
 mkdir -p "$cache"
 cp "$not_the_release" "$cache/$archive_name"
-run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
-download_env=(FAKE_CURL_BODY="$last_release") # a download would pass: the cached bytes must still fail
+run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache" GUARD_LOCAL_LAST_RELEASE_CACHE_KEY="$cache_key")
+download_env=(FAKE_CURL_BODY="$last_release") # the download has the release's bytes
 run_container_test
-assert_equal "a cached archive with the wrong SHA-256: exit 1" 1 "$code"
-assert_equal "a cached archive with the wrong SHA-256: the same message as a bad download" "$bad_download_error" \
+# The run goes past the check and builds, and the container finds the downloaded archive (assert_full_run's staged
+# check: the served bytes, not the cached ones).
+assert_full_run "a wrong cached archive, a right download"
+assert_line "a wrong cached archive, a right download: says it read the cache first" \
+  "the last release, $pinned_tag, from the cache" "$out"
+assert_line "a wrong cached archive, a right download: then downloads the archive from the release page" \
+  "https://github.com/DerykHopley/warden/releases/download/$pinned_tag/$archive_name" "$curl"
+assert_line "a wrong cached archive, a right download: logs the download's hash match" \
+  "matches the pinned SHA-256, $last_release_sha256" "$out"
+warnings=$(grep '^::warning::' <<<"$out" || true)
+assert_equal "a wrong cached archive, a right download: one ::warning:: line" 1 "$(grep -c . <<<"$warnings" || true)"
+assert_line "a wrong cached archive, a right download: the warning names the cache key" "$cache_key" "$warnings"
+assert_line "a wrong cached archive, a right download: the warning gives the command that deletes the entry" \
+  "gh cache delete $cache_key" "$warnings"
+assert_line "a wrong cached archive, a right download: the warning names the cached archive's hash" \
+  "$not_the_release_sha256" "$warnings"
+assert_no_line "a wrong cached archive, a right download: doesn't say it saved to the cache (no save on a hit)" \
+  "saved the last release's archive to the cache" "$out"
+
+# The same with no cache key (a local run): the warning names the cache folder instead, with no gh command.
+cache=$scratch/cache-wrong-hash-local
+mkdir -p "$cache"
+cp "$not_the_release" "$cache/$archive_name"
+run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache")
+download_env=(FAKE_CURL_BODY="$last_release")
+run_container_test
+assert_equal "a wrong cached archive, a right download, no cache key: exit 0" 0 "$code"
+warnings=$(grep '^::warning::' <<<"$out" || true)
+assert_equal "a wrong cached archive, a right download, no cache key: one ::warning:: line" 1 \
+  "$(grep -c . <<<"$warnings" || true)"
+assert_line "a wrong cached archive, a right download, no cache key: the warning names the cache folder" \
+  "$cache" "$warnings"
+assert_no_line "a wrong cached archive, a right download, no cache key: no gh cache command" "gh cache" "$warnings"
+
+# A wrong cached archive and a wrong download: it fails as a bad download does, with the same hash message, before
+# any build or podman call, and no warning claims a heal.
+cache=$scratch/cache-wrong-hash-bad-download
+mkdir -p "$cache"
+cp "$not_the_release" "$cache/$archive_name"
+run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache" GUARD_LOCAL_LAST_RELEASE_CACHE_KEY="$cache_key")
+download_env=(FAKE_CURL_BODY="$not_the_release")
+run_container_test
+assert_equal "a wrong cached archive, a wrong download: exit 1" 1 "$code"
+assert_line "a wrong cached archive, a wrong download: it did download" \
+  "https://github.com/DerykHopley/warden/releases/download/$pinned_tag/$archive_name" "$curl"
+assert_equal "a wrong cached archive, a wrong download: the same message as a bad download" "$bad_download_error" \
   "$(grep 'container-test.sh:' <<<"$out" || true)"
-assert_equal "a cached archive with the wrong SHA-256: no curl call" "" "$curl"
-assert_equal "a cached archive with the wrong SHA-256: no podman call" "" "$calls"
-assert_equal "a cached archive with the wrong SHA-256: nothing built" "" "$cargo"
+assert_no_line "a wrong cached archive, a wrong download: no warning" "::warning::" "$out"
+assert_equal "a wrong cached archive, a wrong download: no podman call" "" "$calls"
+assert_equal "a wrong cached archive, a wrong download: nothing built" "" "$cargo"
+
+# A wrong cached archive and a download that fails to arrive: it fails as a failed download does, with no warning.
+cache=$scratch/cache-wrong-hash-no-download
+mkdir -p "$cache"
+cp "$not_the_release" "$cache/$archive_name"
+run_env=(GUARD_LOCAL_LAST_RELEASE_CACHE="$cache" GUARD_LOCAL_LAST_RELEASE_CACHE_KEY="$cache_key")
+download_env=(FAKE_CURL_STATUS=22)
+run_container_test
+assert_equal "a wrong cached archive, a failed download: exit 1" 1 "$code"
+assert_line "a wrong cached archive, a failed download: names the tag" \
+  "couldn't download the last release, $pinned_tag" "$out"
+assert_no_line "a wrong cached archive, a failed download: no warning" "::warning::" "$out"
+assert_equal "a wrong cached archive, a failed download: no podman call" "" "$calls"
 
 echo "guard-local-container-test: all passed"
