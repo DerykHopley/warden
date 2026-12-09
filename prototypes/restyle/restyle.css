@@ -1,0 +1,342 @@
+/* The restyle prototype: today's Warden layout (app.css, built from main), with this sheet on top.
+   After the owner's reference (an HR dashboard, 2026-12-09): a cool grey canvas, white cards with a hairline border,
+   one bright blue accent, a geometric sans for everything, segmented filter tabs, and soft outlined pills.
+   Only looks change here: no layout, no wording. ?style=old turns this sheet off to compare. */
+
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --fg: #15171c;
+  --muted: #667085;
+  --line: #e4e7ec;
+  --chip: #f2f4f7;
+  --accent: #1570ef;
+  --accent-fg: #ffffff;
+  --focus-bg: #f5f9ff;
+  --focus-line: #b2ccff;
+  --ok: #079455;
+  --s1: #1570ef;
+  --s2: #f79009;
+  --sev-crit: #d92d20;
+  --tint-crit: #fef3f2;
+  --sev-high: #dc6803;
+  --tint-high: #fffaeb;
+  --sev-med: #1570ef;
+  --tint-med: #eff8ff;
+  --sev-low: #475467;
+  --tint-low: #f2f4f7;
+  --font-head: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --r-header: #ffffff;
+  --r-th: #f9fafb;
+  --r-strip: #f9fafb;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1014;
+    --surface: #171a20;
+    --fg: #eef0f4;
+    --muted: #98a2b3;
+    --line: #272b33;
+    --chip: #1f232b;
+    --accent: #4b93ff;
+    --accent-fg: #0e1014;
+    --focus-bg: #15213a;
+    --focus-line: #2f4f86;
+    --ok: #47cd89;
+    --s1: #4b93ff;
+    --s2: #fdb022;
+    --sev-crit: #f97066;
+    --tint-crit: #2d1414;
+    --sev-high: #fdb022;
+    --tint-high: #2c2012;
+    --sev-med: #84adff;
+    --tint-med: #142140;
+    --sev-low: #b9c0cc;
+    --tint-low: #23272f;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --r-header: #12151a;
+    --r-th: #1b1f26;
+    --r-strip: #1b1f26;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1014;
+  --surface: #171a20;
+  --fg: #eef0f4;
+  --muted: #98a2b3;
+  --line: #272b33;
+  --chip: #1f232b;
+  --accent: #4b93ff;
+  --accent-fg: #0e1014;
+  --focus-bg: #15213a;
+  --focus-line: #2f4f86;
+  --ok: #47cd89;
+  --s1: #4b93ff;
+  --s2: #fdb022;
+  --sev-crit: #f97066;
+  --tint-crit: #2d1414;
+  --sev-high: #fdb022;
+  --tint-high: #2c2012;
+  --sev-med: #84adff;
+  --tint-med: #142140;
+  --sev-low: #b9c0cc;
+  --tint-low: #23272f;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --r-header: #12151a;
+  --r-th: #1b1f26;
+  --r-strip: #1b1f26;
+  color-scheme: dark;
+}
+
+body {
+  font-size: 15px;
+}
+
+/* Headings: one sans, lighter weights, as in "Hallo, Arnold Smith". */
+h1 {
+  font-size: 1.85rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+h3 {
+  font-weight: 600;
+}
+
+/* The header: white bar, a blue mark before the name, quiet links with a soft current pill. */
+.app-header {
+  background: var(--r-header);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+}
+.brand::before {
+  content: "";
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background:
+    linear-gradient(var(--accent-fg), var(--accent-fg)) center / 12px 4px no-repeat,
+    linear-gradient(var(--accent-fg), var(--accent-fg)) center / 4px 12px no-repeat,
+    var(--accent);
+}
+.role {
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.page-links a {
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-weight: 500;
+}
+.page-links a:hover {
+  color: var(--fg);
+  background: var(--chip);
+}
+.page-links a[aria-current="page"] {
+  color: var(--fg);
+  background: var(--chip);
+  text-decoration: none;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* Cards: white, hairline border, barely any shadow. */
+.card,
+.finding-card,
+.journey-card,
+.module-card,
+.laptop-profile {
+  border-color: var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.finding-card:hover {
+  border-color: var(--focus-line);
+}
+.finding-card[aria-current="true"],
+.finding-card.selected {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-bg);
+}
+.card-rank {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--chip);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* Buttons: white with a hairline (secondary), solid blue (primary), 8px corners. */
+button {
+  border-radius: 8px;
+  font-weight: 500;
+}
+button.secondary {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+button.secondary:hover {
+  border-color: var(--focus-line);
+  color: var(--accent);
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* Pills: soft tint with an outline in their own colour, like the reference's "1.8%". */
+.sev-pill {
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  font-size: 0.75rem;
+  padding: 1px 8px;
+}
+
+/* Filter tabs: a segmented control (Kanban · Table · List View). */
+.filter-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.filter-tab {
+  min-height: 36px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.filter-tab:hover {
+  color: var(--fg);
+}
+.filter-tab[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+.filters {
+  gap: 10px 14px;
+}
+
+/* Tables: a grey header strip, hairlines, a blue bar on the selected row. */
+.findings-table,
+.people,
+.devices,
+.pending-invitations {
+  border-color: var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.findings-table th,
+.people th {
+  background: var(--r-th);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.findings-table tbody tr:hover td {
+  background: var(--r-strip);
+}
+.findings-table tr.selected td {
+  background: var(--focus-bg);
+}
+.rule-id,
+.view-path,
+.detail-ids {
+  color: var(--muted);
+}
+
+/* The Finding's detail card and Ask Warden: white panels, the detail card outlined in blue. */
+.ask-warden {
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: 14px;
+  box-shadow:
+    0 12px 32px rgba(16, 24, 40, 0.1),
+    0 2px 6px rgba(16, 24, 40, 0.05);
+}
+.detail-card {
+  background: var(--surface);
+  border: 1px solid var(--focus-line);
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px var(--focus-bg);
+}
+.chat-input,
+input,
+textarea,
+select {
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.chat-input:focus,
+input:focus,
+textarea:focus {
+  background: var(--surface);
+  border-color: var(--focus-line);
+}
+.field-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* The journey bar on Overview: blue on a grey track. */
+.journey-bar {
+  background: var(--chip);
+  border-radius: 999px;
+}
+.journey-bar-fill {
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+/* Ask Warden's dock button: a solid blue pill. */
+button.ask-warden-button,
+button.secondary.ask-warden-button {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+  border-radius: 999px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(21, 112, 239, 0.28);
+}
+.ask-warden-dock {
+  background: transparent;
+  border-top: 0;
+}

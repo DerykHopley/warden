@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html">Findings</a><a href="overview.html">Overview</a
+                  ><a href="products.html">Products</a><a href="people.html">People</a
+                  ><a href="setup.html">Setup</a><a href="me.html" aria-current="page">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <h1>Me</h1>
+            <div class="first-day-again">
+              <button type="button" class="secondary">Show your first day again</button>
+            </div>
+            <div>
+              <section class="your-modules" aria-labelledby="_r_2_-heading">
+                <h2 id="_r_2_-heading">Your modules</h2>
+                <div class="module-cards">
+                  <section class="card module-card" aria-labelledby="_r_3_-heading">
+                    <h3 id="_r_3_-heading">Guard</h3>
+                    <p class="module-gives muted">
+                      See what your AI coding agents and Repos are exposed to.
+                    </p>
+                    <p class="module-state">1 of 5 done</p>
+                    <ol class="module-steps" aria-label="Guard steps">
+                      <li>
+                        <span class="step-mark" data-mark="1" aria-hidden="true"></span
+                        ><span><a href="/setup#setup-github">Connect GitHub</a></span>
+                      </li>
+                      <li>
+                        <span class="step-mark" data-mark="2" aria-hidden="true"></span
+                        ><span><a href="/setup#setup-repos">Choose Repos</a></span>
+                      </li>
+                      <li>
+                        <span class="step-mark is-done" data-mark="✓" aria-hidden="true"></span
+                        ><span
+                          ><a href="/findings?module=guard">See the first Scan's Findings</a>
+                          <span class="step-done">Done</span></span
+                        >
+                      </li>
+                      <li>
+                        <span class="step-mark" data-mark="4" aria-hidden="true"></span
+                        ><span
+                          ><a href="/setup#setup-hook">Turn on the agent hook</a> (optional)</span
+                        >
+                      </li>
+                      <li>
+                        <span class="step-mark" data-mark="5" aria-hidden="true"></span
+                        ><span
+                          ><a href="/setup#setup-laptop-profiles"
+                            >Use a Laptop profile on your laptop</a
+                          >
+                          (optional)</span
+                        >
+                      </li>
+                    </ol>
+                  </section>
+                </div>
+              </section>
+              <div>
+                <section class="your-sessions" aria-labelledby="_r_0_-heading">
+                  <h2 id="_r_0_-heading">Your sessions</h2>
+                  <p>Link your laptop below to see your sessions here.</p>
+                </section>
+                <section class="card admin-link">
+                  <h3 id="_r_1_-heading">Link your laptop</h3>
+                  <form class="link-form" aria-labelledby="_r_1_-heading">
+                    <div class="field link-field">
+                      <label class="field-label" for="_r_1_-user-name">Your laptop user name</label>
+                      <p class="field-hint muted" id="_r_1_-hint">
+                        Your home folder's name on the laptop you code on.
+                      </p>
+                      <input
+                        id="_r_1_-user-name"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        aria-describedby="_r_1_-hint"
+                        type="text"
+                        value=""
+                      />
+                    </div>
+                    <button type="submit" class="primary">Link</button>
+                  </form>
+                  <details class="how-to link-help">
+                    <summary id="_r_1_-find-it">How do I find it?</summary>
+                    <div class="link-help-body">
+                      <p>
+                        The agent hook sends your laptop's <code>USER</code> name, which is also
+                        your home folder's name.
+                      </p>
+                      <ul aria-labelledby="_r_1_-find-it">
+                        <li>
+                          On a Mac: in Finder, choose Go, then Home. The folder that opens has your
+                          user name.
+                        </li>
+                        <li>
+                          On Linux: your home folder is <code>/home/</code> followed by your user
+                          name, as in <code>/home/ada</code>.
+                        </li>
+                        <li>
+                          In a terminal, on either: type <code>echo $USER</code> and press Enter. It
+                          prints your user name.
+                        </li>
+                      </ul>
+                      <p>
+                        On Windows: Windows doesn't set <code>USER</code>, so the hook sends no user
+                        name, and there's nothing to link until <code>USER</code> is set on your
+                        laptop.
+                      </p>
+                    </div>
+                  </details>
+                </section>
+              </div>
+            </div>
+          </main>
+        </div>
+        <div class="ask-warden-dock">
+          <button type="button" class="secondary ask-warden-button">Ask Warden</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

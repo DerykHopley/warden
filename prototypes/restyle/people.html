@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html">Findings</a><a href="overview.html">Overview</a
+                  ><a href="products.html">Products</a
+                  ><a href="people.html" aria-current="page">People</a><a href="setup.html">Setup</a
+                  ><a href="me.html">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <h1 tabindex="-1">People</h1>
+            <div class="invitation">
+              <form class="invitation-form" aria-label="Invite someone">
+                <label class="field invitation-email"
+                  ><span class="field-label">Email address</span
+                  ><input required="" autocomplete="off" type="email" value="" /></label
+                ><label class="field"
+                  ><span class="field-label">Role</span
+                  ><select>
+                    <option value="member">Member</option>
+                    <option value="lead">Lead</option>
+                    <option value="admin">Admin</option>
+                  </select></label
+                ><label class="field invitation-profile"
+                  ><span class="field-label">Laptop profile</span
+                  ><select>
+                    <option value="">No Laptop profile</option>
+                    <option value="1960d85c-151d-4dd9-87e1-ea703971d170">Acme laptops</option>
+                  </select></label
+                >
+                <div class="form-actions"><button type="submit" class="primary">Send</button></div>
+              </form>
+              <p class="row-message invitation-line" role="status"></p>
+            </div>
+            <table tabindex="-1" class="people" aria-label="The Team's people">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Role</th>
+                  <th scope="col" class="joined">Joined</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Ada Lovelace</td>
+                  <td class="role-cell">
+                    <span tabindex="-1" class="role-word">Admin</span
+                    ><label class="profile-picker"
+                      ><span class="field-label">Laptop profile</span
+                      ><select class="role-picker" aria-label="Laptop profile for Ada Lovelace">
+                        <option value="">No Laptop profile</option>
+                        <option value="1960d85c-151d-4dd9-87e1-ea703971d170">Acme laptops</option>
+                      </select></label
+                    >
+                  </td>
+                  <td class="joined">
+                    <time datetime="2026-12-09T13:47:25.720Z">Dec 9, 2026</time>
+                  </td>
+                </tr>
+                <tr class="with-picker">
+                  <td>Grace Hopper</td>
+                  <td class="role-cell">
+                    <select
+                      class="role-picker"
+                      aria-label="Role for Grace Hopper"
+                      aria-busy="false"
+                    >
+                      <option value="member">Member</option>
+                      <option value="lead">Lead</option>
+                      <option value="admin">Admin</option></select
+                    ><label class="profile-picker"
+                      ><span class="field-label">Laptop profile</span
+                      ><select class="role-picker" aria-label="Laptop profile for Grace Hopper">
+                        <option value="">No Laptop profile</option>
+                        <option value="1960d85c-151d-4dd9-87e1-ea703971d170">Acme laptops</option>
+                      </select></label
+                    >
+                  </td>
+                  <td class="joined">
+                    <time datetime="2026-12-09T13:47:25.829Z">Dec 9, 2026</time>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </main>
+        </div>
+        <div class="ask-warden-dock">
+          <button type="button" class="secondary ask-warden-button">Ask Warden</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

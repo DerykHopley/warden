@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html">Findings</a
+                  ><a href="overview.html" aria-current="page">Overview</a
+                  ><a href="products.html">Products</a><a href="people.html">People</a
+                  ><a href="setup.html">Setup</a><a href="me.html">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <h1>Overview</h1>
+            <ol class="journey" aria-label="The journey">
+              <li class="journey-card" data-state="current" aria-current="step">
+                <span class="journey-level">Quick</span
+                ><span class="journey-adds">Repo scan and top fixes</span
+                ><span
+                  class="journey-bar"
+                  role="progressbar"
+                  aria-label="Quick"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="100"
+                  ><span class="journey-bar-fill" style="width: 100%"></span></span
+                ><span class="journey-state">Current</span
+                ><span class="journey-note">Last Scan: Dec 9, 2026</span
+                ><span class="journey-note">Next: Standard adds the agent hook and the Judge</span>
+              </li>
+              <li class="journey-card" data-state="not-started">
+                <span class="journey-level">Standard</span
+                ><span class="journey-adds">Agent hook and the Judge</span
+                ><span
+                  class="journey-bar"
+                  role="progressbar"
+                  aria-label="Standard"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                  ><span class="journey-bar-fill" style="width: 0%"></span></span
+                ><span class="journey-state">Not started</span
+                ><span class="journey-note">Next: an Admin turns on the agent hook on Setup</span>
+              </li>
+              <li class="journey-card" data-state="not-started">
+                <span class="journey-level">Audit-ready</span
+                ><span class="journey-adds">Evidence for an audit</span
+                ><span
+                  class="journey-bar"
+                  role="progressbar"
+                  aria-label="Audit-ready"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                  ><span class="journey-bar-fill" style="width: 0%"></span></span
+                ><span class="journey-state">Not started</span
+                ><span class="journey-note">Next: an Admin turns on a Catalogue</span>
+              </li>
+            </ol>
+            <p class="trend-line">Open Findings went from 0 to 7 in 30 days; fix rate 9%.</p>
+            <section class="audit" aria-labelledby="audit">
+              <h2 id="audit">Are we ready for the audit?</h2>
+              <p class="muted">
+                Warden can answer this at Audit-ready, once Vouch checks your Controls.
+              </p>
+              <p class="setup-line">
+                Turn on a Catalogue on <a href="/setup#setup-catalogues">Setup</a>.
+              </p>
+            </section>
+          </main>
+        </div>
+        <div class="ask-warden-dock">
+          <button type="button" class="secondary ask-warden-button">Ask Warden</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

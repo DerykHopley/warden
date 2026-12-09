@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html" aria-current="page">Findings</a
+                  ><a href="overview.html">Overview</a><a href="products.html">Products</a
+                  ><a href="people.html">People</a><a href="setup.html">Setup</a
+                  ><a href="me.html">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <p class="level-line">Level: Quick · <a href="overview.html">see the journey</a></p>
+            <h1 class="summary-line">7 open Findings, 2 Critical</h1>
+            <section class="card what-checked" aria-labelledby="what-checked">
+              <h2 id="what-checked">What Warden checked</h2>
+              <p>
+                Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 0 passed, 3 found
+                something.
+              </p>
+              <button type="button" class="secondary" aria-expanded="false">
+                Show the Rules by topic
+              </button>
+            </section>
+            <section class="start-here" aria-labelledby="start-here">
+              <h2 id="start-here">Start here</h2>
+              <ol class="top-five" aria-labelledby="start-here">
+                <li>
+                  <button
+                    type="button"
+                    class="finding-card"
+                    data-finding="50a2ce9f-1706-4bc3-a5f3-cb01d0d95a04"
+                    aria-current="true"
+                  >
+                    <span class="card-top"
+                      ><span class="card-rank">1</span
+                      ><span class="sev-pill sev-critical">Critical</span></span
+                    ><span class="card-title">A live Stripe secret key is committed</span
+                    ><span class="card-summary"
+                      >A Stripe live secret key sits in config/payments.ts, line 12</span
+                    ><span class="card-asset"
+                      ><span class="asset-ref">https://github.com/acme/shop-web</span
+                      ><span class="asset-kind">Repo</span></span
+                    >
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    class="finding-card"
+                    data-finding="1796482d-c986-4445-92dd-b74103d89da0"
+                  >
+                    <span class="card-top"
+                      ><span class="card-rank">2</span
+                      ><span class="sev-pill sev-critical">Critical</span></span
+                    ><span class="card-title">lodash 4.17.20 has a known vulnerability</span
+                    ><span class="card-summary">lodash 4.17.20 is affected by CVE-2021-23337</span
+                    ><span class="card-asset"
+                      ><span class="asset-ref">shop</span
+                      ><span class="asset-kind">Product</span></span
+                    >
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    class="finding-card"
+                    data-finding="071b8b34-ba96-43b5-b668-5e5e204088f7"
+                  >
+                    <span class="card-top"
+                      ><span class="card-rank">3</span
+                      ><span class="sev-pill sev-high">High</span></span
+                    ><span class="card-title">minimist 1.2.5 has a known vulnerability</span
+                    ><span class="card-summary">minimist 1.2.5 is affected by CVE-2021-44906</span
+                    ><span class="card-asset"
+                      ><span class="asset-ref">shop</span
+                      ><span class="asset-kind">Product</span></span
+                    >
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    class="finding-card"
+                    data-finding="5b748b59-73af-4064-81e1-0dfe92bb04e6"
+                  >
+                    <span class="card-top"
+                      ><span class="card-rank">4</span
+                      ><span class="sev-pill sev-high">High</span></span
+                    ><span class="card-title">The agent can read .env files</span
+                    ><span class="card-summary"
+                      >permissions.allow in .claude/settings.local.json lets the agent read
+                      .env</span
+                    ><span class="card-asset"
+                      ><span class="asset-ref">https://github.com/acme/shop-web</span
+                      ><span class="asset-kind">Repo</span></span
+                    >
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    class="finding-card"
+                    data-finding="5bf9092f-5093-42b3-8d5b-5260cd7a0af6"
+                  >
+                    <span class="card-top"
+                      ><span class="card-rank">5</span
+                      ><span class="sev-pill sev-high">High</span></span
+                    ><span class="card-title">The agent printed a secret to the terminal</span
+                    ><span class="card-summary"
+                      >The agent ran cat .env and its output held the Stripe key</span
+                    ><span class="card-asset"
+                      ><span class="asset-ref">session-demo-7f3a</span
+                      ><span class="asset-kind">Agent session</span></span
+                    >
+                  </button>
+                </li>
+              </ol>
+            </section>
+            <section class="all-findings" aria-labelledby="all-findings">
+              <h2 id="all-findings">All Findings</h2>
+              <div class="filters">
+                <div class="filter-tabs" role="group" aria-label="Status">
+                  <button type="button" class="filter-tab" aria-pressed="true">Open</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Accepted</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Fixed</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">
+                    False positive</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">
+                    Every status
+                  </button>
+                </div>
+                <div class="filter-tabs" role="group" aria-label="Severity">
+                  <button type="button" class="filter-tab" aria-pressed="true">Any severity</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Critical</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">High</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Medium</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Low</button>
+                </div>
+                <div class="filter-tabs" role="group" aria-label="Module">
+                  <button type="button" class="filter-tab" aria-pressed="true">Any module</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Guard</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Patch</button
+                  ><button type="button" class="filter-tab" aria-pressed="false">Vouch</button>
+                </div>
+                <code class="view-path"
+                  >/findings?finding=50a2ce9f-1706-4bc3-a5f3-cb01d0d95a04</code
+                >
+              </div>
+              <table class="findings-table" aria-labelledby="all-findings">
+                <thead>
+                  <tr>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Finding</th>
+                    <th scope="col" class="asset-col">Asset</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="selected">
+                    <td class="narrow"><span class="sev-pill sev-critical">Critical</span></td>
+                    <td>
+                      <button type="button" class="finding-link" aria-current="true">
+                        <span class="finding-title">A live Stripe secret key is committed</span
+                        ><code class="rule-id">guard/secret-in-repo · 50a2ce9f</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">https://github.com/acme/shop-web</span
+                      ><span class="asset-kind">Repo</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-critical">Critical</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title">lodash 4.17.20 has a known vulnerability</span
+                        ><code class="rule-id">patch/known-vulnerability · 1796482d</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">shop</span><span class="asset-kind">Product</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-high">High</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title">minimist 1.2.5 has a known vulnerability</span
+                        ><code class="rule-id">patch/known-vulnerability · 071b8b34</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">shop</span><span class="asset-kind">Product</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-high">High</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title">The agent can read .env files</span
+                        ><code class="rule-id">guard/agent-can-read-env · 5b748b59</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">https://github.com/acme/shop-web</span
+                      ><span class="asset-kind">Repo</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-high">High</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title">The agent printed a secret to the terminal</span
+                        ><code class="rule-id">guard/agent-sends-secrets · 5bf9092f</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">session-demo-7f3a</span
+                      ><span class="asset-kind">Agent session</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-medium">Medium</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title">The disk isn't encrypted</span
+                        ><code class="rule-id">guard/disk-not-encrypted · db4f71ff</code>
+                      </button>
+                    </td>
+                    <td class="asset-col"><span class="asset-ref">a Device</span></td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                  <tr>
+                    <td class="narrow"><span class="sev-pill sev-low">Low</span></td>
+                    <td>
+                      <button type="button" class="finding-link">
+                        <span class="finding-title"
+                          >@aws-sdk/client-cognito-identity-provider 3.400.0 has a known
+                          vulnerability</span
+                        ><code class="rule-id">patch/known-vulnerability · fe7f2574</code>
+                      </button>
+                    </td>
+                    <td class="asset-col">
+                      <span class="asset-ref">shop</span><span class="asset-kind">Product</span>
+                    </td>
+                    <td class="narrow">Open</td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+          </main>
+        </div>
+        <aside
+          class="ask-warden floating"
+          data-shown="floating"
+          aria-labelledby="ask-warden-title"
+          style="--panel-width: 400px"
+        >
+          <div class="panel-header">
+            <h2 id="ask-warden-title">Ask Warden</h2>
+            <button
+              type="button"
+              class="secondary chat-change"
+              aria-busy="false"
+              aria-disabled="false"
+            >
+              New chat</button
+            ><button
+              type="button"
+              class="secondary chat-change"
+              aria-busy="false"
+              aria-disabled="false"
+            >
+              Clear chat</button
+            ><button type="button" class="secondary">Pin</button
+            ><button type="button" class="icon-button" aria-label="Close Ask Warden">✕</button>
+          </div>
+          <div class="panel-body">
+            <section
+              data-detail-card="true"
+              class="detail-card"
+              aria-labelledby="detail-card-50a2ce9f-1706-4bc3-a5f3-cb01d0d95a04"
+            >
+              <div class="detail-card-top">
+                <code class="detail-ids">50a2ce9f · Guard · guard/secret-in-repo</code
+                ><button type="button" class="icon-button" aria-label="Clear the focus">✕</button>
+              </div>
+              <h3
+                id="detail-card-50a2ce9f-1706-4bc3-a5f3-cb01d0d95a04"
+                class="detail-title"
+                tabindex="-1"
+              >
+                A live Stripe secret key is committed
+              </h3>
+              <p class="detail-status">
+                <span class="sev-pill sev-critical">Critical</span><span>Open</span>
+              </p>
+              <dl class="detail-fields">
+                <dt>Asset</dt>
+                <dd>Repo <span class="asset-ref">https://github.com/acme/shop-web</span></dd>
+                <dt>Location</dt>
+                <dd><code>config/payments.ts:12</code></dd>
+                <dt>Evidence</dt>
+                <dd>A Stripe live secret key sits in config/payments.ts, line 12</dd>
+                <dt>Secret</dt>
+                <dd>
+                  stripe_live_key at <code>config/payments.ts:12</code>, <code>********a1b2</code>
+                </dd>
+              </dl>
+              <section class="fix-pr-section" aria-labelledby="_r_0_">
+                <h4 id="_r_0_" tabindex="-1">Fix PR</h4>
+                <p class="muted">Warden doesn't open Fix PRs for this Rule yet.</p>
+              </section>
+              <div class="card-actions" role="group" aria-label="Decisions">
+                <button type="button" class="secondary" data-opener="decide:accept">Accept</button
+                ><button type="button" class="secondary" data-opener="decide:mark_false_positive">
+                  Mark False positive
+                </button>
+              </div>
+            </section>
+            <ol class="chat-messages" aria-label="Messages" aria-busy="false"></ol>
+          </div>
+          <div class="panel-foot">
+            <p class="context-line">Talking about: <code>50a2ce9f</code> · view: Findings, Open</p>
+            <form class="chat-form">
+              <input class="chat-input" aria-label="Message" autocomplete="off" value="" /><button
+                type="submit"
+                class="primary"
+              >
+                Send
+              </button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>

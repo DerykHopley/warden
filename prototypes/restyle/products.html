@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html">Findings</a><a href="overview.html">Overview</a
+                  ><a href="products.html" aria-current="page">Products</a
+                  ><a href="people.html">People</a><a href="setup.html">Setup</a
+                  ><a href="me.html">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <h1 tabindex="-1" data-focus="heading">Products</h1>
+            <p class="muted">
+              A Product is software your Team ships, built from one or more Repos. Add its Repo URLs
+              to tie it to them, and the frameworks it uses with their versions: Warden checks those
+              versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.
+            </p>
+            <div class="products-toolbar">
+              <button type="button" class="primary" data-focus="add">Add a Product</button>
+            </div>
+            <p class="muted">No Products yet.</p>
+          </main>
+        </div>
+        <div class="ask-warden-dock">
+          <button type="button" class="secondary ask-warden-button">Ask Warden</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

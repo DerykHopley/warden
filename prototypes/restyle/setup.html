@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en" data-clerk="WARDEN_E2E_CLERK_STAND_IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restyle · Warden</title>
+
+    <link rel="stylesheet" crossorigin="" href="app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="restyle.css" id="restyle" />
+    <script src="switch.js" defer></script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-frame" style="--header-height: 61px">
+        <div class="app-column">
+          <header class="app-header">
+            <div class="app-header-inner">
+              <span class="brand">Warden</span
+              ><span class="team"
+                ><span class="team-name">Acme</span><span class="role">Admin</span></span
+              >
+              <div class="header-end">
+                <nav class="page-links" aria-label="Pages">
+                  <a href="findings.html">Findings</a><a href="overview.html">Overview</a
+                  ><a href="products.html">Products</a><a href="people.html">People</a
+                  ><a href="setup.html" aria-current="page">Setup</a><a href="me.html">Me</a>
+                </nav>
+                <div class="switcher">
+                  <span>Acme</span><a class="new-team" href="#">New Team</a>
+                </div>
+                <span class="person" title="Ada Lovelace">Ada Lovelace</span
+                ><button type="button" class="secondary">Sign out</button>
+              </div>
+            </div>
+          </header>
+          <main class="page">
+            <h1>Setup</h1>
+            <section class="setup-section" aria-labelledby="setup-github">
+              <h2 id="setup-github" tabindex="-1">GitHub</h2>
+              <p class="muted">GitHub isn't set up on this Warden.</p>
+              <details class="how-to" open="">
+                <summary id="_r_0_">How to set up the read-only app</summary>
+                <ol aria-labelledby="_r_0_">
+                  <li>
+                    <h3>Register the app on GitHub</h3>
+                    <p>
+                      In GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App:
+                    </p>
+                    <ul>
+                      <li>Homepage URL: <code>http://127.0.0.1:38191</code></li>
+                      <li>
+                        Callback URL: <code>http://127.0.0.1:38191/setup/github/callback</code>
+                      </li>
+                      <li>Setup URL: <code>http://127.0.0.1:38191/setup/github</code></li>
+                      <li>
+                        Leave "Request user authorization (OAuth) during installation" cleared, so
+                        GitHub sends you to the Setup URL after an install.
+                      </li>
+                      <li>Webhook: clear "Active". Warden takes no webhooks.</li>
+                    </ul>
+                    <p>Repository permissions, these two and nothing else:</p>
+                    <ul>
+                      <li>
+                        <strong>Contents: Read-only</strong>, to read each repo's files for a Scan.
+                      </li>
+                      <li>
+                        <strong>Metadata: Read-only</strong>, to list the repos you can read in the
+                        installation; GitHub requires it for every app.
+                      </li>
+                    </ul>
+                    <p>
+                      No account or organization permissions. Warden refuses to link an installation
+                      that holds any other permission, or Read and write on either.
+                    </p>
+                    <p>
+                      Then generate a client secret and a private key (GitHub downloads the key as a
+                      <code>.pem</code>).
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Give Warden the keys</h3>
+                    <p>
+                      Warden's server reads <code>GITHUB_APP_CLIENT_ID</code>,
+                      <code>GITHUB_APP_CLIENT_SECRET</code> and
+                      <code>GITHUB_APP_PRIVATE_KEY</code> (the <code>.pem</code> as downloaded), all
+                      three or none. Locally they come from the keyring through <code>.envrc</code>.
+                      On Cloud Run they come from Secret Manager, with the client id as the
+                      repository variable <code>WARDEN_GITHUB_APP_CLIENT_ID</code>. The "Setting up
+                      the read-only app" section of <code>docs/connecting-github.md</code> names
+                      each one. The server reads them when it starts: restart it locally, or run a
+                      release on Cloud Run.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Install and link it</h3>
+                    <p>
+                      Choose "Install the GitHub app" above, and install it on the account or
+                      organization, for all repos or the ones Warden should scan. GitHub sends you
+                      to the Connect GitHub page. Choose "Sign in with GitHub" there. Setup then
+                      lists the repos under Repos.
+                    </p>
+                  </li>
+                </ol>
+              </details>
+            </section>
+            <section class="setup-section" aria-labelledby="setup-write">
+              <h2 id="setup-write" tabindex="-1">Grant write access</h2>
+              <p class="setup-link">
+                <a href="https://github.com/apps/warden-writer/installations/new"
+                  >Install the write app</a
+                >
+              </p>
+              <details class="how-to">
+                <summary id="_r_1_">How to set up the write app</summary>
+                <ol aria-labelledby="_r_1_">
+                  <li>
+                    <h3>Register the app on GitHub</h3>
+                    <p>
+                      In GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App.
+                      Register it as a second app, apart from the read-only one:
+                    </p>
+                    <ul>
+                      <li>Homepage URL: <code>http://127.0.0.1:38191</code></li>
+                      <li>
+                        Callback URL:
+                        <code>http://127.0.0.1:38191/setup/github/write/callback</code>
+                      </li>
+                      <li>Setup URL: <code>http://127.0.0.1:38191/setup/github/write</code></li>
+                      <li>
+                        Leave "Request user authorization (OAuth) during installation" cleared, so
+                        GitHub sends you to the Setup URL after an install.
+                      </li>
+                      <li>Webhook: clear "Active". The write app has no webhooks.</li>
+                    </ul>
+                    <p>Repository permissions, these three and nothing else:</p>
+                    <ul>
+                      <li>
+                        <strong>Contents: Read and write</strong>, to make the Fix PR's branch and
+                        commit its edit.
+                      </li>
+                      <li>
+                        <strong>Pull requests: Read and write</strong>, to open the Fix PR and find
+                        one already open.
+                      </li>
+                      <li>
+                        <strong>Metadata: Read-only</strong>, which GitHub requires for every app.
+                      </li>
+                    </ul>
+                    <p>
+                      No account or organization permissions, and no Workflows. A Fix PR only edits
+                      <code>.claude/settings.json</code> or a <code>.mcp.json</code> file, never
+                      <code>.github/workflows/</code>. Warden refuses to link an installation that
+                      holds any other permission, or lacks one of these three.
+                    </p>
+                    <p>
+                      Then generate a client secret and a private key (GitHub downloads the key as a
+                      <code>.pem</code>).
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Give Warden the keys</h3>
+                    <p>
+                      Warden's server reads <code>GITHUB_WRITE_APP_CLIENT_ID</code>,
+                      <code>GITHUB_WRITE_APP_CLIENT_SECRET</code> and
+                      <code>GITHUB_WRITE_APP_PRIVATE_KEY</code> (the <code>.pem</code> as
+                      downloaded), all three or none. Locally they come from the keyring through
+                      <code>.envrc</code>. On Cloud Run they come from Secret Manager, with the
+                      client id as the repository variable
+                      <code>WARDEN_GITHUB_WRITE_APP_CLIENT_ID</code>. The "Granting write access"
+                      section of <code>docs/connecting-github.md</code> names each one. The server
+                      reads them when it starts: restart it locally, or run a release on Cloud Run.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Install and link it</h3>
+                    <p>
+                      Choose "Install the write app" above, and install it on the account or
+                      organization whose repos should get Fix PRs. GitHub sends you to the Grant
+                      write access page. Choose "Sign in with GitHub" there. Setup then lists the
+                      grant under this section.
+                    </p>
+                  </li>
+                </ol>
+              </details>
+              <p class="muted">No write access granted.</p>
+            </section>
+            <section class="setup-section" aria-labelledby="setup-repos">
+              <h2 id="setup-repos">Repos</h2>
+              <p class="muted">No repos linked yet.</p>
+            </section>
+            <section class="setup-section" aria-labelledby="setup-catalogues">
+              <h2 id="setup-catalogues">Catalogues</h2>
+              <ul class="catalogue-list">
+                <li class="catalogue">
+                  <p class="catalogue-name">VDA ISA 2027.1, published Sep 30, 2026</p>
+                  <p>Off.</p>
+                  <div class="catalogue-switch">
+                    <button type="button" class="primary" aria-busy="false">Turn on</button>
+                  </div>
+                  <p class="muted">
+                    © 2026 ENX Association, an Association according to the French Law of 1901,
+                    registered under No. w923004198 at the Sous-préfecture of Boulogne-Billancourt,
+                    France.
+                  </p>
+                  <p class="muted catalogue-licence">
+                    Licence:
+                    <a
+                      href="https://creativecommons.org/licenses/by-nd/4.0/"
+                      target="_blank"
+                      rel="noreferrer"
+                      >CC BY-ND 4.0</a
+                    >
+                  </p>
+                </li>
+              </ul>
+            </section>
+            <section class="setup-section" aria-labelledby="setup-hook">
+              <h2 id="setup-hook">Agent hook</h2>
+              <div class="hook-settings">
+                <p>No hook token yet.</p>
+                <div class="hook-actions">
+                  <button type="button" class="primary" aria-busy="false">
+                    Issue a hook token
+                  </button>
+                </div>
+                <div class="hook-tier">
+                  <label for="_r_2_">Privacy tier</label
+                  ><select
+                    id="_r_2_"
+                    class="role-picker"
+                    aria-busy="false"
+                    aria-describedby="_r_3_-metadata _r_3_-details _r_3_-content"
+                  >
+                    <option value="metadata">Metadata</option>
+                    <option value="details">Details</option>
+                    <option value="content">Content</option>
+                  </select>
+                  <ul class="hook-tier-words muted" aria-label="What each Privacy tier sends">
+                    <li id="_r_3_-metadata">Metadata: tool names and outcomes</li>
+                    <li id="_r_3_-details">Details: adds commands, file paths and URLs</li>
+                    <li id="_r_3_-content">Content: adds tool output and prompts</li>
+                  </ul>
+                  <p class="muted">Moving to or from Content changes the block: paste it again.</p>
+                </div>
+                <h3 id="_r_4_">Managed-settings block</h3>
+                <pre class="hook-block" aria-labelledby="_r_4_">
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:38191/api/hook/events",
+            "headers": {
+              "Authorization": "Bearer &lt;rotate the hook token in Warden to get a new one&gt;",
+              "X-Warden-Developer": "$USER"
+            },
+            "allowedEnvVars": [
+              "USER"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:38191/api/hook/events",
+            "headers": {
+              "Authorization": "Bearer &lt;rotate the hook token in Warden to get a new one&gt;",
+              "X-Warden-Developer": "$USER"
+            },
+            "allowedEnvVars": [
+              "USER"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:38191/api/hook/events",
+            "headers": {
+              "Authorization": "Bearer &lt;rotate the hook token in Warden to get a new one&gt;",
+              "X-Warden-Developer": "$USER"
+            },
+            "allowedEnvVars": [
+              "USER"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}</pre>
+                <div class="hook-copy">
+                  <button type="button" class="secondary">Copy block</button>
+                </div>
+              </div>
+            </section>
+            <section class="setup-section" aria-labelledby="setup-laptop-profiles">
+              <h2 id="setup-laptop-profiles">Laptop profiles</h2>
+              <div class="laptop-profiles">
+                <div class="laptop-profiles-toolbar">
+                  <button type="button" class="primary" data-focus="add">
+                    Add a Laptop profile
+                  </button>
+                </div>
+                <ul class="laptop-profile-list" aria-label="Laptop profiles">
+                  <li class="laptop-profile">
+                    <div class="laptop-profile-head">
+                      <h3
+                        class="laptop-profile-name"
+                        tabindex="-1"
+                        data-focus="name:1960d85c-151d-4dd9-87e1-ea703971d170"
+                      >
+                        Acme laptops
+                      </h3>
+                      <div class="laptop-profile-actions">
+                        <button
+                          type="button"
+                          class="secondary"
+                          aria-label="Edit Acme laptops"
+                          data-focus="edit:1960d85c-151d-4dd9-87e1-ea703971d170"
+                        >
+                          Edit</button
+                        ><button
+                          type="button"
+                          class="secondary"
+                          aria-label="Use Acme laptops on my laptop"
+                        >
+                          Use on my laptop
+                        </button>
+                      </div>
+                    </div>
+                    <p>Flag: flagged tool calls reach Warden.</p>
+                    <p>Covers: Claude Code</p>
+                    <dl class="laptop-profile-setting">
+                      <dt>Allowed orgs</dt>
+                      <dd>
+                        <ul class="laptop-profile-orgs">
+                          <li>
+                            <code class="laptop-profile-value"
+                              >3d25f8f5-6863-4e21-8e20-80261b2b608b</code
+                            >
+                          </li>
+                        </ul>
+                      </dd>
+                      <dt>Langfuse</dt>
+                      <dd><code class="laptop-profile-value">https://cloud.langfuse.com</code></dd>
+                    </dl>
+                    <p class="muted">Application key set</p>
+                    <h4 id="_r_7_" class="standing-acceptances-head">Standing acceptances</h4>
+                    <p class="muted">
+                      None. Every Device Finding under this profile opens as Open.
+                    </p>
+                    <div class="standing-acceptance-actions">
+                      <button
+                        type="button"
+                        class="secondary"
+                        aria-label="Set a Standing acceptance in Acme laptops"
+                        data-focus="set-acceptance:1960d85c-151d-4dd9-87e1-ea703971d170"
+                      >
+                        Set a Standing acceptance
+                      </button>
+                    </div>
+                  </li>
+                </ul>
+                <div class="laptop-profiles-install">
+                  <h3 id="_r_6_">Install Guard Local on a laptop</h3>
+                  <p>
+                    Each person with a Laptop profile runs these on the laptop they code on (Linux
+                    or macOS), as themselves, not with sudo. Me shows them the same steps.
+                  </p>
+                  <ol class="connect-step" aria-labelledby="_r_6_">
+                    <li>
+                      Install Guard Local:
+                      <pre
+                        class="hook-block"
+                      ><code>curl -fsSL http://127.0.0.1:38191/api/guard-local/install.sh | sh</code></pre>
+                    </li>
+                    <li>
+                      Link it to you:
+                      <pre
+                        class="hook-block"
+                      ><code>guard-local login --team org_e2e_acme</code></pre>
+                      It asks whether this is a Company device or a Personal device, then shows a
+                      code. Enter the code at <a href="/device">http://127.0.0.1:38191/device</a>,
+                      signed in to Warden.
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </section>
+          </main>
+        </div>
+        <div class="ask-warden-dock">
+          <button type="button" class="secondary ask-warden-button">Ask Warden</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
