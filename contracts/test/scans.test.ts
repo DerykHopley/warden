@@ -13,7 +13,7 @@ describe("StartScanBody", () => {
     expect(StartScanBody.parse(hundred)).toEqual(hundred);
   });
 
-  // POST /api/scans' own test keeps only its not-JSON row, so these are each rule's one test.
+  // POST /api/scans' own test keeps only its not-JSON and NUL Asset ref rows, so these are each rule's one test.
   it.each([
     ["an unknown module", { module: "audit", assets: [repo(1)] }, "module"],
     ["no Assets", { module: "guard", assets: [] }, "assets"],

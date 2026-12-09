@@ -449,7 +449,7 @@ describe("POST /api/scans: a Guard Scan names only the Team's Repo Assets (stori
   });
 
   // Postgres can't store a NUL, so Guard's check of the ref was a 500 (#304).
-  // Kept: it's the one server test that the route still checks the body against StartScanBody.
+  // Kept with the not-JSON row: the one server test that the route refuses a body StartScanBody refuses.
   it("refuses an Asset ref holding a NUL with 400 naming it, queuing nothing and starting nothing", async () => {
     const team = await newTeam();
     const starter = fakeStarter();

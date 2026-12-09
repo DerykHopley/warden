@@ -17,7 +17,7 @@ import { expectRefused } from "./refused.ts";
 
 const member = { userId: "user_a", role: "lead", joinedAt: "2026-11-24T10:00:00.000Z" };
 
-describe("MembersBody", () => {
+describe("TeamMember", () => {
   it("accepts the kept Admin who has left the Team, marked left, and refuses left as anything but true (it's left out for everyone else)", () => {
     const kept = { ...member, role: "admin", left: true };
     expect(TeamMember.parse(kept)).toEqual(kept);
@@ -26,9 +26,12 @@ describe("MembersBody", () => {
 });
 
 describe("RoleChangeBody", () => {
-  // PUT /api/team/members/:userId/role's own test keeps only its not-JSON row, so this is the rule's one test.
-  it("refuses a Role outside the three", () => {
-    expectRefused(RoleChangeBody, { role: "owner" }, "role");
+  // PUT /api/team/members/:userId/role's own test keeps only its not-JSON row, so these are the rule's one test.
+  it.each([
+    ["a Role outside the three", { role: "owner" }],
+    ["no Role", {}],
+  ])("refuses %s", (_name, body) => {
+    expectRefused(RoleChangeBody, body, "role");
   });
 });
 
@@ -61,7 +64,7 @@ describe("PseudonymClaimBody", () => {
 
 const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z", verified: false };
 
-describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
+describe("PseudonymLinkBody", () => {
   it("accepts a verified link (made at login, Guard Local spec #562, story 7)", () => {
     const verified = { ...link, verified: true };
     expect(PseudonymLinkBody.parse(verified)).toEqual(verified);

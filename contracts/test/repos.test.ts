@@ -27,8 +27,12 @@ describe("LinkedInstallationBody", () => {
 const app = { slug: "warden-reader", client_id: "Iv23li-the-client-id" };
 
 describe("GitHubAppBody", () => {
-  it("refuses a field outside the two", () => {
-    expectRefused(GitHubAppBody, { ...app, secret: "x" }, "secret");
+  // The dashboard builds the install link from the slug, so an empty one must read as not answering.
+  it.each([
+    ["an empty slug", { ...app, slug: "" }, "slug"],
+    ["a field outside the two", { ...app, secret: "x" }, "secret"],
+  ])("refuses %s", (_name, body, field) => {
+    expectRefused(GitHubAppBody, body, field);
   });
 });
 
