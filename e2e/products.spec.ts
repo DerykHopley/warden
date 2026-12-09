@@ -3,6 +3,7 @@
 // Findings. And a Product Finding's Product name links to that Product here (#210).
 import type { ProductInput } from "@warden/contracts";
 import { cedarCveFinding, selectCveRow } from "./cedar-cve.ts";
+import { expectSmallLabel, labelColours, spaceBetween } from "./label-look.ts";
 import {
   CEDAR,
   CHAT_ASSISTANT,
@@ -169,6 +170,38 @@ test("an Admin adds a Product on the page, then changes it, and both last past a
     entry(RENAMED).getByRole("list", { name: "Repo URLs" }).getByRole("link"),
   ).toHaveText(["https://github.com/cedar/research"]);
   await expect(dependencies(RENAMED)).toHaveText(["LangChain 0.1.0 Library internet-facing"]);
+});
+
+// #1461: the "Frameworks" legend heads its rows' field labels in --fg at weight 600, with space under it, so it no
+// longer reads as one more "Framework" label; "Repo URLs", with no field labels under it, keeps the field label look.
+test("at 1024px in light and dark, the Product form's Frameworks legend reads as its group's heading over the Framework field labels", async ({
+  page,
+  signIn,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await signIn(HEDY, CEDAR);
+  await page.goto("/products");
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Add a Product" }).click();
+  const form = main.getByRole("form", { name: "Add a Product" });
+  await form.getByRole("button", { name: "Add a framework" }).click();
+  await form.getByRole("button", { name: "Add a framework" }).click();
+
+  const frameworks = form.getByRole("group", { name: "Frameworks" }).locator("legend");
+  const firstFramework = form
+    .locator(".dependency-fields")
+    .first()
+    .getByText("Framework", { exact: true });
+  const repoUrls = form.getByRole("group", { name: "Repo URLs" }).locator("legend");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const { fg, muted } = await labelColours(page);
+    expect(fg).not.toBe(muted);
+    await expectSmallLabel(frameworks, fg, "600");
+    await expectSmallLabel(firstFramework, muted, "500");
+    await expectSmallLabel(repoUrls, muted, "500");
+    expect(await spaceBetween(frameworks, firstFramework)).toBeGreaterThanOrEqual(8);
+  }
 });
 
 test("an Admin deletes a Product after confirming, and only that Product is gone after a reload", async ({

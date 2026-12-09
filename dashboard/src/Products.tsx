@@ -911,7 +911,7 @@ function ProductForm(props: {
           )}
         </fieldset>
         <fieldset className="field">
-          <legend className="field-label">Frameworks</legend>
+          <legend className="group-label">Frameworks</legend>
           {draft.dependencies.map((row, i) => {
             const name = nameOf(row.framework);
             // The row's own framework, then those no other row has picked, in the API's order; a framework Warden no

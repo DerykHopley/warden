@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectSmallLabel, labelColours, spaceBetween } from "./label-look.ts";
 import {
   CECILIA,
   expect,
@@ -185,6 +186,34 @@ test("story 1: an Admin adds a Laptop profile with no Langfuse host, which a rel
   const content = await page.content();
   expect(content).not.toContain(publicKey);
   expect(content).not.toContain(secretKey);
+});
+
+// #1461: with a host typed, the "Application key" legend heads its key fields in --fg at weight 600, with space under
+// it, so it no longer reads as a field with no control over the "Public key" field label.
+test("at 1024px in light and dark, the Laptop profile form's Application key legend reads as its group's heading over the Public key field label", async ({
+  page,
+  signIn,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await signIn(ROSALIND, KAURI);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  await section.getByRole("button", { name: "Add a Laptop profile" }).click();
+  const add = section.getByRole("form", { name: "Add a Laptop profile" });
+  await add.getByRole("textbox", { name: "Langfuse host" }).fill("https://cloud.langfuse.com");
+
+  const keyGroup = add.getByRole("group", { name: "Application key" });
+  const legend = keyGroup.locator("legend");
+  const underLegend = keyGroup.locator("legend + *");
+  const publicKey = keyGroup.getByText("Public key", { exact: true });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const { fg, muted } = await labelColours(page);
+    expect(fg).not.toBe(muted);
+    await expectSmallLabel(legend, fg, "600");
+    await expectSmallLabel(publicKey, muted, "500");
+    expect(await spaceBetween(legend, underLegend)).toBeGreaterThanOrEqual(8);
+  }
 });
 
 const NO_ORGS = "Add at least one Claude org UUID.";
