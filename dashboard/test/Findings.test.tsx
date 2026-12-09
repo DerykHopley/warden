@@ -671,6 +671,11 @@ describe("the filter tabs", () => {
   it("swaps the table and pushes the URL at once, and shows the new view path at the right", async () => {
     open();
     await screen.findByRole("table");
+    // A bare /findings opens on the defaults, and Every status is one of Status's tabs.
+    expect(tab("Status", "Open")).toHaveAttribute("aria-pressed", "true");
+    expect(tab("Status", "Every status")).toHaveAttribute("aria-pressed", "false");
+    expect(tab("Severity", "Any severity")).toHaveAttribute("aria-pressed", "true");
+    expect(tab("Module", "Any module")).toHaveAttribute("aria-pressed", "true");
     const entries = history.length;
 
     await userEvent.click(tab("Severity", "High"));
@@ -756,6 +761,8 @@ describe("selecting a Finding", () => {
     await userEvent.click(diskAsset as HTMLElement);
     expect(current()).toEqual([rowButton("The disk isn't encrypted")]);
     expect(address()).toBe(`/findings?finding=${ID.disk}`);
+    // A real <button>, so Enter and Space on it are the browser's.
+    expect(rowButton("The disk isn't encrypted").tagName).toBe("BUTTON");
   });
 
   it("keeps the selection when the page opens again at its URL (a reload or a shared link)", async () => {

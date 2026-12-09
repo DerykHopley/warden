@@ -397,10 +397,17 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
   );
 
   it.each<Role>(["admin", "member"])(
-    "shows the %s the next step once under the linked installation, its Findings a link to /findings (#969)",
+    "shows the %s the next step once, under both linked installations, its Findings a link to /findings (#969)",
     async (role) => {
-      renderSetup(role, { installations: linkedOf(42) });
+      renderSetup(role, { installations: linkedOf(42, 77) });
 
+      await vi.waitFor(() => expect(linkedLines()).toHaveLength(2));
+      expect(sectionLines().slice(0, 3)).toEqual([
+        `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+        `GitHub is linked: installation 77, since ${dayAndTimeWords(LINKED_AT)}.`,
+        NEXT_STEP,
+      ]);
+      expect(sectionLines().filter((line) => line === NEXT_STEP)).toHaveLength(1);
       const findings = await github().findByRole("link", { name: "Findings" });
       expect(findings).toHaveAttribute("href", "/findings");
       expect(findings.closest("p")).toHaveTextContent(NEXT_STEP);
@@ -490,6 +497,12 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
         `${label}: ${url}`,
       );
     }
+    // The server's read-only check (`READ_ONLY` in Guard's routes): contents and metadata, each read, nothing else.
+    expect(
+      within(step(1))
+        .getAllByRole("strong")
+        .map((permission) => permission.textContent),
+    ).toEqual(["Contents: Read-only", "Metadata: Read-only"]);
   });
 
   it("with the read app answering, shows the install link and the how-to closed", async () => {

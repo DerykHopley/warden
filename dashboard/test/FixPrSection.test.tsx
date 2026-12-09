@@ -577,20 +577,26 @@ describe("opening a Fix PR", () => {
     }
   });
 
-  it("the Team check's 429 before the POST says so", async () => {
-    const answers = [
-      meIn(OPEN.team, "member", { userId: ME }),
+  it.each<[string, () => Response, string]>([
+    [
+      "a Team not opened",
+      () => json(409, { error: "not opened" }),
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+    ],
+    [
+      "a 429",
       () => json(429, {}, { "Retry-After": "30" }),
-    ];
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
+  ])("the Team check's %s before the POST says so", async (_, me, words) => {
+    const answers = [meIn(OPEN.team, "member", { userId: ME }), me];
     const { card } = show(OPEN, {
       ...fixable(),
       me: () => answers.shift()!(),
       openFixPr: () => json(201, FIX_PR),
     });
     await userEvent.click(await openButton(card));
-    expect(await card.findByRole("alert")).toHaveTextContent(
-      "Too many sign-in attempts. Try again in 30 seconds.",
-    );
+    expect(await card.findByRole("alert")).toHaveTextContent(words);
   });
 
   it("the section's line doesn't take the card's own: after a refused Fix PR, a decision's Done line takes focus", async () => {

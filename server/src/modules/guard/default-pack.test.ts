@@ -1,5 +1,5 @@
-// The Default Pack as data (Guard spec, story 3): the Rules a Guard Scan checks, each with its Severity, title and fix,
-// and the Rules Guard's scanner says it covers.
+// The Default Pack as data (Guard spec, story 3): the Rules a Guard Scan checks, each with its topic, the agent
+// permission Rules' Severity, title and fix, and the Rules Guard's scanner says it covers.
 import { DEMO_OBSERVATIONS, demoRuns } from "@warden/contracts/demo";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../log.ts";

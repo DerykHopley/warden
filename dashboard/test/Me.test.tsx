@@ -2694,6 +2694,17 @@ describe("Your sessions", () => {
 
     expect(screen.queryByText("Your 50 newest sessions.")).not.toBeInTheDocument();
   });
+
+  it("is shown with the first day hidden, under Show your first day again", async () => {
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      mySessions: () => json(200, linkedWith([mySession(SESSION)])),
+    });
+    const section = await yourSessions();
+    const show = screen.getByRole("button", { name: "Show your first day again" });
+
+    expect(show.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });
 
 describe("Your sessions across a Team switch", () => {

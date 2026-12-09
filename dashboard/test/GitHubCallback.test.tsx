@@ -134,6 +134,17 @@ describe("GitHubCallbackPage", () => {
     });
   });
 
+  it("says 1 repo in the singular", async () => {
+    keep();
+    renderCallback("?code=the-code&state=the-state", { linkInstallation: linked(1) });
+
+    expect(
+      await screen.findByText(
+        "Linked installation 42: 1 repo. Warden is scanning it now; what it finds shows on Findings.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   // #968: nothing is being scanned, so no scanning words and no link to Findings: a link of 0 repos, or one that
   // started no Scan as the Team was at its hourly Scan limit.
   it.each([
