@@ -465,6 +465,175 @@ test("at 1024px, a Start here card, the Ask Warden button and the floating panel
   expect(header.size).toBe("11.52px");
 });
 
+/** Each token's value as the page computes it: a colour token as `rgb(…)`, a font token as its family list. */
+const tokens = (page: Page, colours: string[], fonts: string[]) =>
+  page.evaluate(
+    ({ colours, fonts }) => {
+      const read = (name: string, property: "color" | "fontFamily") => {
+        const probe = document.createElement("span");
+        probe.style[property] = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe)[property];
+        probe.remove();
+        return [name, value] as const;
+      };
+      return Object.fromEntries([
+        ...colours.map((name) => read(name, "color")),
+        ...fonts.map((name) => read(name, "fontFamily")),
+      ]);
+    },
+    { colours, fonts },
+  );
+
+/** A card's own surface: its background, its top border's width and colour, its shadow and its corner. */
+const cardSurface = (card: Locator) =>
+  card.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      background: style.backgroundColor,
+      borderWidth: style.borderTopWidth,
+      border: style.borderTopColor,
+      shadow: style.boxShadow,
+      radius: style.borderTopLeftRadius,
+    };
+  });
+
+/**
+ * Each element in `card` (itself included) that holds text of its own: its class, its colour and background, and
+ * whether it sits in a Severity pill.
+ */
+const textColours = (card: Locator) =>
+  card.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")]
+      .filter((element) =>
+        [...element.childNodes].some(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "",
+        ),
+      )
+      .map((element) => ({
+        className: element.className,
+        colour: getComputedStyle(element).color,
+        inPill: element.closest(".sev-pill") !== null,
+      })),
+  );
+
+const pillColours = (pill: Locator) =>
+  pill.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { colour: style.color, background: style.backgroundColor };
+  });
+
+// Stories 6 and 7 of spec #1448 (#1459): Start here's cards and Overview's journey cards are dark panel cards, the
+// chosen card and the current Level outlined with a thin --focus-line and no ring; a bronze "Fix these first" eyebrow
+// sits above Start here's heading, whose accessible name stays "Start here".
+for (const scheme of ["light", "dark"] as const) {
+  test(`at 1024px in ${scheme}, Start here's cards and Overview's journey cards are dark panel cards with a thin outline when chosen or current`, async ({
+    page,
+  }) => {
+    await openAt(page, 1024, scheme);
+    const token = await tokens(
+      page,
+      ["--panel", "--panel-fg", "--panel-muted", "--panel-line", "--focus-line", "--gold"],
+      ["--font-head"],
+    );
+    const panelCard = {
+      background: token["--panel"],
+      borderWidth: "1px",
+      border: token["--panel-line"],
+      shadow: "none",
+      radius: "6px",
+    };
+    const panelText = [token["--panel-fg"], token["--panel-muted"]];
+
+    const cards = page.locator(".start-here .finding-card");
+    const first = cards.first();
+    expect(await cardSurface(first)).toEqual(panelCard);
+    for (const part of [".card-title", ".card-rank"]) {
+      expect(await first.locator(part).evaluate((e) => getComputedStyle(e).color)).toBe(
+        token["--panel-fg"],
+      );
+    }
+
+    // Every piece of text on the card is panel text, but the Severity pill, which keeps its own colours.
+    const texts = await textColours(first);
+    expect(texts.filter((t) => t.inPill)).not.toHaveLength(0);
+    for (const text of texts.filter((t) => !t.inPill)) {
+      expect(panelText, `${text.className} on a Start here card`).toContain(text.colour);
+    }
+
+    // The card's pill is the table's pill for the same Finding.
+    const title = await first.locator(".card-title").textContent();
+    const row = page
+      .locator(".findings-table tbody tr")
+      .filter({ has: page.locator(".finding-title").getByText(title!, { exact: true }) });
+    expect(await pillColours(first.locator(".sev-pill"))).toEqual(
+      await pillColours(row.locator(".sev-pill")),
+    );
+
+    // The rank is a big figure in the heading font.
+    const rank = await first.locator(".card-rank").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { size: parseFloat(style.fontSize), family: style.fontFamily };
+    });
+    expect(rank.size).toBeGreaterThanOrEqual(32);
+    expect(rank.family).toBe(token["--font-head"]);
+
+    // Hovered, a card stays on the panel and its border lightens.
+    const second = cards.nth(1);
+    await second.hover();
+    expect(await cardSurface(second)).toMatchObject({
+      background: token["--panel"],
+      border: token["--panel-muted"],
+    });
+
+    // Chosen (and still under the pointer), a thin --focus-line outline and no ring.
+    await first.click();
+    await expect(first).toHaveAttribute("aria-current", "true");
+    expect(await cardSurface(first)).toMatchObject({
+      background: token["--panel"],
+      borderWidth: "1px",
+      border: token["--focus-line"],
+      shadow: "none",
+    });
+
+    // The bronze eyebrow above the heading; the heading and the list are still named "Start here" alone.
+    const eyebrow = page.locator(".start-here .eyebrow");
+    await expect(eyebrow).toHaveText("Fix these first");
+    expect(
+      await eyebrow.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { colour: style.color, transform: style.textTransform };
+      }),
+    ).toEqual({ colour: token["--gold"], transform: "uppercase" });
+    const heading = page.getByRole("heading", { name: "Start here", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(page.getByRole("list", { name: "Start here", exact: true })).toBeVisible();
+    const eyebrowBox = (await eyebrow.boundingBox())!;
+    expect(eyebrowBox.y + eyebrowBox.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
+
+    // Overview: each journey card on the panel, the current Level outlined in --focus-line, every bar bronze.
+    await page.goto("/overview");
+    const journey = page.locator(".journey-card");
+    await expect(journey).toHaveCount(3);
+    await expect(page.locator('.journey-card[data-state="current"]')).toHaveCount(1);
+    for (const card of await journey.all()) {
+      const current = (await card.getAttribute("data-state")) === "current";
+      expect(await cardSurface(card)).toEqual({
+        ...panelCard,
+        border: current ? token["--focus-line"] : token["--panel-line"],
+      });
+      for (const text of await textColours(card)) {
+        expect(panelText, `${text.className} on a journey card`).toContain(text.colour);
+      }
+      const bar = await card.locator(".journey-bar").evaluate((element) => ({
+        track: getComputedStyle(element).backgroundColor,
+        fill: getComputedStyle(element.firstElementChild!).backgroundColor,
+      }));
+      expect(bar).toEqual({ track: token["--panel-line"], fill: token["--gold"] });
+    }
+  });
+}
+
 // Story 3 of spec #1448: from 900px the header is a left sidebar, the brand above the Pages list, its links one per
 // line, each with an icon; under 900px it stays the top bar above the page, with no icons.
 test("at 1024px the Pages list is a sidebar left of the page, the current page marked; at 390px the header is the top bar above it", async ({

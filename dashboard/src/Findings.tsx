@@ -414,6 +414,8 @@ function TopFive(props: {
   if (props.findings.length === 0) return null;
   return (
     <section className="start-here" aria-labelledby="start-here">
+      {/* Its own line, not the heading's ::before, so the heading and the list stay named "Start here" alone. */}
+      <p className="eyebrow">Fix these first</p>
       <h2 id="start-here">Start here</h2>
       <ol className="top-five" aria-labelledby="start-here">
         {props.findings.map((finding, i) => (
