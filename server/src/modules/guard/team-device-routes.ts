@@ -4,10 +4,11 @@
 // its Findings again under the new kind's Standing acceptances, the Admin as a reopen's Actor (#887). The Team is
 // always the session's, never the request's. No answer carries a token or its hash. Nothing here logs: the app's
 // request line is the only line.
-import { DeviceKindChangeBody, type TeamDevicesBody } from "@warden/contracts";
+import { DeviceKindChangeBody, type NoTeamBody, type TeamDevicesBody } from "@warden/contracts";
 import { z } from "zod";
 import type { MountRoutes } from "../../app.ts";
 import { isoDateTime } from "../../findings/index.ts";
+import type { Members } from "../../members.ts";
 import { refusedBody } from "../../refused-body.ts";
 import type { Devices } from "./devices.ts";
 
@@ -17,11 +18,22 @@ const NO_SUCH_DEVICE = { error: "No such Device" };
 
 export function teamDeviceRoutes({
   devices,
+  members,
 }: {
   devices: Pick<Devices, "list" | "setKind">;
+  /** The Team's people, whose read refuses someone Clerk's membership list no longer holds (#1357). */
+  members: Pick<Members, "list">;
 }): MountRoutes {
   return (app, requireRole) => {
+    // A session token can outlive its person's membership, and the leave step keeps the last Admin's Role row (threat
+    // A8), so requireRole alone lets them in. They're checked as `GET /api/team/members` checks them: when Clerk's list
+    // doesn't hold them, they're answered as no Team, with no Device (#1357). It runs the leave step as a People read
+    // does.
     app.get(TEAM_DEVICES_PATH, requireRole("lead"), async (c) => {
+      const people = await members.list(c.get("team"), c.get("session").userId);
+      if (people.kind === "not_in_team") {
+        return c.json({ error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody, 403);
+      }
       const listed = await devices.list(c.get("team"));
       const body: TeamDevicesBody = {
         devices: listed.map((device) => ({

@@ -95,6 +95,14 @@ const deviceRows = async (t: string) =>
     ).map(({ id, ...row }) => [id, row]),
   );
 
+/** `userId`'s Role in Team `t`, from their Role row, or undefined when they have none. */
+const roleOf = async (t: string, userId: string) =>
+  (
+    await withTeam(t, (tx) =>
+      tx.selectFrom("team_members").select("role").where("user_id", "=", userId).executeTakeFirst(),
+    )
+  )?.role;
+
 /** A report with SafeAgents and the plugin installed, so each part of the body is stored. */
 const fullReport = reportOf(ORG_A, {
   safeagents: { sha256: "b".repeat(64) },
@@ -250,6 +258,40 @@ describe("who lists Devices", () => {
       expect(answer.text).not.toMatch(/token/i);
     }
   });
+
+  // As `GET /api/team/members` refuses them: Clerk's membership list no longer holds the person, while their Role row
+  // is kept, as the leave step keeps the last Admin's (threat A8), or as it stands before any leave step runs (#1357).
+  it.each([
+    ["a Lead whose Role row no leave step has dropped yet", LEAD, false],
+    ["the last Admin, kept by a People read's leave step", ADMIN, true],
+  ])(
+    "refuses a person who has left the Team 403 no_team, with no Device: %s (#1357)",
+    async (_name, leaver, peopleRead) => {
+      const { app, clock, inClerk } = appWith();
+      const t = await team();
+      const { device_id } = await linked(suite, app, clock, t);
+      inClerk.delete(leaver);
+      if (peopleRead) {
+        const people = await call(app, suite.key, "GET", "/api/team/members", {
+          as: LEAD,
+          teamId: t,
+        });
+        expect(people.status).toBe(200);
+      }
+      expect(await roleOf(t, leaver)).toBe(leaver === ADMIN ? "admin" : "lead");
+
+      const answer = await listAs(app, leaver, t);
+
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ error: "Choose a Team first", code: "no_team" });
+      expect(answer.text).not.toContain(device_id);
+      // Someone still in the Team lists it as before.
+      const stays = leaver === ADMIN ? LEAD : ADMIN;
+      const asStays = await listAs(app, stays, t);
+      expect(asStays.status).toBe(200);
+      expect(TeamDevicesBody.parse(asStays.body).devices.map((d) => d.id)).toEqual([device_id]);
+    },
+  );
 });
 
 describe("a Device's kind", () => {
