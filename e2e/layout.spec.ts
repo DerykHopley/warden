@@ -770,6 +770,154 @@ test("at 2200px with the panel floating, the page stays within 1480px, centred b
   await expectNoSidewaysScroll(page);
 });
 
+// The pages' layouts follow the column's width (`@container app-column`) the moment a floating panel comes or goes at
+// 1280px, in every browser, not only on the next resize (#1491: Firefox didn't re-run them when the room was the
+// column's own padding). Findings' Start here proves it for every container query: under 640px its cards sit one per
+// row, from 640px in a grid. Each way ends as a fresh load in that state lays the page out.
+type Stored = { mode: "closed" | "floating" | "pinned"; width: number };
+const STORED_CLOSED: Stored = { mode: "closed", width: 400 };
+const STORED_FLOATING: Stored = { mode: "floating", width: 400 };
+
+/** Start here's cards' distinct lefts, rounded to whole pixels, left to right. */
+const startHereLefts = (page: Page) =>
+  page
+    .locator(".top-five > li")
+    .evaluateAll((cards) =>
+      [...new Set(cards.map((card) => Math.round(card.getBoundingClientRect().left)))].sort(
+        (a, b) => a - b,
+      ),
+    );
+
+/** Start here's card lefts and `main.page`'s height, as they are now. */
+const findingsLayout = async (page: Page) => ({
+  lefts: await startHereLefts(page),
+  height: (await page.locator("main.page").boundingBox())!.height,
+});
+
+/** Waits for the open panel's slide to end, so nothing on the page is still moving. */
+const panelSettled = (page: Page) =>
+  floatingPanel(page).evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+
+/**
+ * Opens /findings at 1280px freshly, with `stored` as the panel's stored choice, and waits for the page's content
+ * (What Warden checked's four totals too) and any open panel to settle. Call it once the page is on Warden's origin.
+ */
+async function freshFindings(page: Page, stored: Stored) {
+  await page.evaluate(
+    (value) => localStorage.setItem("warden.askWardenPanel", value),
+    JSON.stringify(stored),
+  );
+  await openAt(page, 1280, "light");
+  await expect(page.locator(".checked-totals > div")).toHaveCount(4);
+  if (stored.mode === "closed") {
+    await expect(floatingPanel(page)).toHaveCount(0);
+  } else {
+    await expect(floatingPanel(page)).toHaveAttribute("data-shown", stored.mode);
+    await panelSettled(page);
+  }
+}
+
+test("at 1280px, opening the floating panel from its button puts the page in the column's under-640px layout, and closing it with ✕ puts it back", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  await freshFindings(page, STORED_FLOATING);
+  const freshFloating = await findingsLayout(page);
+  expect(freshFloating.lefts).toHaveLength(1);
+
+  await freshFindings(page, STORED_CLOSED);
+  const before = await findingsLayout(page);
+  expect(before.lefts.length).toBeGreaterThan(1);
+
+  await openFloating(page);
+  expect(await findingsLayout(page)).toEqual(freshFloating);
+
+  await floatingPanel(page).getByRole("button", { name: "Close Ask Warden" }).click();
+  await expect(floatingPanel(page)).toHaveCount(0);
+  expect(await findingsLayout(page)).toEqual(before);
+});
+
+/**
+ * The other ways the floating panel comes and goes at 1280px: each starts from a fresh load stored as `from`, and ends
+ * as a fresh load stored as `ends` lays Start here out. Unpin's width is one where pinned leaves the column 640px or
+ * wider and floating leaves it under 640px, so the way crosses the breakpoint as the others do.
+ */
+const PANEL_WAYS: {
+  way: string;
+  from: Stored;
+  ends: Stored;
+  act: (page: Page) => Promise<void>;
+}[] = [
+  {
+    way: "closing it with Esc",
+    from: STORED_FLOATING,
+    ends: STORED_CLOSED,
+    act: async (page) => {
+      await page.keyboard.press("Escape");
+      await expect(floatingPanel(page)).toHaveCount(0);
+    },
+  },
+  {
+    way: "opening it by selecting a Finding's row",
+    from: STORED_CLOSED,
+    ends: STORED_FLOATING,
+    act: async (page) => {
+      await page.locator(".findings-table .finding-link").first().click();
+      await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+      await panelSettled(page);
+    },
+  },
+  {
+    way: "Unpin",
+    from: { mode: "pinned", width: 368 },
+    ends: { mode: "floating", width: 368 },
+    act: async (page) => {
+      await floatingPanel(page).getByRole("button", { name: "Unpin", exact: true }).click();
+      await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+      await panelSettled(page);
+    },
+  },
+];
+
+for (const { way, from, ends, act } of PANEL_WAYS) {
+  test(`at 1280px, ${way} keeps Start here in step with the column`, async ({ page }) => {
+    await openAt(page, 1280, "light");
+    await freshFindings(page, ends);
+    const expected = await startHereLefts(page);
+
+    await freshFindings(page, from);
+    // The way crosses the column's 640px breakpoint: Start here lays out otherwise before it.
+    expect(await startHereLefts(page)).not.toEqual(expected);
+    await act(page);
+    expect(await startHereLefts(page)).toEqual(expected);
+  });
+}
+
+test("at 1280px with the panel stored 680px wide, opened floating, What Warden checked's totals and every label stay inside the page", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  await freshFindings(page, { mode: "closed", width: 680 });
+  await openFloating(page);
+  const pageRight = await page
+    .locator("main.page")
+    .evaluate((main) => main.getBoundingClientRect().right);
+  const pastTheEdge = await page
+    .locator("main.page *")
+    .evaluateAll(
+      (all, right) =>
+        all
+          .filter((el) => el.getBoundingClientRect().right > right + 0.5)
+          .map((el) => el.outerHTML.slice(0, 80)),
+      pageRight,
+    );
+  expect(pastTheEdge).toEqual([]);
+  await expect(page.locator(".checked-totals > div")).toHaveCount(4);
+  await expectNoSidewaysScroll(page);
+});
+
 // Setup and its GitHub pages, the read app's and the write app's (#224, story 5), as an Admin sees them: both apps'
 // settings, the Team's write grant, the Team's repos with their last Scans (one ref long enough to wrap) and a refused
 // Scan now are faked in the browser, and each callback page, opened with no sign-in kept, shows its refusal.
