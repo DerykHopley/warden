@@ -1,31 +1,37 @@
 /* Warden's design tokens: docs/design.md names and explains them; the values live here only.
-   Direction E, copied from the [data-variant="E"] blocks of prototypes/dashboard/index.html
-   (branch prototype/dashboard-directions). No web fonts load: each stack falls back to system fonts. */
+   The warm restyle, copied from the :root[data-palette="warm"] blocks of prototypes/restyle/restyle.css (branch
+   prototype/job-board-design, commit 39b7ff89), building on direction E. One web font loads, Source Serif 4, from
+   Warden's own origin (the @font-face rules below the tokens); every other stack falls back to system fonts. */
 :root {
   color-scheme: light dark;
-  --bg: #f7f5f0;
+  --bg: #f3f1ec;
   --surface: #fffefb;
-  --fg: #26241f;
-  --muted: #69655c;
-  --line: #e6e1d6;
-  --chip: #f0ebe1;
-  --accent: #36569a;
-  --accent-fg: #fff;
-  --sev-crit: #9b3434;
-  --sev-high: #8f5416;
-  --sev-med: #5f6b78;
-  --sev-low: #6b665d;
-  --tint-crit: #f6e4e1;
-  --tint-high: #f7ead9;
-  --tint-med: #e8ecf0;
-  --tint-low: #efede8;
-  --focus-bg: #eef2f8;
-  --focus-line: #cdd8ea;
-  --ok: #3d7a52;
+  --fg: #1c1a17;
+  --muted: #6e675d;
+  --line: #e2ddd3;
+  --chip: #ece8df;
+  --accent: #1c1a17;
+  --accent-fg: #ffffff;
+  --gold: #8b6a32;
+  --sev-crit: #b4382a;
+  --sev-high: #b0661a;
+  --sev-med: #8b6a32;
+  --sev-low: #6e675d;
+  --tint-crit: #f8ebe7;
+  --tint-high: #f8efe2;
+  --tint-med: #f4eee2;
+  --tint-low: #ece8df;
+  --focus-bg: #f5efe3;
+  --focus-line: #d6c4a0;
+  --ok: #4f7a4a;
+  --panel: #2b251f;
+  --panel-fg: #f6f1e8;
+  --panel-muted: #b9ad9a;
+  --panel-line: #3d352c;
   --s1: #36569a;
   --s2: #8f5416;
-  --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
-  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+  --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(60, 50, 30, 0.06), 0 4px 14px rgba(60, 50, 30, 0.05);
@@ -33,33 +39,66 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1c1a;
-    --surface: #262421;
-    --fg: #ece7dc;
-    --muted: #a6a093;
-    --line: #3a3732;
-    --chip: #302d29;
-    --accent: #a3b9e6;
-    --accent-fg: #1d1c1a;
-    --sev-crit: #e7978f;
-    --sev-high: #e6b57d;
-    --sev-med: #a9b6c4;
-    --sev-low: #9d978b;
-    --tint-crit: #3a2624;
-    --tint-high: #3a2e20;
-    --tint-med: #2a2f35;
-    --tint-low: #2c2a27;
-    --focus-bg: #252b36;
-    --focus-line: #38465c;
-    --ok: #8fc19c;
+    --bg: #14120f;
+    --surface: #1c1915;
+    --fg: #f1ece3;
+    --muted: #a59c8e;
+    --line: #2f2a24;
+    --chip: #26221d;
+    --accent: #f1ece3;
+    --accent-fg: #14120f;
+    --gold: #cfa964;
+    --sev-crit: #f08a7a;
+    --sev-high: #e9a25a;
+    --sev-med: #cfa964;
+    --sev-low: #b9b0a2;
+    --tint-crit: #2e1a16;
+    --tint-high: #2c2116;
+    --tint-med: #2a2318;
+    --tint-low: #26221d;
+    --focus-bg: #2a2318;
+    --focus-line: #6b5530;
+    --ok: #8fbf86;
+    --panel: #2e261d;
+    --panel-fg: #f6f1e8;
+    --panel-muted: #bdb09b;
+    --panel-line: #44392d;
     --s1: #6f8fd6;
     --s2: #c98a3e;
-    --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
-    --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+    --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
     --radius: 10px;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 14px rgba(0, 0, 0, 0.18);
   }
+}
+
+/* Source Serif 4 (Adobe, SIL Open Font License: fonts/LICENSE.md), served from Warden's own origin: Vite fingerprints
+   each file into the build's assets, so the CSP's default-src 'self' covers it and no visitor's address goes to a font
+   host. One upright variable file per subset (Latin, Latin Extended), weights 200 to 900, from Fontsource's
+   @fontsource-variable/source-serif-4 5.3.2. No italic file: the app sets no italic text. `swap` shows the fallback
+   serif until the file arrives, and keeps it when the file never does. */
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("./fonts/source-serif-4-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("./fonts/source-serif-4-latin-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 *,
