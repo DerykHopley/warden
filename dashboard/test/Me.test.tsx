@@ -21,6 +21,7 @@ import { useCallback } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import type { PageProps } from "../src/App.tsx";
+import { READ_WAIT_MS } from "../src/bounded-wait.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import { useFirstDayStart } from "../src/first-day-start.ts";
@@ -1988,6 +1989,101 @@ describe("You're set up (#1391)", () => {
       expect(setUp()).not.toBeInTheDocument();
     },
   );
+});
+
+// #1399: an Admin's Your modules arrives above Your sessions once its read answers, so the sections under it wait for
+// that read on Findings' bound (READ_WAIT_MS), and nothing moves when it lands inside it. Past the bound they show, and
+// Your modules still arrives. Where the heading sits, before and after, is e2e/me.spec.ts's. Only the timeouts are
+// fake, so the reads answer at once and the test holds the Overview and moves the clock.
+describe("the sections under Your modules wait for its read (#1399)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Lets the answers already given be read and rendered without moving the fake clock (`setImmediate` isn't faked). */
+  const answersRead = () =>
+    act(async () => {
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    });
+  const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
+  const sessionsShown = () => screen.queryByRole("region", { name: "Your sessions" });
+  /** The Admin's link card under Your sessions, once the first day is hidden with no link. */
+  const linkCard = () => screen.queryByRole("heading", { level: 3, name: "Link your laptop" });
+
+  const DONE_PATH = startOf({
+    githubConnected: true,
+    reposChosen: true,
+    scanRun: true,
+    invited: true,
+  });
+  const cases = [
+    ["an Admin whose path is done", { firstDayStart: DONE_PATH }, false],
+    [
+      "an Admin whose first day is hidden",
+      {
+        firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+        firstDayStart: startOf({ githubConnected: true }),
+      },
+      true,
+    ],
+  ] as const;
+
+  it.each(cases)(
+    "for %s, shows Your sessions at the bound when the Overview is later, and Your modules once it answers",
+    async (_, routes, hidden) => {
+      const held = deferred<Response>();
+      renderMe("admin", { ...routes, overview: () => held.promise });
+      await answersRead();
+      expect(callsTo("/api/overview")).toHaveLength(1);
+      expect(sessionsShown()).not.toBeInTheDocument();
+      expect(linkCard()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - 1));
+      expect(sessionsShown()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(sessionsShown()).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Your sessions" })).toBeVisible();
+      if (hidden) expect(linkCard()).toBeVisible();
+      expect(yourModules()).not.toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+
+      const block = yourModules();
+      expect(block).toBeInTheDocument();
+      expect(before(block!, sessionsShown()!)).toBe(true);
+    },
+  );
+
+  it.each(cases)(
+    "for %s, shows Your sessions with Your modules when the Overview answers inside the bound",
+    async (_, routes) => {
+      const held = deferred<Response>();
+      renderMe("admin", { ...routes, overview: () => held.promise });
+      await answersRead();
+      expect(sessionsShown()).not.toBeInTheDocument();
+
+      held.resolve(await NOTHING_STARTED_ROUTES.overview!());
+      await answersRead();
+
+      expect(yourModules()).toBeInTheDocument();
+      expect(sessionsShown()).toBeInTheDocument();
+    },
+  );
+
+  it.each<[string, Role]>([
+    ["a Member", "member"],
+    ["an Admin on her path's first step, with no Your modules", "admin"],
+  ])("doesn't hold Your sessions for %s, whatever the Overview does", async (_, role) => {
+    renderMe(role, { overview: () => deferred<Response>().promise });
+    await answersRead();
+
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+    expect(sessionsShown()).toBeInTheDocument();
+    expect(yourModules()).not.toBeInTheDocument();
+  });
 });
 
 describe("the link step", () => {

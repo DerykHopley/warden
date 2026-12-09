@@ -33,6 +33,7 @@ import {
 import { NOT_ANSWERING, sentence, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
+import { useBoundedWait } from "./bounded-wait.ts";
 import { sayRefused } from "./change-refused.ts";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
@@ -205,7 +206,9 @@ async function readOwnLaptop(
  * the first-day start read and the Overview; under a done path, the Overview alone, beside `pathStart` (the shell's
  * start, the path's). Null until the first read answers, so no answer is taken against a start not yet read. While a
  * new read is under way, the last start for the same Team stays, so Your modules doesn't drop its Done. A refused read
- * counts as nothing started: every step still shows, as a link.
+ * counts as nothing started: every step still shows, as a link. `waiting` is true while the start is null and the page
+ * still waits on it, at most READ_WAIT_MS from its ask, so the sections under Your modules hold their place (#1399);
+ * past the bound the start still comes once its read answers.
  */
 function useModulesStart(
   getToken: GetToken,
@@ -213,7 +216,7 @@ function useModulesStart(
   reading: ModulesReading,
   pathStart: FirstDayStartBody | null,
   onSessionEnded: () => void,
-): TeamStart | null {
+): { start: TeamStart | null; waiting: boolean } {
   const ask = useCallback(
     (): Promise<StartRead> =>
       reading === "own"
@@ -250,9 +253,15 @@ function useModulesStart(
   if (answered !== null && (last?.team !== team || last.start !== answered)) {
     setLast({ team, start: answered });
   }
-  if (answered !== null) return answered;
-  if (last?.team === team) return last.start;
-  return result === "loading" ? null : modulesStart(reading === "path" ? pathStart : null, null);
+  const start =
+    answered ??
+    (last?.team === team
+      ? last.start
+      : result === "loading"
+        ? null
+        : modulesStart(reading === "path" ? pathStart : null, null));
+  const { waiting } = useBoundedWait(reading !== "off" && start === null, ask);
+  return { start, waiting };
 }
 
 /**
@@ -495,7 +504,15 @@ export function MePage({
     : shown.firstDay.dismissed
       ? "own"
       : "path";
-  const start = useModulesStart(getToken, me.team, modulesReading, pathStart, onSessionEnded);
+  // While its read hasn't answered, the sections under it wait, on Findings' bound (#1399): Your modules lands above
+  // them, so inside the bound they show with it and never move down. Past it they show, and Your modules still comes.
+  const { start, waiting: modulesWaiting } = useModulesStart(
+    getToken,
+    me.team,
+    modulesReading,
+    pathStart,
+    onSessionEnded,
+  );
   // Read apart from the start: Guard's laptop step fills in once it answers, and nothing else waits on it (#1214). Read
   // while the path shows too: Your sessions' line follows it (#1224).
   const ownLaptop = useOwnLaptop(
@@ -635,42 +652,48 @@ export function MePage({
         {/* An Admin's started modules: under Show your first day again once it's hidden (#945, #1358), or under the
             path's You're set up once it's done (#1391). */}
         {modules.length > 0 && <YourModules cards={modules} />}
-        {shown !== null && (
-          // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
-          <YourSessions
-            key={shown.link?.pseudonym ?? ""}
-            getToken={getToken}
-            team={me.team}
-            onSessionEnded={onSessionEnded}
-            panel={panel}
-            firstDayShown={!shown.firstDay.dismissed}
-            hasLaptopProfile={shown.hasLaptopProfile}
-            admin={me.role === "admin"}
-            hasOwnDevice={ownLaptop.hasDevice}
-            onAnswered={onSessionsAnswered}
-          />
-        )}
-        {(adminLinkStep || adminConnect !== null) && (
-          // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
-          // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
-          // profile the Connect step takes the form's place (#910). The Connect step shows here whenever they have a
-          // profile, the first-day path shown or not and linked or not, as Guard's laptop step links to it (#1214).
-          <section className="card admin-link">
-            {adminLinkStep && (
-              <LinkStep
-                getToken={getToken}
-                team={me.team}
-                onSessionEnded={onSessionEnded}
-                refreshMe={refreshMe}
-                stillIn={stillIn}
-                onLinked={onLinked}
-                onHasLaptopProfile={readAgainForProfile}
-                link={shown.link}
-              />
-            )}
-            {adminConnect !== null && <ConnectStep team={adminConnect} headingRef={connectRef} />}
-          </section>
-        )}
+        {/* Hidden, not left out, while they wait for Your modules (#1399): Your sessions is read meanwhile, and
+            hiding the first day doesn't mount them anew. A plain block, so their margins and column are as without
+            it. */}
+        <div hidden={modulesWaiting || undefined}>
+          {shown !== null && (
+            // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
+            <YourSessions
+              key={shown.link?.pseudonym ?? ""}
+              getToken={getToken}
+              team={me.team}
+              onSessionEnded={onSessionEnded}
+              panel={panel}
+              firstDayShown={!shown.firstDay.dismissed}
+              hasLaptopProfile={shown.hasLaptopProfile}
+              admin={me.role === "admin"}
+              hasOwnDevice={ownLaptop.hasDevice}
+              onAnswered={onSessionsAnswered}
+            />
+          )}
+          {(adminLinkStep || adminConnect !== null) && (
+            // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or
+            // a Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a
+            // Laptop profile the Connect step takes the form's place (#910). The Connect step shows here whenever they
+            // have a profile, the first-day path shown or not and linked or not, as Guard's laptop step links to it
+            // (#1214).
+            <section className="card admin-link">
+              {adminLinkStep && (
+                <LinkStep
+                  getToken={getToken}
+                  team={me.team}
+                  onSessionEnded={onSessionEnded}
+                  refreshMe={refreshMe}
+                  stillIn={stillIn}
+                  onLinked={onLinked}
+                  onHasLaptopProfile={readAgainForProfile}
+                  link={shown.link}
+                />
+              )}
+              {adminConnect !== null && <ConnectStep team={adminConnect} headingRef={connectRef} />}
+            </section>
+          )}
+        </div>
       </div>
     </>
   );

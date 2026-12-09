@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { askAboutTeam } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { AssetRef } from "./AssetRef.tsx";
+import { READ_WAIT_MS, useBoundedCall } from "./bounded-wait.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { deviceName, fetchTeamDevicesInTeam, type DevicesResult } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
@@ -63,32 +64,9 @@ const here = () => location.pathname + location.search;
 /**
  * How long the page waits for What Warden checked's read (#1293), and for the repos its line under the summary reads
  * (#1297), after the Findings list answers, before it shows without them. An answer after that isn't shown on this page
- * load, so Start here and the table never move down.
+ * load, so Start here and the table never move down. Each is a `useBoundedCall`, enabled once the list has answered.
  */
-export const COVERAGE_WAIT_MS = 1000;
-
-/**
- * A read the page waits for at most COVERAGE_WAIT_MS once `enabled` (the list has answered), then shows without.
- * `waiting` is true while the page still waits on it; `result` is its answer, or `null` while it's asked for or once the
- * wait ran out on it: a late answer isn't shown on this page load. A new `ask` (a Team switch) gets its own wait.
- */
-function useBoundedCall<T extends { kind: string }>(
-  ask: (signal: AbortSignal) => Promise<T>,
-  enabled: boolean,
-  onSessionEnded: () => void,
-): { waiting: boolean; result: T | null } {
-  const call = useWardenCall<T>(ask, onSessionEnded);
-  // The read the wait ran out on.
-  const [timedOut, setTimedOut] = useState<typeof ask | null>(null);
-  const late = timedOut === ask;
-  const waiting = enabled && call.result === "loading" && !late;
-  useEffect(() => {
-    if (!waiting) return;
-    const wait = setTimeout(() => setTimedOut(() => ask), COVERAGE_WAIT_MS);
-    return () => clearTimeout(wait);
-  }, [waiting, ask]);
-  return { waiting, result: late || call.result === "loading" ? null : call.result };
-}
+export const COVERAGE_WAIT_MS = READ_WAIT_MS;
 
 /** A page whose line under the summary reads no repos: a Member with Findings, or no Team. Never asks Warden. */
 const REPOS_NOT_READ = { kind: "not-read" } as const;

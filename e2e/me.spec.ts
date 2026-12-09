@@ -10,7 +10,8 @@
 // follows step 1's Scan now to Setup and starts one (story 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
 // A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). Last, the
-// sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413).
+// sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413),
+// and Your sessions doesn't move when an Admin's Your modules arrives above it (#1399).
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import type {
@@ -919,3 +920,65 @@ test("while the path's start read is held, Your sessions already sits in the ste
   ).toBeLessThanOrEqual(1);
   await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, 1600);
 });
+
+// #1399: an Admin's Your modules lands above Your sessions once its read answers, so the sections under it wait for
+// that read, at most the page's bound (READ_WAIT_MS, 1 s), and nothing moves when it lands. GET /api/overview, the read
+// both cases share, is held OVERVIEW_DELAY_MS, well under the bound, then answered by the e2e server. Ada's path is
+// done (answered in the browser, as story 12's), or her stored first day is hidden (the global setup). Your sessions'
+// heading top is recorded in the page the moment it first shows under her path's card, or under Show your first day
+// again, so the check doesn't hang on how fast the test reads it. Before the path's start answers, Your sessions can
+// show under "Loading your page…" (#1413): the path landing above it then is a move of its own, not this one.
+const OVERVIEW_DELAY_MS = 300;
+
+for (const { who, open, under } of [
+  {
+    who: "whose path is done",
+    open: async (page: Page) => {
+      await page.route("**/api/me/first-day/start", (route) =>
+        route.fulfill({ json: { ...ADMIN_STEP_4, invited: true } satisfies FirstDayStartBody }),
+      );
+      await showFirstDay(page);
+    },
+    under: ".path-card",
+  },
+  { who: "whose first day is hidden", open: async () => {}, under: ".first-day-again" },
+]) {
+  test(`for an Admin ${who}, Your sessions doesn't move when Your modules arrives inside the wait (#1399)`, async ({
+    page,
+    signIn,
+  }) => {
+    await open(page);
+    await signIn(ADA);
+    await page.route("**/api/overview", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, OVERVIEW_DELAY_MS));
+      await route.continue();
+    });
+    await page.addInitScript((under) => {
+      const shown = window as Window & { firstTop?: number };
+      new MutationObserver((_, observer) => {
+        const heading = [...document.querySelectorAll("h2")].find(
+          (h) => h.textContent === "Your sessions",
+        );
+        if (heading === undefined || document.querySelector(under) === null) return;
+        if (!heading.checkVisibility()) return;
+        shown.firstTop = heading.getBoundingClientRect().top;
+        observer.disconnect();
+      }).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden"],
+      });
+    }, under);
+    await page.goto("/me");
+
+    const modules = page.getByRole("region", { name: "Your modules" });
+    await expect(modules.getByRole("heading", { level: 3 }).first()).toBeVisible();
+    const { heading } = yourSessions(page);
+    await expect(heading).toBeVisible();
+
+    const firstTop = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
+    expect(firstTop).toBeDefined();
+    expect(await heading.evaluate((h) => h.getBoundingClientRect().top)).toBe(firstTop);
+  });
+}
