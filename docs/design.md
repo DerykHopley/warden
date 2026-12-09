@@ -8,7 +8,7 @@ Keep this file short enough to read before each UI ticket: a component gets a ro
 
 ## Source and approval
 
-- **Identity from:** the owner's own idea, chosen by prototype on 2026-11-24 (direction E below). The prototype, all five directions, is on the branch `prototype/dashboard-directions` (`prototypes/dashboard/index.html`, open it in a browser).
+- **Identity from:** the warm restyle, chosen by prototype on 2026-12-09 (spec #1448): the branch `prototype/job-board-design`, folder `prototypes/restyle/`, commit `39b7ff89` (serve the folder and open `findings.html?style=new&palette=warm&look=home&layout=room`). It builds on direction E, the owner's own idea, chosen by prototype on 2026-11-24 (Decisions, below): all five directions are on the branch `prototype/dashboard-directions` (`prototypes/dashboard/index.html`, open it in a browser).
 - **Visual changes approved by:** the owner. A ticket that needs a visual choice this file doesn't settle goes to them: a static choice with a screenshot of each option, side by side; an interactive one (a handle, drag, resize, focus, hover, motion, keyboard) as a "try this" step in the owner preview or the live app.
 
 ## Identity
@@ -21,7 +21,7 @@ Keep this file short enough to read before each UI ticket: a component gets a ro
 
 | Area | Decision | Why | Rejected |
 |---|---|---|---|
-| Overall look | **E, "combined, friendlier"**: A's quiet document look (paper background, serif headings, one ink-blue accent), made about 15% friendlier (rounded corners, soft shadows, tinted severity pills, plain-language lines) | Calm and formal enough for an audit, warm enough for a founder at Quick | **A Quiet ledger** (clean, but too bare); **B Calm console** (dense dark developer tool; kept its detail panel); **C Friendly guide** (too playful; kept its cards); **D Combined** (right structure, a little cold) |
+| Overall look | **The warm restyle** (spec #1448) on **E, "combined, friendlier"**: A's quiet document look made about 15% friendlier (rounded corners, soft shadows, tinted severity pills, plain-language lines), in a warm palette (paper off-white, warm ink text, ink-black buttons, bronze for what's current or selected, a dark brown panel for contrast cards, brick, amber and bronze severity) and one serif, Source Serif 4, for everything but code | Calm and formal enough for an audit, warm enough for a founder at Quick; the app and the signed-out landing page read as one product | **A Quiet ledger** (clean, but too bare); **B Calm console** (dense dark developer tool; kept its detail panel); **C Friendly guide** (too playful; kept its cards); **D Combined** (right structure, a little cold); **E's ink-blue accent and sans body** (the app and the landing page looked like two products); **the restyle prototype's cool palette** (a bright blue accent, a geometric sans) **and its "app" look** (a grotesk display face, soft cards) |
 | Main screen | **Findings**: a one-line summary, the top 5 as cards, then the full table with filters | A developer's question is "what do I fix?"; cards make the first five obvious in a short visit | Dashboard of charts; cards for everything |
 | The journey | Quick → Standard → Audit-ready lives on **Overview**, with the trend and "Are we ready for the audit?". Findings shows the Level as one header line linking to it | The journey means a lot to a manager or security officer and nothing to a developer | A journey strip on every page (C) |
 | Side panel | **One panel, "Ask Warden"**: closed (a button), floating, or pinned beside the page with a draggable divider. The chat fills its height; a **detail card** for the focused item (a Finding, or a Control on Overview) slots in above the chat, in its own tint, with its own ✕ | Deep-dive and conversation share one context; pinning suits a developer digging in, closed suits a glance. Follows Patch's bubble-to-pinned chat | Always-open panel (B, D: empty space on Overview); separate detail drawer and chat bubble |
@@ -31,9 +31,11 @@ Keep this file short enough to read before each UI ticket: a component gets a ro
 
 ## Tokens
 
-Each token is defined in light and dark. Starting values are in the prototype's `[data-variant="E"]` blocks; the walking skeleton copies them into the stylesheet.
+Each token is defined in light and dark. Starting values are in the restyle prototype's `:root[data-palette="warm"]` blocks (`prototypes/restyle/restyle.css`, commit `39b7ff89`), copied into the stylesheet; `--s1`, `--s2`, `--radius` and `--shadow` keep direction E's.
 
 **The stylesheet:** `dashboard/src/styles.css` (light under `:root`, dark under `@media (prefers-color-scheme: dark)`).
+
+**The font:** Source Serif 4 (SIL Open Font License), one upright variable file per subset (Latin, Latin Extended) in `dashboard/src/fonts/`, served from Warden's own origin, never from a font host, so the CSP stays `default-src 'self'` and no visitor's address leaves for one. While it loads, or if it never does, text shows in the rest of the stack.
 
 | Token | Value lives in | Use for | Not for |
 |---|---|---|---|
@@ -43,16 +45,21 @@ Each token is defined in light and dark. Starting values are in the prototype's 
 | `--muted` | `:root` | secondary text, metadata, labels | body text |
 | `--line` | `:root` | borders, dividers, table rules | |
 | `--chip` | `:root` | selected row, user chat message, quiet fills | |
-| `--accent` | `:root` | the one main action per screen, links, selected card border, pinned state | decoration, severity |
+| `--accent` | `:root` | ink-black (light ink in dark): the one main action per screen, links, selected card border, pinned state | decoration, severity |
 | `--accent-fg` | `:root` | text on `--accent` | |
+| `--gold` | `:root` | bronze: what's current or selected (the sidebar's edge bar on the current page, Start here's eyebrow, the current Level's bar) | body text, severity |
+| `--panel` | `:root` | the dark brown contrast cards' background (Start here, Overview's journey) | anything but a contrast card |
+| `--panel-fg` | `:root` | text on `--panel` | anything not on a `--panel` surface |
+| `--panel-muted` | `:root` | secondary text on `--panel` | anything not on a `--panel` surface |
+| `--panel-line` | `:root` | borders and rules on `--panel` | anything not on a `--panel` surface |
 | `--sev-crit`, `--sev-high`, `--sev-med`, `--sev-low` | `:root` | severity text, always with its word | backgrounds, anything not a severity |
 | `--tint-crit`, `--tint-high`, `--tint-med`, `--tint-low` | `:root` | severity pill backgrounds, behind the matching `--sev-*` | rows, cards |
 | `--focus-bg`, `--focus-line` | `:root` | the detail card: the item the chat is talking about | anything else |
 | `--ok` | `:root` | Fixed, confirmed | |
 | `--s1`, `--s2` | `:root` | chart series marks on the Pages eval charts: `--s1` dev precision and the heatmap's shading, `--s2` held-out precision | text, backgrounds, anything but chart marks |
-| `--font-head` | `:root` | page and section headings (serif) | body, tables |
-| `--font-body` | `:root` | everything else (sans) | |
-| `--font-mono` | `:root` | Rule ids, Finding ids, evidence, the view path | prose |
+| `--font-head` | `:root` | page and section headings (Source Serif 4) | body, tables |
+| `--font-body` | `:root` | everything but code (Source Serif 4): body text, figures, buttons, labels | code |
+| `--font-mono` | `:root` | code only: Rule ids, Finding ids, paths, commit ids, evidence | prose |
 | `--radius` | `:root` | cards, panel, buttons, inputs (10px; pills are fully round) | |
 | `--shadow` | `:root` | cards and the panel only | text, tables |
 
