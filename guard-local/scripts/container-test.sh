@@ -88,9 +88,10 @@ trap cleanup EXIT
 # checked against the pin just the same; with none there, the downloaded archive is copied in once it has passed the
 # check, for the cache step to save. So the release page counts CI only on a cache miss. Unset, it's downloaded.
 # A cached archive that fails the check falls back to a download, checked the same way (#1368): a cache key is never
-# overwritten, so failing on it would fail every later run. Once the download passes, a GitHub Actions warning names
-# the entry to delete: its key, from GUARD_LOCAL_LAST_RELEASE_CACHE_KEY (CI sets it from the restore step), or the
-# cache folder when that's unset. The good archive isn't copied into the cache, as CI saves none after a hit.
+# overwritten, so failing on it would fail every later run. Once the download passes, a GitHub Actions warning says
+# so. In CI (GUARD_LOCAL_LAST_RELEASE_CACHE_KEY set from the restore step) it names the entry's key and the command that
+# deletes it, and the cache folder is left alone, as CI saves none after a hit. With no key (a local run), the checked
+# download replaces the bad file in the cache folder, so the cache heals, and the warning names the folder.
 mkdir "$stage/last-release"
 last_archive=$stage/last-release/guard-local-$target.tar.gz
 last_release_cache=${GUARD_LOCAL_LAST_RELEASE_CACHE:-}
@@ -129,12 +130,14 @@ fi
 echo "--- the last release's archive matches the pinned SHA-256, $last_release_sha256"
 if [[ -n $bad_cached_sha256 ]]; then
   bad_cache_said="container-test.sh: the cached last release archive ($last_release_tag) had SHA-256"
-  bad_cache_said+=" $bad_cached_sha256, not the pinned one, so this run used a checked download instead."
+  bad_cache_said+=" $bad_cached_sha256, not the pinned one, so this run used a checked download instead"
   if [[ -n $last_release_cache_key ]]; then
-    echo "::warning::$bad_cache_said Delete the bad cache entry: gh cache delete $last_release_cache_key"
+    echo "::warning::$bad_cache_said. Delete the bad cache entry:" \
+      "gh cache delete $(printf %q "$last_release_cache_key")"
   else
-    echo "::warning::$bad_cache_said Delete the bad archive in the cache folder:" \
-      "rm $last_release_cache/${last_archive##*/}"
+    cp -- "$last_archive" "$last_release_cache/"
+    echo "::warning::$bad_cache_said, and replaced it with the checked download in the cache folder" \
+      "($last_release_cache)."
   fi
 fi
 if [[ -n $last_release_cache && -z $cached && -z $bad_cached_sha256 ]]; then
