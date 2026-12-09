@@ -542,8 +542,9 @@ test("a Member sees each repo's last Scan, with no Scan now (story 2)", async ({
 
 // #342: Scans start on Setup, so Findings links a Lead or an Admin to its Repos, and Scan now is in view where it lands.
 // On a real host Setup renders after the browser's own jump to the anchor, which then finds nothing: Clerk loads from
-// its own host first. A held /api/me stands in for that here. The window is short, so Repos starts below it.
-for (const width of [390, 1024, 1600]) {
+// its own host first. A held /api/me stands in for that here. The window is short, so Repos starts below it. Setup has
+// no 1100px rule, so one width under 640px and one from it (#1412).
+for (const width of [390, 1024]) {
   test(`at ${width}px, an Admin's Scan now link on Findings lands on Setup's Repos with Scan now in view (#342)`, async ({
     page,
     signIn,
@@ -637,6 +638,7 @@ test.describe("Catalogues", () => {
     await expect(catalogues(page).getByRole("button")).toHaveCount(0);
   });
 
+  // Every width: each run checks focus rings, and every focus test stays (#1412).
   for (const width of [390, 1024, 1600]) {
     test(`at ${width}px, an Admin's Catalogue section, off and on, scrolls nothing sideways, with 44px targets and rings (#379)`, async ({
       page,

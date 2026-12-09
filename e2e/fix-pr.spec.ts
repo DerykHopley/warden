@@ -205,9 +205,9 @@ const WIDTHS = [390, 1024, 1600] as const;
 const SCHEMES = ["light", "dark"] as const;
 
 for (const width of WIDTHS) {
-  for (const scheme of SCHEMES) {
-    // At 390px in light, the targets test below checks the sideways scroll.
-    if (width === 390 && scheme === "light") continue;
+  // The link's --accent in each scheme, at 1024px: the card's panel floats there as at 1600px, and at 390px the targets
+  // test below checks the sideways scroll (#1412).
+  for (const scheme of width === 1024 ? SCHEMES : []) {
     test(`at ${width}px in ${scheme}, the Fix PR section scrolls nothing sideways, and its link wears --accent`, async ({
       page,
     }) => {
@@ -231,6 +231,7 @@ for (const width of WIDTHS) {
     });
   }
 
+  // Every width: the test checks focus rings, and every focus test stays (#1412).
   test(`at ${width}px, the Fix PR link and its button are 44px targets with a focus ring, and nothing scrolls sideways`, async ({
     page,
   }) => {
