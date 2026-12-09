@@ -367,8 +367,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 /* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Under
    900px it's a top bar whose content lines up with the page's 1480px column and wraps onto a second line on a phone;
-   from 900px it's the left sidebar (the block after these rules). */
+   from 900px it's the left sidebar (the block after these rules). --side-pad is its content's side padding, which the
+   sidebar's current-page bar reaches across to sit at the sidebar's right edge. */
 .app-header {
+  --side-pad: 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -380,7 +382,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 8px 16px;
   max-width: 1480px;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 8px var(--side-pad);
 }
 
 /* Warden, after the landing page's shield with a tick (ShieldMark), in ink at every width. */
@@ -495,12 +497,14 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
    Top to bottom, in the markup's order: Warden, the Team box, "Pages" and a link per line with its icon, "Teams" with
    the switcher and New Team, then the person and Sign out at its foot under a rule. The column starts right of it, so
    the pages' container queries follow the width it leaves, and the page centres in that space. It scrolls on its own
-   when the window is too short for it, so Sign out is always reachable. */
-@media (min-width: 900px) {
-  :root {
-    --side-width: 248px;
-  }
+   when the window is too short for it, so Sign out is always reachable. The floating Ask Warden panel's own 900px
+   block (by `.ask-warden.floating`) keeps it clear of the sidebar. */
+html {
+  /* The sidebar's width, declared outside both 900px blocks so each reads the one value. */
+  --side-width: 248px;
+}
 
+@media (min-width: 900px) {
   .app-column {
     padding-left: var(--side-width);
   }
@@ -523,21 +527,20 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
     min-height: 100%;
     max-width: none;
     margin: 0;
-    padding: 22px 16px 16px;
+    padding: 22px var(--side-pad) 16px;
   }
 
   .brand {
     padding: 0 6px 18px;
   }
 
-  /* The Team as a hairline box: its name shortens with an ellipsis before the Role pill would (its title the whole
-     name), so a long one never pushes the sidebar sideways. */
+  /* The Team as a hairline box on the sidebar's own --surface: its name shortens with an ellipsis before the Role pill
+     would (its title the whole name), so a long one never pushes the sidebar sideways. */
   .team {
     flex-wrap: nowrap;
     justify-content: space-between;
     margin-bottom: 18px;
     padding: 12px;
-    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius);
   }
@@ -592,8 +595,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
     flex: none;
   }
 
-  /* The current page: the --chip fill and a 2px bronze bar at the sidebar's right edge (the link's right plus the
-     sidebar's 16px padding), so it's told by more than colour; its text stays --accent. */
+  /* The current page: the --chip fill and a 2px bronze bar at the sidebar's right edge (past the link's right by the
+     sidebar's --side-pad), so it's told by more than colour; its text stays --accent. */
   .page-links a[aria-current="page"] {
     background: var(--chip);
     text-decoration: none;
@@ -603,7 +606,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
     content: "";
     position: absolute;
     top: 8px;
-    right: -16px;
+    right: calc(-1 * var(--side-pad));
     bottom: 8px;
     width: 2px;
     border-radius: 2px;
@@ -2752,26 +2755,29 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
 }
 
-/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. */
+/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. It sits
+   --panel-inset in from the window's edges (and below the header). */
 .ask-warden.floating {
+  --panel-inset: 16px;
   position: fixed;
-  top: calc(var(--header-height, 61px) + 16px);
-  right: 16px;
-  bottom: 16px;
+  top: calc(var(--header-height, 61px) + var(--panel-inset));
+  right: var(--panel-inset);
+  bottom: var(--panel-inset);
   z-index: 20;
-  width: min(var(--panel-width), calc(100vw - 32px));
+  width: min(var(--panel-width), calc(100vw - 2 * var(--panel-inset)));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   animation: panel-slide-in 150ms ease-out;
 }
 
-/* From 900px the header is the sidebar beside the panel, not above it: the panel starts 16px below the window's top,
-   and never reaches over the sidebar, so every sidebar control stays uncovered. */
+/* From 900px the header is the sidebar beside the panel, not above it (the sidebar's 900px block, by `.app-header`):
+   the panel starts its inset below the window's top, and never reaches over the sidebar, so every sidebar control
+   stays uncovered. */
 @media (min-width: 900px) {
   .ask-warden.floating {
-    top: 16px;
-    width: min(var(--panel-width), calc(100vw - var(--side-width) - 32px));
+    top: var(--panel-inset);
+    width: min(var(--panel-width), calc(100vw - var(--side-width) - 2 * var(--panel-inset)));
   }
 }
 

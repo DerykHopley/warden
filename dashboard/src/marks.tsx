@@ -2,7 +2,6 @@
 // bar both show, and the sidebar's page icons. Each is decoration beside a word that names it, so each is hidden from
 // screen readers and drawn in `currentColor`, taking its text's colour.
 import type { ReactNode } from "react";
-import { ME_PAGE } from "./landing.ts";
 
 /** The shield with a tick, `size` pixels square, before "Warden". */
 export function ShieldMark({ size = 22 }: { size?: number }) {
@@ -24,54 +23,56 @@ export function ShieldMark({ size = 22 }: { size?: number }) {
 }
 
 /**
- * Each page's icon, by its header path, as the prototype drew them (`prototypes/restyle/restyle.css`, branch
+ * The page icons, by name, as the prototype drew them (`prototypes/restyle/restyle.css`, branch
  * prototype/job-board-design): Findings a shield with an exclamation mark, Overview a house, Products a box, People two
- * people, Setup a gear, Me one person.
+ * people, Setup a gear, Me one person. Each header page names its own in App.tsx's page table, so a new page can't
+ * leave its icon out.
  */
-const PAGE_ICONS: Record<string, ReactNode> = {
-  "/findings": (
+const PAGE_ICONS = {
+  findings: (
     <>
       <path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" />
       <path d="M12 8v5M12 16h.01" />
     </>
   ),
-  "/overview": (
+  overview: (
     <>
       <path d="M4 11l8-7 8 7v9H4z" />
       <path d="M10 20v-5h4v5" />
     </>
   ),
-  "/products": (
+  products: (
     <>
       <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
       <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
     </>
   ),
-  "/people": (
+  people: (
     <>
       <circle cx="9" cy="8" r="3.5" />
       <path d="M2.5 20c.6-3.5 3.2-5.5 6.5-5.5s5.9 2 6.5 5.5" />
       <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2" />
     </>
   ),
-  "/setup": (
+  setup: (
     <>
       <circle cx="12" cy="12" r="3" />
       <path d="M12 2.5v3M12 18.5v3M4.2 6.5l2.6 1.5M17.2 16l2.6 1.5M4.2 17.5l2.6-1.5M17.2 8l2.6-1.5" />
     </>
   ),
-  [ME_PAGE]: (
+  me: (
     <>
       <circle cx="12" cy="8" r="4" />
       <path d="M4 21c.8-4 4-6.5 8-6.5s7.2 2.5 8 6.5" />
     </>
   ),
-};
+} satisfies Record<string, ReactNode>;
 
-/** The icon before a page link's label, for the page at `path`; nothing for a path with none. */
-export function PageIcon({ path }: { path: string }) {
-  const drawing = PAGE_ICONS[path];
-  if (drawing === undefined) return null;
+/** A page icon's name. */
+export type PageIconName = keyof typeof PAGE_ICONS;
+
+/** The icon before a page link's label. */
+export function PageIcon({ name }: { name: PageIconName }) {
   return (
     <svg
       className="page-icon"
@@ -85,7 +86,7 @@ export function PageIcon({ path }: { path: string }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {drawing}
+      {PAGE_ICONS[name]}
     </svg>
   );
 }

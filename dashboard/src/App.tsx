@@ -26,7 +26,7 @@ import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
 import { DEVICE_APPROVAL_PAGE, firstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
-import { PageIcon, ShieldMark } from "./marks.tsx";
+import { PageIcon, type PageIconName, ShieldMark } from "./marks.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
@@ -207,18 +207,20 @@ type Page = { path: string; label: string; Page: ComponentType<PageProps> };
  * person's landing page (`landingPage`). A page's `alsoAt` are pages at other paths that keep its header link current
  * (Setup's GitHub pages, where GitHub sends the person back; Me's device approval page, where a laptop sends them),
  * each named by its header entry's label unless it has its own (`label`, which the Ask Warden panel's view says).
- * Each later slice adds its page here.
+ * `icon` is the page icon before its link's label in the sidebar (spec #1448). Each later slice adds its page here.
  */
 const PAGES: (Page & {
+  icon: PageIconName;
   alsoAt?: Record<string, { Page: ComponentType<PageProps>; label?: string }>;
 })[] = [
-  { path: "/findings", label: "Findings", Page: FindingsPage },
-  { path: "/overview", label: "Overview", Page: OverviewPage },
-  { path: "/products", label: "Products", Page: ProductsPage },
-  { path: "/people", label: "People", Page: PeoplePage },
+  { path: "/findings", label: "Findings", icon: "findings", Page: FindingsPage },
+  { path: "/overview", label: "Overview", icon: "overview", Page: OverviewPage },
+  { path: "/products", label: "Products", icon: "products", Page: ProductsPage },
+  { path: "/people", label: "People", icon: "people", Page: PeoplePage },
   {
     path: "/setup",
     label: "Setup",
+    icon: "setup",
     Page: SetupPage,
     alsoAt: {
       [READ_APP.setupPath]: { Page: GitHubSetupPage },
@@ -230,6 +232,7 @@ const PAGES: (Page & {
   {
     path: ME_PAGE,
     label: "Me",
+    icon: "me",
     Page: MePage,
     alsoAt: { [DEVICE_APPROVAL_PAGE]: { Page: DeviceApprovalPage, label: "Approve a laptop" } },
   },
@@ -472,13 +475,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
                     <span className="side-label" aria-hidden="true">
                       Pages
                     </span>
-                    {headerPages.map(({ path, label }) => (
+                    {headerPages.map(({ path, label, icon }) => (
                       <a
                         key={path}
                         href={path}
                         aria-current={page?.path === path ? "page" : undefined}
                       >
-                        <PageIcon path={path} />
+                        <PageIcon name={icon} />
                         {label}
                       </a>
                     ))}
