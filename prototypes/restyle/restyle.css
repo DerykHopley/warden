@@ -1072,7 +1072,8 @@ h1,
 :root[data-look="home"] .landing-modules a,
 :root[data-look="home"] .landing-pill,
 :root[data-look="home"] .landing-totals dt,
-:root[data-look="home"] .landing-totals-line {
+:root[data-look="home"] .landing-totals-line,
+:root[data-look="home"] .journey-level + * {
   font-family: var(--font-body);
 }
 
