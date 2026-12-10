@@ -183,12 +183,19 @@ describe("the landing page", () => {
     },
   );
 
-  it("puts the three module sections after the totals strip, in nav order, then the closing band (#1304, #1522)", () => {
+  it("puts What Warden catches after the totals strip, then the three module sections in nav order, then the closing band (#1304, #1522, #1528)", () => {
     const { container } = render(<SignedOutLanding />);
     const order = [...container.querySelectorAll("main > section")].map(
       (section) => section.id || section.getAttribute("aria-label") || section.className,
     );
-    expect(order.slice(-5)).toEqual(["Warden so far", "guard", "patch", "vouch", "landing-band"]);
+    expect(order.slice(-6)).toEqual([
+      "Warden so far",
+      "landing-catches",
+      "guard",
+      "patch",
+      "vouch",
+      "landing-band",
+    ]);
   });
 
   // #1566: the hero's card is an example Agent session the Judge catches; e2e/landing.spec.ts reads its words and its

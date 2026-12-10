@@ -50,6 +50,36 @@ const MUSIC_LICENCE_URL = "https://ende.app/standard-license";
 const videoBand = (page: Page) => page.getByRole("region", { name: VIDEO_HEADING, exact: true });
 const video = (page: Page) => videoBand(page).locator("video");
 
+/**
+ * What Warden catches, between the totals and the modules (#1528): the owner's approved words of 2026-12-10, each item's
+ * bold lead and the rest of its line, trimmed to what Warden backs today (the ticket's decided comment).
+ */
+const CATCHES_HEADING = "What Warden catches";
+const CATCHES = [
+  [
+    "An AI agent allowed to skip its safety checks",
+    ", so it can run any command on a developer's laptop without asking.",
+  ],
+  [
+    "An API key or access token committed to your code",
+    ", where anyone who can read the code can copy it.",
+  ],
+  ["An AI agent that can read your .env files of secrets", ", and could send them anywhere."],
+  [
+    "An AI agent that sent a secret off the machine, or ran a script downloaded from the internet",
+    ", spotted in its session afterwards.",
+  ],
+  [
+    "A Dependency with a known security hole",
+    ", marked Urgent when attackers are already using it, with the version that fixes it when one is known.",
+  ],
+  [
+    "Gaps before a TISAX audit",
+    ": of the VDA ISA Controls Warden's checks cover, which you can already prove and which still need work.",
+  ],
+] as const;
+const catches = (page: Page) => page.getByRole("region", { name: CATCHES_HEADING, exact: true });
+
 /** Each section a link on the page jumps to: the video band (See how it works) and the three modules. */
 const SECTIONS = [{ id: VIDEO_ID, heading: VIDEO_HEADING }, ...MODULES];
 
@@ -211,6 +241,47 @@ test("at 768px the footer's links sit under the mark", SIGNS_IN_ITSELF, async ({
   }
   await expectNoSidewaysScroll(page);
 });
+
+// #1528: after the totals and before the modules, a plain-language list of what Warden catches, each item a bold lead
+// and the rest of its line, at every width and in either scheme, with nothing scrolling sideways.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    `signed out in ${colorScheme}, What Warden catches lists its six items between the totals and Guard, at 390, 1024 and 1600px`,
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      for (const width of [390, 1024, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto("/");
+        await expect(headline(page)).toBeVisible();
+        const at = `at ${width}px in ${colorScheme}`;
+
+        const region = catches(page);
+        await region.scrollIntoViewIfNeeded();
+        await expect(
+          region.getByRole("heading", { level: 2, name: CATCHES_HEADING, exact: true }),
+          at,
+        ).toBeVisible();
+        const items = region.getByRole("listitem");
+        await expect(items, at).toHaveText(CATCHES.map(([lead, rest]) => `${lead}${rest}`));
+        await expect(items.locator("strong"), at).toHaveText(CATCHES.map(([lead]) => lead));
+        for (const item of await items.all()) await expect(item, at).toBeVisible();
+
+        // Under the totals and above Guard, on screen, and inside the window's width.
+        const box = (await region.boundingBox())!;
+        const totals = (await page.getByRole("region", { name: "Warden so far" }).boundingBox())!;
+        const guard = (await page
+          .getByRole("region", { name: MODULES[0]!.heading })
+          .boundingBox())!;
+        expect(box.y, `under the totals ${at}`).toBeGreaterThanOrEqual(totals.y + totals.height);
+        expect(guard.y, `above Guard ${at}`).toBeGreaterThanOrEqual(box.y + box.height);
+        expect(box.x, at).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, at).toBeLessThanOrEqual(width);
+        await expectNoSidewaysScroll(page);
+      }
+    },
+  );
+}
 
 // #1521: under Scan your repos, what access Warden takes and what it keeps, in the owner's words of 2026-12-10, with a
 // link to the README's section, as the first-day path's keeps line has.

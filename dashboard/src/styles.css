@@ -2068,14 +2068,17 @@ html {
    bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
    heading is never under it; the section's top padding keeps the heading off the window's edge, so a jump lands the
    section's top at the window's, its scroll margin taking back the 5px (--ring-reach) the page keeps clear for a focus
-   ring (#1257): otherwise the rule above it would show. The jump scrolls smoothly, and at once under prefers-reduced-motion. */
+   ring (#1257): otherwise the rule above it would show. The jump scrolls smoothly, and at once under prefers-reduced-motion.
+   What Warden catches (#1528), between the totals and Guard, is one more such row: its heading beside its list from
+   1100px, over it below, each item's lead in weight 600. Nothing links to it, so its scroll margin goes unused. */
 @media (prefers-reduced-motion: no-preference) {
   html:has(.landing) {
     scroll-behavior: smooth;
   }
 }
 
-.landing-module {
+.landing-module,
+.landing-catches {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px 64px;
@@ -2084,7 +2087,8 @@ html {
   scroll-margin-top: calc(-1 * var(--ring-reach));
 }
 
-.landing-module h2 {
+.landing-module h2,
+.landing-catches h2 {
   margin: 0 0 8px;
   font-family: var(--font-head);
   font-weight: 500;
@@ -2100,28 +2104,37 @@ html {
   line-height: 1.55;
 }
 
-.landing-module ul {
+.landing-module ul,
+.landing-catches ul {
   max-width: 640px;
   margin: 0;
   padding-left: 1.25em;
   line-height: 1.6;
 }
 
-.landing-module li + li {
+.landing-module li + li,
+.landing-catches li + li {
   margin-top: 8px;
 }
 
-.landing-module li::marker {
+.landing-module li::marker,
+.landing-catches li::marker {
   color: var(--muted);
 }
 
+.landing-catches strong {
+  font-weight: 600;
+}
+
 @media (min-width: 1100px) {
-  .landing-module {
+  .landing-module,
+  .landing-catches {
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
     padding: 64px 0;
   }
 
-  .landing-module ul {
+  .landing-module ul,
+  .landing-catches ul {
     padding-top: 6px;
   }
 }
