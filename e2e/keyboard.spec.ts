@@ -195,6 +195,30 @@ test("in the open panel, a click on a message and then Tab reaches the Message i
   await expect(panel.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+test.describe("with touch", () => {
+  test.use({ hasTouch: true });
+
+  test("in the open panel, a tap on a message leaves the body out of the Tab order (#1239)", async ({
+    page,
+  }) => {
+    await open(page, 1400);
+    // As the click case above: a short window, so the body holds controls and overflows.
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await page.locator(".finding-card").first().click();
+    const panel = page.getByRole("complementary", { name: "Ask Warden" });
+    await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
+    await ask(page, "What is this?");
+    expect(await panelBodyOverflows(page)).toBe(true);
+
+    // Firefox sends a tap's mouseup straight after its mousedown: the press must still end with it.
+    await panel.locator('.chat-message[data-from="person"]').last().tap();
+    await panel.getByRole("button", { name: "Close Ask Warden" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(panel.locator(".panel-body")).not.toBeFocused();
+    await expect(panel.getByRole("button", { name: "Clear the focus" })).toBeFocused();
+  });
+});
+
 test("a focused card, filter tab, row, Level line link and Overview link each show a visible ring", async ({
   page,
 }) => {

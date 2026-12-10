@@ -594,14 +594,17 @@ export function AskWardenPanel(props: {
   }, [open]);
   // A mouse press in a body Tab passes over doesn't focus it, as on a body with no tabindex: Tab then goes on from where
   // the person clicked, to the Message input, not (in Firefox) to the page's header. The press takes the tabindex off
-  // until the button comes up, wherever it does.
+  // until the button comes up, wherever it does. The press listens for that itself, not from an effect: Firefox sends a
+  // tap's mouseup straight after its mousedown, before an effect would be set up (#1239).
   const [pressed, setPressed] = useState(false);
-  useEffect(() => {
-    if (!pressed) return;
-    const released = () => setPressed(false);
+  const press = () => {
+    setPressed(true);
+    const released = () => {
+      document.removeEventListener("mouseup", released, true);
+      setPressed(false);
+    };
     document.addEventListener("mouseup", released, true);
-    return () => document.removeEventListener("mouseup", released, true);
-  }, [pressed]);
+  };
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -728,7 +731,7 @@ export function AskWardenPanel(props: {
         ref={bodyRef}
         tabIndex={skipsBody && !pressed ? -1 : undefined}
         onMouseDown={() => {
-          if (skipsBody) setPressed(true);
+          if (skipsBody) press();
         }}
       >
         {context.focus !== null && (
