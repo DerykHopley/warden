@@ -451,6 +451,19 @@ describe("PeoplePage", () => {
     },
   );
 
+  it("puts the refused laptop links' and Laptop profiles' lines under the h2 'In the Team', above its table (#1537)", async () => {
+    renderPeople("admin", { pseudonymLinks: noAnswer, laptopProfiles: noAnswer });
+    const links = await screen.findByText("Couldn't load the laptop links.");
+    const profiles = await screen.findByText("Couldn't load the Laptop profiles.");
+
+    const heading = screen.getByRole("heading", { level: 2, name: "In the Team" });
+    const table = screen.getByRole("table", { name: "In the Team" });
+    for (const line of [links, profiles]) {
+      expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(line.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   describe("a Role change to or from Admin asks first (#1537)", () => {
     const roleCalls = () => callsTo("/api/team/members/user_2/role");
 
@@ -589,6 +602,58 @@ describe("PeoplePage", () => {
       expect(screen.getByRole("combobox", { name: "Role for grace@example.com" })).toHaveValue(
         "lead",
       );
+      expect(roleCalls()).toHaveLength(0);
+    });
+
+    it("names a person with no Clerk name by their user id, as code, as the table does", async () => {
+      const { confirm } = await openLeadPicker();
+      const userThree = screen.getByRole("combobox", { name: "Role for user_3" });
+
+      await userEvent.selectOptions(userThree, "Admin");
+
+      const group = confirm();
+      expect(group).toHaveAccessibleName("Make user_3 an Admin?");
+      expect(within(group!).getByText("user_3").tagName).toBe("CODE");
+    });
+
+    it("closed by the signed-in person's Role change, hands focus from Cancel to the row's Role word, not <body>", async () => {
+      const { props, select, confirm } = await openLeadPicker();
+      await userEvent.selectOptions(select, "Admin");
+      expect(document.activeElement).toBe(
+        within(confirm()!).getByRole("button", { name: "Cancel" }),
+      );
+
+      act(() => props.showAs("lead"));
+
+      expect(confirm()).toBeNull();
+      const roleWord = row("grace@example.com").getByText("Lead", { selector: ".role-word" });
+      expect(document.activeElement).toBe(roleWord);
+    });
+
+    it("closed by a fresh read that changes the person's Role, hands focus from Cancel to the picker, not <body>", async () => {
+      // user_3's refused change asks for the people again; that read lands while Grace's confirm is open.
+      const fresh = deferred<Response>();
+      let reads = 0;
+      const { select, confirm } = await openLeadPicker({
+        members: () => (reads++ === 0 ? json(200, members({ user_2: "lead" })) : fresh.promise),
+        changeRole: () =>
+          json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      });
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "Role for user_3" }),
+        "Lead",
+      );
+      await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
+      await userEvent.selectOptions(select, "Admin");
+      expect(document.activeElement).toBe(
+        within(confirm()!).getByRole("button", { name: "Cancel" }),
+      );
+
+      await act(async () => fresh.resolve(json(200, members({ user_2: "member" }))));
+
+      await vi.waitFor(() => expect(select).toHaveValue("member"));
+      expect(confirm()).toBeNull();
+      expect(document.activeElement).toBe(select);
       expect(roleCalls()).toHaveLength(0);
     });
 

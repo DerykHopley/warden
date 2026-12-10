@@ -962,9 +962,14 @@ html {
   margin: 0;
 }
 
-/* A Role change to or from Admin asks first (#1537): the same confirm, under the Role picker in its cell. */
+/* A Role change to or from Admin asks first (#1537): the same confirm, under the Role picker in its cell. Its question
+   names the person, so a long email or user id wraps anywhere, as the first cell's does, rather than widening the cell. */
 .role-confirm {
   margin: 8px 0 0;
+}
+
+.role-confirm .delete-question {
+  overflow-wrap: anywhere;
 }
 
 @container app-column (max-width: 639px) {

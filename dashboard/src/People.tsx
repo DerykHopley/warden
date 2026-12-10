@@ -633,6 +633,13 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           No one in this Team has opened Warden yet.
         </p>
       )}
+      {/* Seen and named alike, between "Invited, not joined yet" and "Hasn't opened Warden yet"; the table's own refused
+          lines (laptop links, Laptop profiles) sit under it (#1537). */}
+      {members !== null && members.length > 0 && (
+        <h2 id="in-the-team-heading" className="in-the-team">
+          In the Team
+        </h2>
+      )}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null && members.length > 0 && linksRefused !== null && (
         <div className="refused-above-table">
@@ -658,53 +665,47 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </div>
       )}
       {members !== null && members.length > 0 && (
-        <>
-          {/* Seen and named alike, between "Invited, not joined yet" and "Hasn't opened Warden yet" (#1537). */}
-          <h2 id="in-the-team-heading" className="in-the-team">
-            In the Team
-          </h2>
-          {/* Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714). */}
-          <table
-            ref={tableRef}
-            tabIndex={-1}
-            className="people"
-            aria-labelledby="in-the-team-heading"
-          >
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Role</th>
-                <th scope="col" className="joined">
-                  Joined
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((member) => (
-                <PersonRow
-                  key={member.userId}
-                  member={member}
-                  clerkUser={clerkUsers.get(member.userId)}
-                  state={rows[member.userId] ?? {}}
-                  adminPage={me.role === "admin"}
-                  picker={me.role === "admin" && member.userId !== onlyAdmin}
-                  onChange={(role) => void change(member.userId, role)}
-                  link={linkOf.get(member.userId)}
-                  linkState={linkRows[member.userId] ?? {}}
-                  onClear={() => void clearLink(member.userId)}
-                  claim={claimOf.get(member.userId)}
-                  clerkUsers={clerkUsers}
-                  claimState={claimRows[member.userId] ?? {}}
-                  onConfirm={() => void confirmClaim(member.userId)}
-                  profiles={profileList}
-                  profileId={profileOf.get(member.userId) ?? NO_PROFILE}
-                  profileState={profileRows[member.userId] ?? {}}
-                  onProfileChange={(picked) => void giveProfile(member.userId, picked)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </>
+        // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
+        <table
+          ref={tableRef}
+          tabIndex={-1}
+          className="people"
+          aria-labelledby="in-the-team-heading"
+        >
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Role</th>
+              <th scope="col" className="joined">
+                Joined
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((member) => (
+              <PersonRow
+                key={member.userId}
+                member={member}
+                clerkUser={clerkUsers.get(member.userId)}
+                state={rows[member.userId] ?? {}}
+                adminPage={me.role === "admin"}
+                picker={me.role === "admin" && member.userId !== onlyAdmin}
+                onChange={(role) => void change(member.userId, role)}
+                link={linkOf.get(member.userId)}
+                linkState={linkRows[member.userId] ?? {}}
+                onClear={() => void clearLink(member.userId)}
+                claim={claimOf.get(member.userId)}
+                clerkUsers={clerkUsers}
+                claimState={claimRows[member.userId] ?? {}}
+                onConfirm={() => void confirmClaim(member.userId)}
+                profiles={profileList}
+                profileId={profileOf.get(member.userId) ?? NO_PROFILE}
+                profileState={profileRows[member.userId] ?? {}}
+                onProfileChange={(picked) => void giveProfile(member.userId, picked)}
+              />
+            ))}
+          </tbody>
+        </table>
       )}
       {/* A Lead's or an Admin's, under the people table, whatever the people read answered (story 8, #896). A new Role
           starts it afresh: its lines go, and the Devices are read again. */}
@@ -1237,11 +1238,22 @@ function PersonRow(props: {
   const cancelRef = useRef<HTMLButtonElement>(null);
   // What takes focus once the next render lands: the confirm's Cancel as it opens, or the picker as it closes.
   const focusNext = useRef<"cancel" | "picker" | null>(null);
+  // A confirm that goes on its own (a fresh read, or a Role or Team change) while focus is in it hands focus on, as
+  // #993's picker does, rather than to <body>. Its ref's cleanup runs before React takes it out.
+  const confirmHadFocus = useRef(false);
+  const confirmRef = useCallback((group: HTMLDivElement | null) => {
+    if (group === null) return;
+    return () => {
+      confirmHadFocus.current = group.contains(document.activeElement);
+    };
+  }, []);
   useLayoutEffect(() => {
-    const next = focusNext.current;
-    if (next === null) return;
+    const next = focusNext.current ?? (confirmHadFocus.current ? "picker" : null);
     focusNext.current = null;
-    (next === "cancel" ? cancelRef.current : pickerElement.current)?.focus();
+    confirmHadFocus.current = false;
+    if (next === "cancel") cancelRef.current?.focus();
+    // The picker, or the Role's word when the picker went with the confirm.
+    else if (next === "picker") (pickerElement.current ?? roleWordRef.current)?.focus();
   });
 
   function pick(role: Role) {
@@ -1376,13 +1388,16 @@ function PersonRow(props: {
             Member pick is. */}
         {props.picker && asking !== null && (
           <div
+            ref={confirmRef}
             className="delete-confirm role-confirm"
             role="group"
             aria-labelledby={questionId}
             onKeyDown={(event) => onEscape(event, closeConfirm)}
           >
+            {/* The name as the table shows it: a user id with no Clerk name as code. */}
             <p id={questionId} className="delete-question">
-              Make {name} {A_ROLE[asking.role]}?
+              Make <PersonName userId={member.userId} clerkUser={clerkUser} /> {A_ROLE[asking.role]}
+              ?
             </p>
             <div className="form-actions">
               <button type="button" className="primary" onClick={confirmChange}>
