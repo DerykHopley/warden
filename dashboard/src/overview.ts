@@ -1,7 +1,7 @@
 // The Team's Level, trend and audit answer as the server answers them (GET /api/overview), and the Overview's rules:
-// each journey card's state and next step, the trend line's words, and the audit answer's line, its rows by Catalogue,
-// the Verdict each row shows and the Control the address focuses (docs/design.md, Components: Journey card, Trend
-// line, Audit answer, Audit Control row).
+// each journey Level's state and next step, the trend line's words, and the audit answer's line, its rows by
+// Catalogue, the Verdict each row shows and the Control the address focuses (docs/design.md, Components: Journey strip,
+// Trend line, Audit answer, Audit Control row).
 import {
   hasReview,
   Level,
@@ -20,6 +20,9 @@ import { useWardenCall } from "./warden-call.tsx";
 
 /** The audit section's id on the Overview: an Admin's first day links to it (`/overview#audit`, #945). */
 export const AUDIT_ANCHOR = "audit";
+
+/** The journey's heading's id on the Overview: the Findings Level line's "see the journey" links to it (#1540). */
+export const JOURNEY_ANCHOR = "journey";
 
 export type OverviewResult =
   /** The overview of `body.team`, the Team the server answered about. */
@@ -57,7 +60,7 @@ export function useOverview(getToken: GetToken, team: string | null, onSessionEn
   return useWardenCall<OverviewResult>(ask, onSessionEnded);
 }
 
-/** A journey card's state, always said in words too: the Team's Level is current, one before it done. */
+/** A journey item's state, always said in words too: the Team's Level is current, one before it done. */
 export type JourneyState = "done" | "current" | "not-started";
 
 export const JOURNEY_STATE_WORDS: Record<JourneyState, string> = {
@@ -66,20 +69,13 @@ export const JOURNEY_STATE_WORDS: Record<JourneyState, string> = {
   "not-started": "Not started",
 };
 
-/** One journey card: its Level, what that Level adds, its state, its bar (0 to 100) and the lines under it. */
+/** One Level on the journey strip: its Level, its state, its bar (0 to 100) and the lines under it. */
 export type JourneyCardView = {
   level: Level;
   word: string;
-  adds: string;
   state: JourneyState;
   progress: number;
   notes: string[];
-};
-
-const ADDS: Record<Level, string> = {
-  quick: "Repo scan and top fixes",
-  standard: "Agent hook and the Judge",
-  audit_ready: "Evidence for an audit",
 };
 
 /** `count` of what `one` names, in the singular or plural: "1 Gap", "2 Gaps". */
@@ -87,7 +83,7 @@ const counted = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 /**
- * The Audit-ready card's note: how many judged Controls have a review, counted as the Level counts them, with those
+ * The Audit-ready item's note: how many judged Controls have a review, counted as the Level counts them, with those
  * changed since review named, as the answer line counts them waiting; none to review when the Catalogues on judge no
  * Control, as the answer line says; or, with no Catalogue on, the step that starts it.
  */
@@ -106,11 +102,11 @@ function controlsReviewedNote(audit: AuditAnswer): string {
 /** Quick's next step while the Team has no Scan, whether Quick is current or passed without one. */
 const NO_SCAN_YET = { progress: 0, notes: ["Next: the first Scan"] };
 
-/** What the Standard card reads: the hook's and the Judge's counts, over the days the server counted them. */
+/** What the Standard item reads: the hook's and the Judge's counts, over the days the server counted them. */
 export type StandardCounts = Pick<OverviewBody, "agent_sessions" | "period_days">;
 
 /**
- * The Standard card's bar, whether its rule holds, and its note. Its two parts are the hook sending in the period and
+ * The Standard item's bar, whether its rule holds, and its note. Its two parts are the hook sending in the period and
  * the Judge having judged a session in it, so the bar is half per part. The note is the first step missing, the hook
  * before the Judge, or once both hold, the sessions judged, with those that need human review named.
  */
@@ -130,7 +126,7 @@ function standardCard({ agent_sessions: sessions, period_days: days }: StandardC
 }
 
 /**
- * The three journey cards, Quick, Standard, Audit-ready, for a Team at `level`: a Level after it not started (an
+ * The three journey items, Quick, Standard, Audit-ready, for a Team at `level`: a Level after it not started (an
  * empty bar); a Level before it done (a full bar) only when its own rule holds, as the Level can pass it without:
  * Audit-ready is reached on reviews alone. Quick's one part in the foundation is a Scan, so while current its bar
  * and next step follow `lastScanAt`, and before the Level it is done only with a Scan, otherwise not started with the
@@ -147,7 +143,7 @@ export function journeyCards(
   const at = Level.options.indexOf(level);
   return Level.options.map((cardLevel, i) => {
     const state: JourneyState = i < at ? "done" : i === at ? "current" : "not-started";
-    const card = { level: cardLevel, word: LEVEL_WORDS[cardLevel], adds: ADDS[cardLevel], state };
+    const card = { level: cardLevel, word: LEVEL_WORDS[cardLevel], state };
     if (cardLevel === "quick" && state === "done" && lastScanAt === null) {
       return { ...card, state: "not-started", ...NO_SCAN_YET };
     }
