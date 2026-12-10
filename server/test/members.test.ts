@@ -870,11 +870,10 @@ describe("pseudonym links stored before 0035_verified_links (#804)", () => {
         );
       },
     });
-  });
+  }, 30_000);
 
-  afterAll(async () => {
-    await made?.end();
-  });
+  // Dropping the database waits on a forced checkpoint, which took up to 11 s for this hook in a full run (#1549).
+  afterAll(() => made?.end(), 30_000);
 
   it("read as typed links: verified is false", async () => {
     const rows = await made!.withTeamAs.warden_app(upgraded, (tx) =>
