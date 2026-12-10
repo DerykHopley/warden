@@ -1,7 +1,8 @@
 // The GitHub Pages site (#1356): an index, the architecture map as it is (bar a link back to the index), and the Judge's and Ask Warden's eval reports
 // and the cohort's feedback (#1374) rendered from their Markdown, so the pages stay current with no second copy in the
 // repo. The site is public, so a report's raw HTML is shown as text (bar its own <a id> anchors), a link or image to
-// anything but http, https, mailto, an anchor or a relative path is shown as its text, and the build checks every file
+// anything but http, https, mailto, an anchor or a relative path is shown as its text, as is a package's version that
+// GFM would make a mail link (`notes-mcp@1.2.3`), and the build checks every file
 // it wrote and fails, naming the page, on a machine-local path or an email address; it never prints the value. A
 // missing source fails it too, naming the file, and nothing is written. Its stylesheet takes Warden's tokens from the
 // dashboard's, light and dark.
@@ -78,11 +79,12 @@ function mapPage(html) {
 }
 
 /**
- * A machine-local path: a home folder (Linux, Fedora Atomic, root's, macOS, Windows with either slash), a temp folder
- * (Linux's two, macOS's), a login's runtime folder, a scratchpad.
+ * A machine-local path: a home folder (Linux, Fedora Atomic, root's, macOS, Windows with either slash or JSON's doubled
+ * backslash, Windows' under WSL), a temp folder (Linux's two, macOS's), a login's runtime folder, a scratchpad. It may
+ * be a one-letter flag's value (`-I/home/x`).
  */
 const LOCAL_PATH =
-  /(?<![\w.~-])(?:\/home\/[^/\s"'<>]+|\/var\/home\/|\/root\/|\/Users\/[^/\s"'<>]+|\/tmp\/|\/var\/tmp\/|(?:\/private)?\/var\/folders\/|\/run\/user\/\d+\/|[A-Za-z]:[\\/]Users[\\/])|\/scratchpad\//g;
+  /(?:(?<=(?:^|[\s"'`(=])-[A-Za-z])|(?<![\w.~-]))(?:\/home\/[^/\s"'<>]+|\/var\/home\/|\/root\/|\/Users\/[^/\s"'<>]+|\/tmp\/|\/var\/tmp\/|(?:\/private)?\/var\/folders\/|\/run\/user\/\d+\/|\/mnt\/[a-z]\/Users\/|[A-Za-z]:(?:\\\\?|\/)Users(?:\\\\?|\/))|\/scratchpad\//g;
 const EMAIL = /(?<![\w.%+-])([A-Za-z0-9._%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])/g;
 /** Domains reserved for examples (RFC 2606, RFC 6761): an address at one is no one's. */
 const RESERVED_DOMAIN = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/i;
@@ -149,6 +151,15 @@ const decoded = (text) =>
     .replace(/&([a-z]+);/gi, (whole, name) => NAMED[name.toLowerCase()] ?? whole)
     .replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 
+/** The text as a reader of a page's data or its words sees it: JSON's backslash-u escapes decoded, then tags dropped. */
+const unmarked = (text) =>
+  decoded(
+    text.replace(/\\u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+  ).replace(/<[^<>]*>/g, "");
+
+/** A package pinned to a version (`notes-mcp@1.2.3`): GFM's autolink reads it as an address, but it's no one's. */
+const PINNED = /^mailto:[^@]+@\d+(?:\.\d+)+(?:-[\w.-]+)?$/i;
+
 /**
  * Whether a page may link to `href`: http, https, mailto, an anchor or a relative path. It's read as a browser reads
  * it, character references decoded and tabs, newlines and spaces dropped, so `java&#115;cript:` is refused too.
@@ -210,7 +221,7 @@ function render(markdown, source) {
         return SAFE_HTML.test(text.trim()) ? text : escapeHtml(text);
       },
       link({ href, tokens }) {
-        return safeHref(href) ? false : this.parser.parseInline(tokens);
+        return safeHref(href) && !PINNED.test(href) ? false : this.parser.parseInline(tokens);
       },
       image({ href, text }) {
         return safeHref(href) ? false : escapeHtml(text);
@@ -710,15 +721,16 @@ function isAddress(match, text) {
 }
 
 /**
- * Each problem in the built site: its page, what it holds and the line, never the value. Each line is read as written
- * and decoded, so an address or a path spelt with character references (`&#64;`, `&commat;`) or `%40` is found too.
+ * Each problem in the built site: its page, what it holds and the line, never the value. Each line is read as written,
+ * decoded, and unmarked, so an address or a path spelt with character references (`&#64;`, `&commat;`), `%40`, JSON's
+ * backslash-u escape, or split by an inline tag (`a@<em>b</em>.com`) is found too.
  */
 function problems(out) {
   const found = [];
   for (const name of readdirSync(out).sort()) {
     const lines = readFileSync(join(out, name), "utf8").split("\n");
     lines.forEach((line, i) => {
-      const copies = [line, decoded(line)];
+      const copies = [line, decoded(line), unmarked(line)];
       if (copies.some((text) => text.search(LOCAL_PATH) >= 0))
         found.push(`${name} holds a machine-local path (line ${i + 1})`);
       if (copies.some((text) => [...text.matchAll(EMAIL)].some((m) => isAddress(m, text))))
