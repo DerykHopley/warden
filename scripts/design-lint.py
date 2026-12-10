@@ -7,7 +7,7 @@ only string literals are read. A line holding `design-lint: allow` is skipped (s
 (`hsl(var(--border))`) passes. Tailwind palette classes (`text-amber-600`, `hover:bg-red-500/50`) count as colours;
 theme classes (`bg-primary`) pass. Below a folder given to it, hidden folders, build output and installed packages
 are not read; a file named on the command line always is.
-Exit 1 when anything is flagged. Standard library only. Colours only: sizes and spacing are left to review.
+Exit 1 when anything is flagged, or when a path given to it (or the default src) doesn't exist. Standard library only. Colours only: sizes and spacing are left to review.
 Copied from the rig (~/development/rig) by project-kickoff; a kickoff upgrade compares it with the rig's.
 """
 import pathlib, re, sys
@@ -116,6 +116,12 @@ def skipped(rel):
 
 def main(argv):
     roots = [pathlib.Path(a) for a in argv] or [pathlib.Path("src")]
+    # A path that doesn't exist is an error: a typo or a moved folder would otherwise turn the check off while it reads green.
+    missing = [r for r in roots if not r.exists()]
+    for r in missing:
+        print(f"{r}: no such file or folder", file=sys.stderr)
+    if missing:
+        return 1
     # A file named on the command line is always read; a folder's files are, bar the skipped folders below it.
     files = [p for r in roots for p in ([r] if r.is_file() else sorted(r.rglob("*")))
              if p.is_file() and p.suffix in CSS | SCRIPT and (r.is_file() or not skipped(p.relative_to(r)))]
