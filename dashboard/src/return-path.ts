@@ -42,6 +42,21 @@ export function returnPathOf(pathname: string, search: string): string {
   return safeReturnPath(withoutTrailingSlash(pathname) + (rest === "" ? "" : `?${rest}`));
 }
 
+/** GitHub's Setup URL, where it sends an Admin back after an install (`/setup/github?installation_id=…`). */
+const GITHUB_SETUP_PATH = "/setup/github";
+
+/**
+ * The signed-out overview's line saying why a deep link asks for a sign-in (#1536): what the sign-in finishes for
+ * GitHub's Setup URL and anything under it, a plain one for any other path, and none for `/`.
+ */
+export function returnLineOf(returnPath: string): string | null {
+  if (returnPath === "/") return null;
+  const path = withoutTrailingSlash(returnPath.split("?")[0]!);
+  return path === GITHUB_SETUP_PATH || path.startsWith(`${GITHUB_SETUP_PATH}/`)
+    ? "Sign in to finish linking GitHub."
+    : "Sign in to go on to the page you opened.";
+}
+
 /**
  * `value` when it is a path on Warden's own origin, otherwise `/`: it starts with one `/` (not `//` or `/\`, which a
  * browser reads as another host), it keeps `location.origin` once resolved, and it isn't `/sso-callback`.

@@ -2,7 +2,7 @@
 // docs/data.md's "What leaves the machine", and "Sign in with Discord", which starts Clerk's Discord sign-in. The page
 // is rendered alone; App.test.tsx covers where the app shows it, and e2e/signed-out.spec.ts each card's lines and link.
 import { ClerkAPIResponseError } from "@clerk/react/errors";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goTo } from "../src/navigate.ts";
@@ -41,6 +41,57 @@ describe("whether the email form's h1 links home", () => {
     ["no query", "", true],
   ])("opened from %s (%j), links home: %s", (_name, search, linksHome) => {
     expect(emailFormLinksHome(search)).toBe(linksHome);
+  });
+});
+
+// #1536: the landing's bar with only its mark, a link home (#1339), then the h1 and the two sign-ins, with the cards
+// folded in a closed disclosure after them, and a line saying why a deep link asks for a sign-in.
+describe("the signed-out overview's order", () => {
+  const SUMMARY = "What each install sees, changes and sends";
+
+  it("shows the bar's link home, the h1 'Sign in to Warden', then both sign-ins, then the cards' disclosure", () => {
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    const home = within(screen.getByRole("banner")).getByRole("link", { name: "Warden" });
+    expect(home).toHaveAttribute("href", "/");
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent(/^Sign in to Warden$/);
+    const email = screen.getByRole("link", { name: "Sign in with email" });
+    const summary = screen.getByText(SUMMARY);
+    const inOrder = [home, heading, discordButton(), email, summary];
+    for (let i = 1; i < inOrder.length; i++) {
+      expect(
+        inOrder[i - 1]!.compareDocumentPosition(inOrder[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("folds the four cards in a disclosure that is closed on load", () => {
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    const summary = screen.getByText(SUMMARY);
+    expect(summary.tagName).toBe("SUMMARY");
+    const disclosure = summary.closest("details")!;
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(within(disclosure).getAllByRole("region")).toHaveLength(4);
+  });
+
+  it.each([
+    ["/setup/github?installation_id=1", "Sign in to finish linking GitHub."],
+    ["/setup/github", "Sign in to finish linking GitHub."],
+    ["/setup/github/more", "Sign in to finish linking GitHub."],
+    ["/people", "Sign in to go on to the page you opened."],
+    ["/setup", "Sign in to go on to the page you opened."],
+    ["/setup/github-other", "Sign in to go on to the page you opened."],
+  ])("at the return path %s, says %j under the lede", (returnPath, line) => {
+    render(<SignedOutOverview sessionEnded={false} returnPath={returnPath} />);
+    const shown = screen.getByText(line);
+    expect(shown).toHaveClass("muted");
+    const lede = screen.getByText(/^Warden keeps the software/);
+    expect(lede.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("at the return path /, shows no return line", () => {
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    expect(screen.queryByText(/^Sign in to (finish|go on)/)).not.toBeInTheDocument();
   });
 });
 
