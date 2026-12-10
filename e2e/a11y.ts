@@ -98,6 +98,18 @@ export async function expectNoSidewaysScroll(page: Page) {
   return clientWidth;
 }
 
+/** Fails unless nothing scrolls sideways and each of `lines` sits inside the window's width, so a long line wraps. */
+export async function expectLinesInside(page: Page, lines: Locator[]) {
+  const clientWidth = await expectNoSidewaysScroll(page);
+  for (const line of lines) {
+    const box = await line.boundingBox();
+    const what = await line.evaluate((el) => el.outerHTML.slice(0, 80));
+    expect(box, what).not.toBeNull();
+    expect(box!.x, what).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width, what).toBeLessThanOrEqual(clientWidth);
+  }
+}
+
 /** Fails unless each of `targets` is at least 44 by 44px. */
 export async function expectTargets(targets: Locator[]) {
   for (const target of targets) {

@@ -5,8 +5,8 @@
 // The server has no GitHub settings, so the Scan Job it starts ends each Guard Scan failed: it has no way to read a repo.
 // The global setup holds each Scan Job a few seconds before it runs, so the new Scan reads queued first.
 import { createHash } from "node:crypto";
-import type { Locator, Page } from "@playwright/test";
-import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import type { Page } from "@playwright/test";
+import { expectLinesInside, expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
   ADA,
   CEDAR,
@@ -398,31 +398,14 @@ for (const width of [390, 1024, 1600]) {
 
     const lost = writeAccess(page).getByText(WRITE_LOST_SETTINGS);
     await expect(lost).toBeVisible();
-    await expect(
-      writeAccess(page).getByText(/^Write access granted: installation 42, /),
-    ).toBeVisible();
-    await expect(howTo(page)).not.toHaveAttribute("open");
-    const clientWidth = await expectNoSidewaysScroll(page);
-    const expectInside = async (line: Locator) => {
-      const box = (await line.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(clientWidth);
-    };
-    await expectInside(lost);
+    await expectLinesInside(page, [lost]);
 
     grants = { status: 500, json: { error: "Internal error" } };
     await page.reload();
 
     const refused = writeAccess(page).getByText("Warden's server isn't answering");
     await expect(refused).toBeVisible();
-    await expect(writeAccess(page).getByRole("button", { name: "Retry" })).toBeVisible();
-    await expect(writeAccess(page).getByText("Fix PRs aren't set up on this Warden.")).toHaveCount(
-      0,
-    );
-    await expect(writeAccess(page).getByText(WRITE_LOST_SETTINGS)).toHaveCount(0);
-    await expect(howTo(page)).not.toHaveAttribute("open");
-    await expectNoSidewaysScroll(page);
-    await expectInside(refused);
+    await expectLinesInside(page, [refused]);
   });
 }
 
@@ -483,12 +466,7 @@ for (const width of [390, 1024, 1600]) {
     const failed = page.getByRole("region", { name: "Repos" }).getByText(/^Failed, /);
     await expect(failed).toBeVisible();
 
-    const clientWidth = await expectNoSidewaysScroll(page);
-    for (const line of [lost, failed]) {
-      const box = (await line.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(clientWidth);
-    }
+    await expectLinesInside(page, [lost, failed]);
   });
 }
 

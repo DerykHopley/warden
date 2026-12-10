@@ -16,6 +16,7 @@ import {
   type ReadInstallationBody,
   type ScanBody,
   type TeamCatalogue,
+  type WriteGrantBody,
 } from "@warden/contracts";
 import {
   useCallback,
@@ -269,22 +270,24 @@ type AppProps = PageProps & {
 type HowTo = (props: { startsOpen: boolean }) => ReactNode;
 
 /**
- * What's known of the Team's linked installations of an app: "linked" with one or more, "none" with none, "loading"
- * while that's still asked (#1538), or "unknown" when the ask was refused (#1577).
+ * What's known of what the Team holds of an app (the read app's linked installations, or the write app's write grants):
+ * "some" with one or more, "none" with none, "loading" while that's still asked (#1538), or "unknown" when the ask was
+ * refused (#1577).
  */
-type HasLinked = "linked" | "none" | "loading" | "unknown";
+type TeamHolds = "some" | "none" | "loading" | "unknown";
 
 /** An app's section on Setup: its words, and its how-to when it has one. */
 type AppSectionProps = AppProps & {
   HowTo?: HowTo;
   onAnswered: OnAnswered;
   /**
-   * What's known of the Team's linked installations of the app; "none" when omitted. With one, the app's 503 means this
-   * Warden lost its settings: `words` say so, and the how-to stays closed until opened (#1538). Until it's known, a 503
-   * shows the asking line, so its line and the how-to don't change under the reader. When the ask was refused, a 503
-   * shows no line and the how-to stays closed: Warden can't say which line is true (#1577).
+   * What's known of what the Team holds of the app (linked installations, or write grants); "none" when omitted. With
+   * one, the app's 503 means this Warden lost its settings: `words` say so, and the how-to stays closed until opened
+   * (#1538, #1585). Until it's known, a 503 shows the asking line, so its line and the how-to don't change under the
+   * reader. When the ask was refused, a 503 shows no line and the how-to stays closed: Warden can't say which line is
+   * true (#1577).
    */
-  hasLinked?: HasLinked;
+  teamHolds?: TeamHolds;
 };
 
 /** An Admin's install link, and the app's how-to when it has one; a Lead or a Member reads who does this instead. */
@@ -346,12 +349,12 @@ function AppNotReady({
   );
 }
 
-function InstallLink({ HowTo, onAnswered, hasLinked = "none", ...props }: AppSectionProps) {
+function InstallLink({ HowTo, onAnswered, teamHolds = "none", ...props }: AppSectionProps) {
   const { result, retry, takesRetrysPlace } = useGitHubApp(props);
   const answered = result === "loading" ? null : result;
   useReportAnswered(answered !== null, props.words.section, onAnswered);
-  // A 503 shows by what's known of a linked installation, worked out here once; null for any other answer.
-  const notSetUp = answered?.kind === "not-set-up" ? hasLinked : null;
+  // A 503 shows by what's known of what the Team holds of the app, worked out here once; null for any other answer.
+  const notSetUp = answered?.kind === "not-set-up" ? teamHolds : null;
   return (
     <>
       {answered?.kind === "app" ? (
@@ -569,7 +572,7 @@ function WriteAppHowTo({ startsOpen }: { startsOpen: boolean }) {
  */
 function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
-  const { linked, hasLinked } = linkedIn(installations.result);
+  const { lines: linked, teamHolds } = heldIn(installations.result, linkedOf);
   return (
     <>
       {linked.length > 0 && (
@@ -590,7 +593,7 @@ function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
         {...props}
         words={linked.length > 0 ? READ_WORDS_LINKED : READ_WORDS}
         HowTo={ReadAppHowTo}
-        hasLinked={hasLinked}
+        teamHolds={teamHolds}
       />
       {linked.length === 0 && (
         <ReadNotReady call={installations} loading="Loading the Team's GitHub link…" />
@@ -599,16 +602,23 @@ function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   );
 }
 
-/** The installations' read: the linked ones it answered (none while loading or refused), and what that says of them. */
-function linkedIn(result: InstallationsResult | "loading"): {
-  linked: ReadInstallationBody[];
-  hasLinked: HasLinked;
-} {
-  if (result === "loading") return { linked: [], hasLinked: "loading" };
-  if (result.kind !== "installations") return { linked: [], hasLinked: "unknown" };
-  const linked = result.installations;
-  return { linked, hasLinked: linked.length > 0 ? "linked" : "none" };
+/**
+ * A Team's read (`result`): the lines `linesOf` picks from its answer (none while loading or refused), and what that
+ * says the Team holds. Both the read app's linked installations and the write app's write grants are read this way.
+ */
+function heldIn<R extends { kind: string }, Line>(
+  result: R | "loading",
+  linesOf: (result: R) => Line[] | undefined,
+): { lines: Line[]; teamHolds: TeamHolds } {
+  if (result === "loading") return { lines: [], teamHolds: "loading" };
+  const lines = linesOf(result);
+  if (lines === undefined) return { lines: [], teamHolds: "unknown" };
+  return { lines, teamHolds: lines.length > 0 ? "some" : "none" };
 }
+
+/** The linked installations of the installations' read, or undefined when it was refused. */
+const linkedOf = (result: InstallationsResult): ReadInstallationBody[] | undefined =>
+  result.kind === "installations" ? result.installations : undefined;
 
 /**
  * Setup's Grant write access section: the write app's install link (or who grants it), then the Team's write grants.
@@ -618,30 +628,23 @@ function linkedIn(result: InstallationsResult | "loading"): {
  */
 function WriteSection(props: SectionProps & Pick<AppProps, "heading">) {
   const grants = useSectionRead(fetchWriteGrants, "grants", props);
-  const hasGrant = hasGrantIn(grants.result);
+  const { teamHolds } = heldIn(grants.result, grantsOf);
   return (
     <>
       <AppSection
         {...props}
-        words={hasGrant === "linked" ? WRITE_WORDS_GRANTED : WRITE_WORDS}
+        words={teamHolds === "some" ? WRITE_WORDS_GRANTED : WRITE_WORDS}
         HowTo={WriteAppHowTo}
-        hasLinked={hasGrant}
+        teamHolds={teamHolds}
       />
       <WriteGrantList call={grants} />
     </>
   );
 }
 
-const grantsOf = (result: WriteGrantsResult) =>
+/** The write grants of the write grants' read, or undefined when it was refused. */
+const grantsOf = (result: WriteGrantsResult): WriteGrantBody[] | undefined =>
   result.kind === "grants" ? result.grants : undefined;
-
-/** What the write grants' read says of the Team's grants, as `linkedIn` says of its linked installations. */
-function hasGrantIn(result: WriteGrantsResult | "loading"): HasLinked {
-  if (result === "loading") return "loading";
-  const grants = grantsOf(result);
-  if (grants === undefined) return "unknown";
-  return grants.length > 0 ? "linked" : "none";
-}
 
 /** The Team's write grants (`call`), shown to every Role; who granted each (a Clerk user id) isn't shown. */
 function WriteGrantList({ call }: { call: WardenCall<WriteGrantsResult> }) {
