@@ -545,6 +545,15 @@ plant "an email address" docs/architecture-map.html architecture-map.html '<p>so
 plant "an email address" docs/architecture-map.html architecture-map.html '<p>someone&#x40;gmail&#46;com</p>'
 plant "an email address" docs/architecture-map.html architecture-map.html '<p>someone&commat;gmail.com</p>'
 plant "an email address" docs/architecture-map.html architecture-map.html '<a href="mailto:someone%40gmail.com">m</a>'
+# Forms the verifier on #1356 found past the check (#1364): a path after a flag, a WSL path, a Windows path and an
+# address in the map's embedded JSON (its backslashes doubled, its @ escaped), and an address split by an inline tag.
+plant "a machine-local path" docs/eval/report.md judge-eval.html "Built with -I/home/someone/include."
+plant "a machine-local path" docs/eval/report.md judge-eval.html "On WSL: /mnt/c/Users/someone/warden."
+plant "a machine-local path" docs/architecture-map.html architecture-map.html \
+  '<script type="application/json">{"file":"C:\\Users\\someone\\warden"}</script>'
+plant "an email address" docs/architecture-map.html architecture-map.html \
+  '<script type="application/json">{"owner":"someone\u0040gmail.com"}</script>'
+plant "an email address" docs/architecture-map.html architecture-map.html '<p>someone@<em>gmail</em>.com</p>'
 
 # A reserved example address (RFC 2606), as the map's form placeholder holds, is no one's: it builds.
 fixture example
@@ -555,8 +564,13 @@ assert_equal "a reserved example address: exit 0" 0 "$code"
 # A package pinned with @ is no email address.
 fixture pinned
 printf '\nRun `npx @acme/notes-mcp@1.2.3`.\n' >>"$fixture/docs/eval/report.md"
+# Outside code too, as Ask Warden's report names one (#1364): text, never a mail link.
+printf '\nIt pinned notes-mcp@1.2.3 and notes-mcp@2.0.0-beta.1.\n' >>"$fixture/docs/eval/chat-report.md"
 run_build "$fixture" "$scratch/pinned-site"
 assert_equal "a package pinned with @: exit 0" 0 "$code"
+pinned=$(cat "$scratch/pinned-site/ask-warden-eval.html")
+assert_line "a package pinned with @: shown as text" "It pinned notes-mcp@1.2.3 and notes-mcp@2.0.0-beta.1." "$pinned"
+assert_no_line "a package pinned with @: no mail link" "mailto:" "$pinned"
 # Git's SSH address (git@github.com:owner/repo) is no one's email address.
 fixture git-ssh
 printf '\nClone it: `git clone git@github.com:DerykHopley/warden.git`.\n' >>"$fixture/docs/eval/report.md"
