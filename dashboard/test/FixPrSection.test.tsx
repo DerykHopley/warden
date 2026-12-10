@@ -325,8 +325,6 @@ describe("the Fix PR section's link", () => {
     const opened = fixPr.getByText(/^Opened by you/);
     expect(opened).toHaveClass("muted");
     expect(opened).toHaveTextContent(`Opened by you, ${dayAndTimeWords(FIX_PR.opened_at)}`);
-    // The button shows under the link, named for a new PR (#1539): a second click gives back the PR still open.
-    expect(fixPr.getByRole("button", { name: "Open a new Fix PR" })).toBeVisible();
   });
 
   // #1539: "Open a Fix PR" beside the PR it opened read as an invitation to open a second. The card can't tell an open
@@ -495,7 +493,6 @@ describe("opening a Fix PR", () => {
     await userEvent.click(await openButton(card));
     expect(await card.findByText("Fix PR #12 is still open.")).toHaveFocus();
     expect(card.getByRole("link", { name: "Fix PR #12" })).toBeVisible();
-    expect(card.getByRole("button", { name: "Open a new Fix PR" })).toBeVisible();
   });
 
   // #585: busy is aria-disabled, not disabled, so focus stays on the button (a real browser drops it from a disabled

@@ -172,6 +172,8 @@ export function FixPrSection(props: {
 
   const read = result !== "loading" && result.kind === "read" ? result : null;
   const fixPr = read?.fixPr ?? opened;
+  // While a Fix PR shows, the button is "Open a new Fix PR", after a line saying when (#1539).
+  const showsFixPr = fixPr !== null;
   const link =
     fixPr === null ? null : (
       <FixPrLink fixPr={fixPr} userId={props.userId} clerkUsers={props.clerkUsers} />
@@ -190,7 +192,7 @@ export function FixPrSection(props: {
       shown = (
         <>
           {link}
-          {showButton && fixPr !== null && (
+          {showButton && showsFixPr && (
             <p id={newLineId} className="fix-pr-new muted">
               {NEW_FIX_PR_LINE}
             </p>
@@ -202,10 +204,10 @@ export function FixPrSection(props: {
                 className="secondary"
                 aria-disabled={opening ? "true" : undefined}
                 aria-busy={opening ? "true" : undefined}
-                aria-describedby={fixPr !== null ? newLineId : undefined}
+                aria-describedby={showsFixPr ? newLineId : undefined}
                 onClick={() => void open()}
               >
-                {fixPr === null ? "Open a Fix PR" : "Open a new Fix PR"}
+                {showsFixPr ? "Open a new Fix PR" : "Open a Fix PR"}
               </button>
             </div>
           )}
