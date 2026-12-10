@@ -1407,6 +1407,13 @@ html {
 }
 
 @media (min-width: 640px) {
+  /* The module links are the bar's full height here, so with the page unscrolled their boxes start at the window's
+     top, where scroll padding can't help: room above the bar for the ring's reach keeps the whole ring in the window
+     (#1347). Under 640px the bar's chip buttons sit clear of the top already. */
+  .landing {
+    padding-top: var(--ring-reach);
+  }
+
   .landing-account.landing-account-narrow {
     display: none;
   }
