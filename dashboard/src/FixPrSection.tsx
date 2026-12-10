@@ -25,9 +25,12 @@ import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
 
-/** No answer to the POST itself: it may have reached GitHub, and a second click gives back the PR it opened. */
+/**
+ * No answer to the POST itself: it may have reached GitHub. The section reads the Fix PR again straight after,
+ * so the line says what Warden does, not which button to press (#1564).
+ */
 export const MAYBE_OPENED =
-  "Warden's server didn't answer, so a Fix PR may have been opened. Open a Fix PR again: it gives back the one already open.";
+  "Warden's server didn't answer, so a Fix PR may have been opened. Warden looked again: if it was, it shows here.";
 /**
  * Before the button while a Fix PR shows (#1539): the card can't tell an open PR from one closed without merging
  * (`FixPrBody` holds no state), so the button stays, as "Open a new Fix PR", and this says when to press it.
