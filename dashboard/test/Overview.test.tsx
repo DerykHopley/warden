@@ -45,15 +45,16 @@ const overview = (fields: Partial<OverviewBody> = {}): OverviewBody => ({
 const answer = (fields: Partial<OverviewBody> = {}) => json(200, overview(fields));
 
 /**
- * Renders OverviewPage for an Admin (or `role`) with GET /api/overview answering `fields` unless `routes` says
- * otherwise.
+ * Renders OverviewPage at `url` for an Admin (or `role`) with GET /api/overview answering `fields` unless `routes` says
+ * otherwise. Gives its props and `unmount`.
  */
 function open(
   fields: Partial<OverviewBody> = {},
   routes: Routes = {},
   role: Role | null = "admin",
+  url = "/overview",
 ) {
-  window.history.replaceState(null, "", "/overview");
+  window.history.replaceState(null, "", url);
   serve({ overview: () => answer(fields), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
@@ -62,8 +63,8 @@ function open(
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
-  render(<OverviewPage {...props} />);
-  return props;
+  const { unmount } = render(<OverviewPage {...props} />);
+  return { ...props, unmount };
 }
 
 const journey = () => screen.getByRole("list", { name: "The journey" });
@@ -176,20 +177,11 @@ describe("the page", () => {
 
     it("opened at a Control and #journey (an old shared link), lands on the Control: the anchor leaves the address and the journey isn't brought into view (#1550)", async () => {
       const read = deferred<Response>();
-      window.history.replaceState(
-        null,
-        "",
+      open(
+        {},
+        { overview: () => read.promise },
+        "admin",
         "/overview?catalogue=vda-isa-2027.1&control=1.3.3#journey",
-      );
-      serve({ overview: () => read.promise });
-      render(
-        <OverviewPage
-          getToken={async () => "session-token"}
-          me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick" }}
-          onSessionEnded={vi.fn()}
-          refreshMe={vi.fn()}
-          panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
-        />,
       );
 
       await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
@@ -198,6 +190,15 @@ describe("the page", () => {
       expect(location.pathname + location.search + location.hash).toBe(
         "/overview?catalogue=vda-isa-2027.1&control=1.3.3",
       );
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it("with a Control in the address, a change to #journey doesn't bring the journey into view: the Control wins (#1550)", async () => {
+      open({ audit: isaOn() }, {}, "admin", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
+      expect((await rowOf("1.3.3")).getByRole("button")).toHaveAttribute("aria-current", "true");
+
+      window.history.replaceState(null, "", `${location.pathname}${location.search}#journey`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
       expect(scrolled).not.toHaveBeenCalled();
     });
   });
@@ -282,18 +283,10 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
   });
 
   it("clears the panel's Control as the page goes", async () => {
-    window.history.replaceState(null, "", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
-    serve({ overview: () => answer({ audit: isaOn() }) });
-    const setContext = vi.fn();
-    const { unmount } = render(
-      <OverviewPage
-        getToken={async () => "session-token"}
-        me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick" }}
-        onSessionEnded={vi.fn()}
-        refreshMe={vi.fn()}
-        panel={{ setContext, open: vi.fn(), uncover: vi.fn() }}
-      />,
-    );
+    const {
+      panel: { setContext },
+      unmount,
+    } = open({ audit: isaOn() }, {}, "admin", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
     await vi.waitFor(() =>
       expect(setContext).toHaveBeenLastCalledWith(
         expect.objectContaining({ control: expect.objectContaining({ catalogue: ISA }) }),

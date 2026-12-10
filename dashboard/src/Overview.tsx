@@ -44,9 +44,15 @@ function showInAddress(control: ControlInAddress) {
   }
 }
 
-/** The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor. */
+/**
+ * The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor, nor for an
+ * address that names a Control, which wins over its anchor (#1550).
+ */
 const findAnchorHeading = (anchor: string) =>
-  anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR ? document.getElementById(anchor) : null;
+  controlInAddress(location.search) === null &&
+  (anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR)
+    ? document.getElementById(anchor)
+    : null;
 
 export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps) {
   const call = useOverview(getToken, me.team, onSessionEnded);
