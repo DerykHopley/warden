@@ -564,6 +564,54 @@ describe("renderChatReport: the summary", () => {
       },
     );
 
+    // The failed line's answer cost $0.0018 and its grader call $0.0012; each graded line's answer $0.003, its grader $0.001.
+    // Keys show in the order the file first paid on them, and the held-out case comes first.
+    it.each([
+      [
+        "the first key",
+        "first",
+        `openrouter $${(0.003 * n + 0.0018).toFixed(4)}, anthropic $${(0.001 * n + 0.0012).toFixed(4)}`,
+      ],
+      [
+        "the backup key",
+        "backup",
+        `openrouter $${(0.003 * n + 0.0018).toFixed(4)}, anthropic backup $0.0012, ` +
+          `anthropic $${(0.001 * n).toFixed(4)}`,
+      ],
+    ] as const)(
+      "books an OpenRouter answer's failed grader call on %s that holds its own cost under that key, the rest under openrouter (#1371)",
+      (_, graderKey, expected) => {
+        const lines = fullFile(CASES, (c) => ({
+          model: OSS,
+          provider: "openrouter" as const,
+          ...(c === failed
+            ? graderFailed({
+                cost_usd: 0.003,
+                grader_anthropic_key: graderKey,
+                grader_cost_usd: 0.0012,
+              })
+            : graded),
+        }));
+
+        expect(costWith(lines, OSS)).toBe(expected);
+      },
+    );
+
+    it("books a failed grader call that cost nothing under no key, its line's cost all under openrouter (#1371 review)", () => {
+      // It failed before any priced reply, on a key that paid for nothing else in the file.
+      const lines = fullFile(CASES, (c) => ({
+        model: OSS,
+        provider: "openrouter" as const,
+        ...(c === failed
+          ? graderFailed({ cost_usd: 0.003, grader_anthropic_key: "backup", grader_cost_usd: 0 })
+          : graded),
+      }));
+
+      expect(costWith(lines, OSS)).toBe(
+        `openrouter $${(0.003 * n + 0.003).toFixed(4)}, anthropic $${(0.001 * n).toFixed(4)}`,
+      );
+    });
+
     it("books a failed regrade under its grader's key, not as a failed grader call (regrade)", () => {
       const lines = [
         ...fullFile(CASES, () => graded),
