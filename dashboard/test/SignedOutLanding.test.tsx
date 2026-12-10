@@ -49,9 +49,13 @@ describe("the landing page", () => {
     expect(content('meta[property="og:description"]')).toBe(lede);
   });
 
-  it("says in its New pill only what has shipped: Patch opens Fix PRs", () => {
-    render(<SignedOutLanding />);
-    expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
+  // Patch opens no Fix PR: a Patch Finding names the fixing version when the CVE data lists one (#1628).
+  it("says in its New pill only what has shipped: Patch names the version that fixes each CVE (#1628)", () => {
+    const { container } = render(<SignedOutLanding />);
+    expect(screen.getByText("New").closest("p")).toHaveTextContent(
+      "New Patch now names the version that fixes each CVE",
+    );
+    expect(container.textContent).not.toMatch(/opens Fix PRs|Opens a Fix PR/);
   });
 
   // Every copy of Sign in and Sign up: the bar's two (AccountLinks, #1291) and the closing band's Sign in (#1522);
@@ -157,7 +161,7 @@ describe("the landing page", () => {
       [
         "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
         "Ranks each Finding by severity, and flags vulnerabilities known to be exploited.",
-        "Opens a Fix PR that upgrades the Dependency.",
+        "Names the version that fixes it, when the CVE data lists one.",
       ],
     ],
     [
