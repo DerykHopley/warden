@@ -32,35 +32,28 @@ import { CATALOGUES_ANCHOR, REVIEW_STATE_WORDS, VOUCH_VERDICT_WORDS } from "./vo
 import { CallRefused, TeamRefused } from "./warden-call.tsx";
 
 /**
- * Writes `control` into the address's entry in place: only its two params change, and its anchor (`#journey`,
- * `#audit`) goes, so the address names the Control alone and a reload or a shared copy opens on it, not on the anchor
- * (#1550). An address naming a Control loses its anchor even when its params already say so: an old link with both
- * opens on the Control. One naming none, unchanged, keeps its anchor, which the page then lands on.
+ * Writes `control` into the address's entry in place: only its two params change. Writing a Control also drops the
+ * anchor (`#journey`, `#audit`), so the address names the Control alone and a reload or a shared copy opens on it, not
+ * on the anchor (#1550), even when its params already say so: an old link with both opens on the Control. Writing none
+ * keeps the anchor, so a link whose Control the page can't show still lands on its anchor (#1571).
  */
 function showInAddress(control: ControlInAddress) {
   const search = searchWithControl(location.search, control);
-  if (search !== location.search || (control !== null && location.hash !== "")) {
-    history.replaceState(history.state, "", `${location.pathname}${search}`);
+  const hash = control === null ? location.hash : "";
+  if (search !== location.search || hash !== location.hash) {
+    history.replaceState(history.state, "", `${location.pathname}${search}${hash}`);
   }
 }
 
-/**
- * The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor, nor for an
- * address that names a Control, which wins over its anchor (#1550).
- */
-const findAnchorHeading = (anchor: string) =>
-  controlInAddress(location.search) === null &&
-  (anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR)
-    ? document.getElementById(anchor)
-    : null;
+/** The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor. */
+const anchorHeading = (anchor: string) =>
+  anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR ? document.getElementById(anchor) : null;
 
 export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps) {
   const call = useOverview(getToken, me.team, onSessionEnded);
   const body =
     call.result !== "loading" && call.result.kind === "overview" ? call.result.body : null;
   const audit = body?.audit ?? null;
-  // The audit section and the journey show once the read answers, after the browser's own jump to their anchor.
-  useLandOnAnchor(body !== null, findAnchorHeading);
 
   // A Control the answer doesn't hold selects nothing; until the answer arrives it's kept as the address has it.
   const [selected, setSelected] = useState(() => controlInAddress(location.search));
@@ -75,6 +68,15 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
         : focused && { catalogue: focused.catalogue.id, ref: focused.control.ref },
     [audit, selected, focused],
   );
+
+  // The audit section and the journey show once the read answers, after the browser's own jump to their anchor. A
+  // focused Control wins over the anchor (#1550); with none, as when the answer doesn't hold the address's Control, the
+  // page lands on it (#1571).
+  const findAnchorHeading = useCallback(
+    (anchor: string) => (focused === null ? anchorHeading(anchor) : null),
+    [focused],
+  );
+  useLandOnAnchor(body !== null, findAnchorHeading);
 
   // A review the card stored, of the Control it was sent from; and the notice when an answer asked for again no longer
   // holds the focused Control (#395). The card goes with its row, and the notice says what became of it, until a row
@@ -99,9 +101,13 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
     }
   }
 
-  // The address always names the focus shown: one the answer doesn't hold is removed in place. As the page goes (a
-  // Team switch, sign-out), its focus leaves the address, so the next Team's page doesn't open it as a link.
-  useEffect(() => showInAddress(shown), [shown]);
+  // The address always names the focus shown: one the answer doesn't hold is removed in place. Until the answer
+  // arrives the address stays as it came, anchor and all, since whether its Control wins over the anchor is the
+  // answer's to say (#1571). As the page goes (a Team switch, sign-out), its focus leaves the address, so the next
+  // Team's page doesn't open it as a link.
+  useEffect(() => {
+    if (audit !== null) showInAddress(shown);
+  }, [audit, shown]);
   useEffect(
     () => () => {
       if (location.pathname === "/overview") showInAddress(null);

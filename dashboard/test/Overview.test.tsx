@@ -4,7 +4,7 @@
 // a Control in the Ask Warden panel (spec #341, slice 7a) renders the whole App, Clerk faked. Which Level is in which
 // state, the trend's and the answer's wordings, and which rows a Catalogue shows with which Verdict, are tested below
 // the page, in overview.test.ts; the Control card's parts, in ControlCard.test.tsx.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AuditAnswer, OverviewBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -193,6 +193,46 @@ describe("the page", () => {
       expect(scrolled).not.toHaveBeenCalled();
     });
 
+    // #1571: a Control the page can't show leaves the address, and the anchor is all the link has left, so it stays and
+    // the page lands on its heading, as /overview#journey does.
+    it.each<[string, string, string]>([
+      ["a half Control (no Catalogue)", "/overview?control=1.3.3#journey", "The journey"],
+      [
+        "a Control the answer doesn't hold",
+        "/overview?catalogue=vda-isa-2027.1&control=9.9.9#audit",
+        "Are we ready for the audit?",
+      ],
+    ])(
+      "opened at %s and an anchor, keeps the anchor and lands on its heading (#1571)",
+      async (_, url, heading) => {
+        const read = deferred<Response>();
+        open({}, { overview: () => read.promise }, "admin", url);
+
+        await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
+        read.resolve(answer({ audit: isaOn() }));
+
+        await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+        expect(scrolled.mock.contexts[0]).toBe(
+          screen.getByRole("heading", { level: 2, name: heading }),
+        );
+        expect(location.pathname + location.search + location.hash).toBe(
+          `/overview${url.slice(url.indexOf("#"))}`,
+        );
+      },
+    );
+
+    it("opened at #journey, a Control selected and then cleared with the card's ✕ leaves no anchor (#1571)", async () => {
+      const {
+        panel: { setContext },
+      } = open({ audit: isaOn() }, {}, "admin", "/overview#journey");
+      await userEvent.click((await rowOf("1.3.3")).getByRole("button"));
+      const context = setContext.mock.lastCall?.[0] as { control: { clear: () => void } };
+      act(() => context.control.clear());
+
+      expect((await rowOf("1.3.3")).getByRole("button")).not.toHaveAttribute("aria-current");
+      expect(location.pathname + location.search + location.hash).toBe("/overview");
+    });
+
     it("with a Control in the address, a change to #journey doesn't bring the journey into view: the Control wins (#1550)", async () => {
       open({ audit: isaOn() }, {}, "admin", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
       expect((await rowOf("1.3.3")).getByRole("button")).toHaveAttribute("aria-current", "true");
@@ -349,13 +389,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   });
 
   // Which addresses name a Control the answer holds is focusedControl's, in overview.test.ts.
-  it("a link to a Control the answer doesn't hold selects nothing, opens nothing, and only its params and the anchor leave the address", async () => {
+  // With no Control to open, the anchor is all the link has left, so it stays (#1571).
+  it("a link to a Control the answer doesn't hold selects nothing, opens nothing, and only its params leave the address, not its anchor", async () => {
     openApp("/overview?tab=x&catalogue=vda-isa-2027.1&control=9.9.9#notes");
     for (const ref of ["1.3.3", "1.3.4", "4.1.3", "5.2.4"]) {
       expect(await rowButton(ref)).not.toHaveAttribute("aria-current");
     }
     await vi.waitFor(() => expect(address()).toBe("/overview?tab=x"));
-    expect(location.hash).toBe("");
+    expect(location.hash).toBe("#notes");
     expect(panel()).toBeNull();
     expect(callsTo("/api/vouch/catalogues/vda-isa-2027.1/controls/9.9.9")).toHaveLength(0);
   });
