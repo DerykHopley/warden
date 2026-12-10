@@ -1768,8 +1768,8 @@ html {
 
 /* The footer (#1522), under a --line rule: the shield and "Warden", "· in beta" in --muted, then the "About Warden"
    nav, each link in --muted (hover --fg), 0.875rem, a 45px target (the fractional-y target, as the module links).
-   Under 640px the links wrap under the mark, their text in line with it; from 640px they sit at the footer's end, the
-   last one's text in line with the band's edge. */
+   Under 960px the links wrap under the mark, their text in line with it (on a tablet the five don't fit beside it); from
+   960px they sit at the footer's end, the last one's text in line with the band's edge. */
 .landing-footer {
   display: flex;
   flex-wrap: wrap;
@@ -1820,7 +1820,7 @@ html {
   color: var(--fg);
 }
 
-@media (min-width: 640px) {
+@media (min-width: 960px) {
   .landing-footer nav {
     flex: 1 1 0;
     justify-content: flex-end;

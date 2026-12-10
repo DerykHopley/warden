@@ -137,12 +137,12 @@ for (const colorScheme of ["light", "dark"] as const) {
           expect(box.x, at).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, at).toBeLessThanOrEqual(width);
         }
-        // Under 640px the footer's links wrap under the mark; from 640px the nav sits beside it.
+        // Under 960px the footer's links wrap under the mark; from 960px the nav sits beside it.
         const mark = (await footer.getByText("Warden", { exact: true }).boundingBox())!;
         const links = await aboutLinks(page).all();
         for (const link of links) {
           const box = (await link.boundingBox())!;
-          if (width < 640) {
+          if (width < 960) {
             expect(
               box.y,
               `${await link.textContent()} under the mark ${at}`,
@@ -150,7 +150,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           }
           expect(box.x + box.width, at).toBeLessThanOrEqual(width);
         }
-        if (width >= 640) {
+        if (width >= 960) {
           const first = (await links[0]!.boundingBox())!;
           expect(first.y, `the nav beside the mark ${at}`).toBeLessThan(mark.y + mark.height);
           expect(first.x, `the nav right of the mark ${at}`).toBeGreaterThan(mark.x + mark.width);
@@ -164,6 +164,23 @@ for (const colorScheme of ["light", "dark"] as const) {
     },
   );
 }
+
+// #1522's verify: on a tablet the five links don't fit beside the mark, so they sit under it in one block rather than
+// splitting into two right-aligned rows with the mark between them.
+test("at 768px the footer's links sit under the mark", SIGNS_IN_ITSELF, async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/");
+  const footer = page.getByRole("contentinfo");
+  await footer.scrollIntoViewIfNeeded();
+  const mark = (await footer.getByText("Warden", { exact: true }).boundingBox())!;
+  for (const link of await aboutLinks(page).all()) {
+    const box = (await link.boundingBox())!;
+    expect(box.y, `${await link.textContent()} under the mark`).toBeGreaterThanOrEqual(
+      mark.y + mark.height,
+    );
+  }
+  await expectNoSidewaysScroll(page);
+});
 
 // #1521: under Scan your repos, what access Warden takes and what it keeps, in the owner's words of 2026-12-10, with a
 // link to the README's section, as the first-day path's keeps line has.
