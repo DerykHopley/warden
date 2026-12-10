@@ -108,6 +108,36 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
 }
 
 /**
+ * Clerk's client cookie, which clerk-js writes on the app's own domain: `0` once signed out, and the client's last
+ * update (Unix seconds) while it holds a signed-in session, an active or a pending one. Clerk's backend reads it the
+ * same way (@clerk/backend 3.32.0's `Cookies.ClientUat`). clerk-js also writes it under a suffixed name,
+ * `__client_uat_<suffix>`, which the backend reads beside the unsuffixed one.
+ */
+export const CLERK_CLIENT_COOKIE = "__client_uat";
+
+/**
+ * Whether the landing page shows before Clerk loads (#1520): at an address that shows it (`showsSignedOutLanding`),
+ * while `cookies` (`document.cookie`) hold no sign of a Clerk session: Clerk's client cookie, suffixed or not, absent
+ * or `0`. A non-zero value under either name waits for Clerk. Only a hint for what to paint first: Clerk still decides
+ * who is signed in once it loads.
+ */
+export function showsLandingBeforeClerk(
+  pathname: string,
+  search: string,
+  cookies: string,
+): boolean {
+  if (!showsSignedOutLanding(pathname, search)) return false;
+  return !cookies
+    .split(";")
+    .map((cookie) => cookie.trim().split("="))
+    .some(
+      ([name = "", value]) =>
+        (name === CLERK_CLIENT_COOKIE || name.startsWith(`${CLERK_CLIENT_COOKIE}_`)) &&
+        value !== "0",
+    );
+}
+
+/**
  * Sign in and Sign up, in the bar. The bar holds them twice, one copy shown at a time (styles.css), so Tab meets them in
  * their place on screen (#1291): before the module links under 640px, where those take a line of their own under them,
  * and after them from 640px, where they sit at the bar's end. CSS `order` would move them on screen but not in Tab.
@@ -126,7 +156,8 @@ function AccountLinks({ shown }: { shown: "landing-account-narrow" | "landing-ac
 }
 
 export function SignedOutLanding() {
-  // The page shows after Clerk loads, so the browser's own jump to `/#patch` (a shared link, a reload) found nothing.
+  // The page shows once the dashboard's script has run, so the browser's own jump to `/#patch` (a shared link, a reload)
+  // found nothing.
   useLandOnAnchor(true, findModuleSection);
   return (
     <div className="landing">

@@ -52,7 +52,11 @@ import {
   SSO_CALLBACK_PATH,
   SSOCallbackPage,
 } from "./SignedOutOverview.tsx";
-import { SignedOutLanding, showsSignedOutLanding } from "./SignedOutLanding.tsx";
+import {
+  SignedOutLanding,
+  showsLandingBeforeClerk,
+  showsSignedOutLanding,
+} from "./SignedOutLanding.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
@@ -70,7 +74,18 @@ export function App() {
     signOut().catch(() => {});
   }, [sessionId, signOut]);
 
-  if (!isLoaded) return <WaitingForClerk />;
+  // A browser with no sign of a Clerk session sees the landing page at once at its address, without waiting for Clerk
+  // (#1520): the same `SignedOut` as once Clerk loads signed out, so the landing stays mounted. Read as the app opens.
+  const [landingFirst] = useState(() =>
+    showsLandingBeforeClerk(currentPath(), location.search, document.cookie),
+  );
+  if (!isLoaded) {
+    return landingFirst ? (
+      <SignedOut sessionEnded={false} clerkTask={false} />
+    ) : (
+      <WaitingForClerk />
+    );
+  }
   // The signed-out pages don't mount while Clerk still holds the session it is ending.
   if (isSignedIn && sessionId === endedSession) return <Notice text="Signing you out…" />;
   if (!isSignedIn) {
@@ -91,9 +106,9 @@ function Notice({ text }: { text: string }) {
 const CLERK_LOAD_LIMIT_MS = 10_000;
 
 /**
- * "Loading…" while Clerk loads; the notice in its place once Clerk reports that it failed to load (`<ClerkFailed>`,
- * when its status is `error`), or after 10 seconds without it loading (an ad blocker or a lost connection can stop its
- * script, and then nothing is reported).
+ * "Loading…" while Clerk loads, at every address but the landing page's first paint (#1520); the notice in its place
+ * once Clerk reports that it failed to load (`<ClerkFailed>`, when its status is `error`), or after 10 seconds without
+ * it loading (an ad blocker or a lost connection can stop its script, and then nothing is reported).
  */
 function WaitingForClerk() {
   const [failed, setFailed] = useState(false);
