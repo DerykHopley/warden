@@ -2401,6 +2401,46 @@ describe("Laptop profiles (story 2, #818)", () => {
     expect(grace).toHaveDisplayValue("Contractors");
   });
 
+  // The label's `data-shown` holds the shown option's words, which its unseen `::after` sizes the cell by (#1594).
+  describe("the select's label holds the shown option's words", () => {
+    const shownOf = (name: string) => pickerOf(name).closest("label");
+
+    it("the chosen profile's name, and No Laptop profile for none", async () => {
+      await openProfiles();
+
+      expect(shownOf(GRACE)).toHaveAttribute("data-shown", "Kauri laptops");
+      expect(shownOf("Ada Lovelace")).toHaveAttribute("data-shown", "No Laptop profile");
+    });
+
+    it("No Laptop profile for a profile the list no longer holds", async () => {
+      await openProfiles({
+        laptopProfiles: () =>
+          json(200, {
+            profiles: [aProfile(LAPTOPS, "Kauri laptops")],
+            assignments: [{ userId: "user_2", laptopProfileId: CONTRACTORS }],
+            standingAcceptances: [],
+          }),
+      });
+
+      expect(pickerOf(GRACE)).toHaveDisplayValue("No Laptop profile");
+      expect(shownOf(GRACE)).toHaveAttribute("data-shown", "No Laptop profile");
+    });
+
+    it("the pending pick's name while it runs", async () => {
+      const answer = deferred<Response>();
+      await openProfiles({ assignLaptopProfile: () => answer.promise });
+      await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+      await vi.waitFor(() => expect(assignments()).toHaveLength(1));
+
+      expect(pickerOf(GRACE)).toHaveAttribute("aria-busy", "true");
+      expect(shownOf(GRACE)).toHaveAttribute("data-shown", "Contractors");
+
+      answer.resolve(noContent());
+      await vi.waitFor(() => expect(pickerOf(GRACE)).not.toHaveAttribute("aria-busy"));
+      expect(shownOf(GRACE)).toHaveAttribute("data-shown", "Contractors");
+    });
+  });
+
   it("a refusal 404 No such member clears the row's line, says the person left in the page notice, reads the people again, and puts the select back", async () => {
     await openProfiles({ assignLaptopProfile: () => json(404, { error: "No such member" }) });
     await userEvent.selectOptions(pickerOf(GRACE), "Contractors");

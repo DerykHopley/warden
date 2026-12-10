@@ -16,15 +16,18 @@ import {
   ADA,
   CEDAR,
   CHAT_ASSISTANT,
+  CHIEN_SHIUNG,
   EMMY,
   ensureProduct,
   expect,
+  giveLaptopProfile,
   GRACE,
   HEDY,
   IRENE,
   IVY,
   KATHERINE,
   KAURI,
+  KAURI_SHARED_LAPTOPS,
   MAPLE,
   ROSALIND,
   signInEachTest,
@@ -952,13 +955,21 @@ const PICKERS: {
   /** Whether People needs Rachel's laptop logged in and reported first (`rachelsLaptop`). */
   withRachelsLaptop?: boolean;
   named: RegExp;
+  /** A long value the one it measures holds, given through the API before People opens, so each run measures it. */
+  holding?: { value: string; give: () => Promise<void> };
 }[] = [
   { what: "an Admin's Role pickers", person: ADA, team: ACME, named: /^Role for / },
   {
     what: "a Laptop profile select",
     person: ROSALIND,
     team: KAURI,
-    named: /^Laptop profile for Rosalind Franklin$/,
+    named: /^Laptop profile for Chien-Shiung Wu$/,
+    // Given here, not left to laptop-profile-people.spec.ts having run first (#1594). The full lane's browsers give it
+    // at once and nothing takes it away, so giving it again changes nothing.
+    holding: {
+      value: KAURI_SHARED_LAPTOPS,
+      give: () => giveLaptopProfile(KAURI, CHIEN_SHIUNG, KAURI_SHARED_LAPTOPS),
+    },
   },
   {
     what: "a Device kind select",
@@ -969,12 +980,21 @@ const PICKERS: {
   },
 ];
 
-for (const { what, person, team, withRachelsLaptop, named } of PICKERS) {
+/** Checks the first picker named `named` shows `holding`'s value, when there is one, so that value is what's measured. */
+async function expectHolding(page: Page, named: RegExp, holding?: { value: string }) {
+  if (holding === undefined) return;
+  await expect(
+    page.getByRole("combobox", { name: named }).first().locator("option:checked"),
+  ).toHaveText(holding.value);
+}
+
+for (const { what, person, team, withRachelsLaptop, named, holding } of PICKERS) {
   laptopTest(
     `/people: ${what} shows its whole value at 1024px with the panel closed, and at 1100px with the panel floating 680px wide`,
     SIGNS_IN_ITSELF,
     async ({ page, signIn, rachelsLaptop }) => {
       if (withRachelsLaptop === true) await rachelsLaptop();
+      await holding?.give();
       await signIn(person, team);
       await page.addInitScript(() =>
         localStorage.setItem(
@@ -987,6 +1007,7 @@ for (const { what, person, team, withRachelsLaptop, named } of PICKERS) {
       await page.goto("/people");
       await expect(page.getByRole("combobox", { name: named }).first()).toBeVisible();
       await page.waitForLoadState("networkidle");
+      await expectHolding(page, named, holding);
       const closed = await pickersCutOff(page);
       expect(closed.measured.some((name) => named.test(name))).toBe(true);
       expect(closed.cutOff).toEqual([]);
@@ -1002,10 +1023,12 @@ for (const { what, person, team, withRachelsLaptop, named } of PICKERS) {
     SIGNS_IN_ITSELF,
     async ({ page, signIn, rachelsLaptop }) => {
       if (withRachelsLaptop === true) await rachelsLaptop();
+      await holding?.give();
       await signIn(person, team);
       await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
         page.getByRole("combobox", { name: named }).first(),
       );
+      await expectHolding(page, named, holding);
       const pinned = await pickersCutOff(page);
       expect(pinned.measured.some((name) => named.test(name))).toBe(true);
       expect(pinned.cutOff).toEqual([]);

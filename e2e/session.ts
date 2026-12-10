@@ -4,6 +4,7 @@
 import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   FindingsBody,
+  LaptopProfilesBody,
   Product,
   ProductsBody,
   type Finding,
@@ -720,6 +721,22 @@ export async function asAdmin(team: Team) {
   if (!origin) throw new Error("E2E_BASE_URL is unset: run the browser tests with `pnpm e2e`");
   const token = await sessionToken(await signingKey(), origin, team.admin, team, "admin");
   return { origin, headers: { Authorization: `Bearer ${token}` } };
+}
+
+/**
+ * Gives `person` the Laptop profile named `profileName` in `team`, through the API as the Team's Admin, replacing any
+ * they hold. Giving the one they hold changes nothing, so the full lane's browsers can each give it at once.
+ */
+export async function giveLaptopProfile(team: Team, person: Person, profileName: string) {
+  const { origin, headers } = await asAdmin(team);
+  const res = await fetch(`${origin}/api/team/laptop-profiles`, { headers });
+  if (!res.ok) throw new Error(`listing ${team.name}'s Laptop profiles: ${res.status}`);
+  const { profiles } = LaptopProfilesBody.parse(await res.json());
+  const profile = profiles.find(({ name }) => name === profileName);
+  if (profile === undefined) throw new Error(`${team.name} has no Laptop profile ${profileName}`);
+  await sendAsAdmin(team, "PUT", `/api/team/members/${person.userId}/laptop-profile`, {
+    laptopProfileId: profile.id,
+  });
 }
 
 /** Calls the API at `path` as `team`'s Admin with `body` as JSON; throws unless it answers 2xx. */
