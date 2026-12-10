@@ -2,6 +2,7 @@
 // rendered alone; App.test.tsx covers where the app shows it, and e2e/landing.spec.ts what it does in a browser.
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { README_KEEPS_URL } from "../src/install-cards.ts";
 import { EMAIL_SIGN_IN } from "../src/SignedOutOverview.tsx";
 import {
   LANDING_TOTALS,
@@ -79,15 +80,21 @@ describe("the landing page", () => {
     }
   });
 
-  it("points See how it works at the Guard section, and no link on the page at github.com (#1304)", () => {
+  // #1304 kept the nav and See how it works on the page; #1521's access line adds the one link that leaves it, to the
+  // README's What Warden reads and keeps, as the first-day path's keeps line does.
+  it("points See how it works at the Guard section, and only What Warden reads and keeps at github.com (#1304, #1521)", () => {
     const { container } = render(<SignedOutLanding />);
     expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
       "href",
       "#guard",
     );
-    const hrefs = [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
-    expect(hrefs.length).toBeGreaterThan(0);
-    for (const href of hrefs) expect(href).not.toMatch(/github\.com/);
+    const links = [...container.querySelectorAll("a")];
+    expect(links.length).toBeGreaterThan(1);
+    expect(
+      links
+        .filter((link) => /github\.com/.test(link.getAttribute("href") ?? ""))
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([["What Warden reads and keeps", README_KEEPS_URL]]);
   });
 
   it.each([
@@ -174,7 +181,7 @@ describe("the landing page", () => {
       "74",
     ]);
     expect(totals.getByText(LANDING_TOTALS.line)).toBeInTheDocument();
-    expect(LANDING_TOTALS.line).toBe("Live totals, December 2026 · in beta");
+    expect(LANDING_TOTALS.line).toBe("Totals as of December 2026 · in beta");
   });
 });
 

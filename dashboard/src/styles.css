@@ -1489,6 +1489,28 @@ html {
   margin: 0;
 }
 
+/* Under the two buttons (#1521): what access Warden takes and keeps, small and muted, and its link to the README, a
+   45px target: the first-day path's keeps line (`path-keeps`) in the hero, as wide as the lede. The link takes a line
+   of its own under the words, so its 45px box doesn't open up the gap between the words' wrapped lines, 4px down so
+   its focus ring (5px out) clears them. */
+.landing-access {
+  max-width: 520px;
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.landing-access a {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  min-height: 45px;
+  margin-top: 4px;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+
 .landing-example {
   min-width: 0;
   padding: 20px;
@@ -1497,11 +1519,30 @@ html {
   border-radius: var(--radius);
 }
 
-.landing-example h2 {
+/* The card's h2 "Findings" and, beside it, the Example tag (#1521) in the landing pill's "New" look. */
+.landing-example-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: 0 0 4px;
+}
+
+.landing-example h2 {
+  margin: 0;
   font-family: var(--font-head);
   font-weight: 500;
   font-size: 1.375rem;
+}
+
+.landing-example-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 0.75rem;
 }
 
 .landing-example-sub {
