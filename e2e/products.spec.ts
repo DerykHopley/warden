@@ -2,6 +2,7 @@
 // the page that changes them; an Admin adds a Product on the page and changes it. In Cedar, the Team with no demo
 // Findings. And a Product Finding's Product name links to that Product here (#210).
 import type { ProductInput } from "@warden/contracts";
+import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { cedarCveFinding, selectCveRow } from "./cedar-cve.ts";
 import { expectSmallLabel, labelColours, spaceBetween } from "./label-look.ts";
 import {
@@ -170,6 +171,49 @@ test("an Admin adds a Product on the page, then changes it, and both last past a
     entry(RENAMED).getByRole("list", { name: "Repo URLs" }).getByRole("link"),
   ).toHaveText(["https://github.com/cedar/research"]);
   await expect(dependencies(RENAMED)).toHaveText(["LangChain 0.1.0 Library internet-facing"]);
+});
+
+// #1542: a name another Product has, whatever its case and the spaces round it, is refused under Name, with a way to
+// that Product. Cedar has no Lead; the form is the same for a Lead and an Admin, so its Admin adds the Product.
+test("adding a second Product with an existing name shows the sentence under Name, and its button opens the existing Product's Edit", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(HEDY, CEDAR);
+  await page.goto("/products");
+  const main = page.getByRole("main");
+
+  await main.getByRole("button", { name: "Add a Product" }).click();
+  const form = main.getByRole("form", { name: "Add a Product" });
+  const name = form.getByRole("textbox", { name: "Name" });
+  await name.fill(` ${CHAT_ASSISTANT.name.toLowerCase()} `);
+  await form.getByRole("button", { name: "Save" }).click();
+
+  const sentence = `Another Product is already called ${CHAT_ASSISTANT.name}.`;
+  await expect(form.getByText(sentence, { exact: true })).toBeVisible();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toHaveAccessibleDescription(sentence);
+  await expect(name).toBeFocused();
+  await expect(form.getByRole("alert")).toHaveCount(0);
+
+  const editExisting = form.getByRole("button", { name: `Edit ${CHAT_ASSISTANT.name}` });
+  for (const width of [390, 1024, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectTargets([editExisting]);
+    await expectRings(page, [editExisting]);
+    await expectNoSidewaysScroll(page);
+  }
+
+  await editExisting.click();
+  await expect(form).toHaveCount(0);
+  const edit = main.getByRole("form", { name: `Edit ${CHAT_ASSISTANT.name}` });
+  await expect(edit.getByRole("textbox", { name: "Name" })).toHaveValue(CHAT_ASSISTANT.name);
+  await expect(edit.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await expect(edit.getByRole("textbox", { name: "Repo URL 1" })).toHaveValue(
+    CHAT_ASSISTANT.repo_urls[0]!,
+  );
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await expect(edit).toHaveCount(0);
 });
 
 // #1461: the "Frameworks" legend heads its rows' field labels in --fg at weight 600, with space under it, so it no
