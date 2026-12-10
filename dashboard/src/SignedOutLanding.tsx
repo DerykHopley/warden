@@ -110,14 +110,16 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
 /**
  * Clerk's client cookie, which clerk-js writes on the app's own domain: `0` once signed out, and the client's last
  * update (Unix seconds) while it holds a signed-in session, an active or a pending one. Clerk's backend reads it the
- * same way (@clerk/backend 3.32.0's `Cookies.ClientUat`).
+ * same way (@clerk/backend 3.32.0's `Cookies.ClientUat`). clerk-js also writes it under a suffixed name,
+ * `__client_uat_<suffix>`, which the backend reads beside the unsuffixed one.
  */
-const CLERK_CLIENT_COOKIE = "__client_uat";
+export const CLERK_CLIENT_COOKIE = "__client_uat";
 
 /**
  * Whether the landing page shows before Clerk loads (#1520): at an address that shows it (`showsSignedOutLanding`),
- * while `cookies` (`document.cookie`) hold no sign of a Clerk session, Clerk's client cookie absent or `0`. Only a hint
- * for what to paint first: Clerk still decides who is signed in once it loads.
+ * while `cookies` (`document.cookie`) hold no sign of a Clerk session: Clerk's client cookie, suffixed or not, absent
+ * or `0`. A non-zero value under either name waits for Clerk. Only a hint for what to paint first: Clerk still decides
+ * who is signed in once it loads.
  */
 export function showsLandingBeforeClerk(
   pathname: string,
@@ -128,7 +130,11 @@ export function showsLandingBeforeClerk(
   return !cookies
     .split(";")
     .map((cookie) => cookie.trim().split("="))
-    .some(([name, value]) => name === CLERK_CLIENT_COOKIE && value !== "0");
+    .some(
+      ([name = "", value]) =>
+        (name === CLERK_CLIENT_COOKIE || name.startsWith(`${CLERK_CLIENT_COOKIE}_`)) &&
+        value !== "0",
+    );
 }
 
 /**

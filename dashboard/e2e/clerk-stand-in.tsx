@@ -15,6 +15,9 @@
 // for clerk-js (#1520): a test that aborts or holds back its request blocks or delays Clerk, and its load sets
 // `window.__WARDEN_E2E_CLERK_LOADED__`. Nothing here calls Clerk.
 import { useSyncExternalStore, type ReactNode } from "react";
+// The landing page's module reaches this stand-in again (as @clerk/react, through SignedOutOverview): the cookie's name
+// is read only as someone signs out, never as the modules load.
+import { CLERK_CLIENT_COOKIE } from "../src/SignedOutLanding.tsx";
 import type { SessionTask } from "./session-task.ts";
 
 export type StandInSession = {
@@ -68,7 +71,7 @@ function subscribe(listener: () => void) {
 const useSession = () => useSyncExternalStore(subscribe, session);
 
 /** The stand-in's Clerk script, served with the e2e build (vite.config.ts's `publicDir`). */
-export const CLERK_SCRIPT = "/clerk-stand-in/clerk.browser.js";
+const CLERK_SCRIPT = "/clerk-stand-in/clerk.browser.js";
 
 // Clerk's script, loaded as @clerk/react loads clerk-js: until it loads, every hook says Clerk isn't loaded. One that
 // fails to load (aborted) leaves it so, with nothing reported: Clerk's own loader reports only after 15 seconds, past
@@ -141,7 +144,7 @@ async function signOutOf(): Promise<void> {
   delete window.__WARDEN_E2E_SESSION__;
   sessionStorage.removeItem(SWITCHED);
   // Clerk's client cookie, as clerk-js writes it once signed out (#1520).
-  document.cookie = "__client_uat=0; path=/";
+  document.cookie = `${CLERK_CLIENT_COOKIE}=0; path=/`;
   location.reload();
 }
 

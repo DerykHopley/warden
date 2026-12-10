@@ -198,7 +198,9 @@ describe("showsSignedOutLanding", () => {
 
 // #1520: before Clerk loads, the landing shows at once at a landing address when Clerk's client cookie (`__client_uat`)
 // holds no sign of a session: absent, or `0` as Clerk writes it once signed out. A timestamp means a session may be
-// signed in, so the page waits for Clerk, as it did before.
+// signed in, so the page waits for Clerk, as it did before. Clerk also writes the cookie under a suffixed name
+// (`__client_uat_<suffix>`), and its backend counts a suffixed timestamp beside an unsuffixed `0` as a session it
+// handles: a timestamp under either name waits for Clerk.
 describe("showsLandingBeforeClerk", () => {
   const ADDRESSES = [
     ["/", "", true],
@@ -210,11 +212,20 @@ describe("showsLandingBeforeClerk", () => {
   ] as const;
   const COOKIES = [
     ["no cookies", "", true],
-    ["other cookies only", "theme=dark; __client_uat_suffix=1765360000", true],
+    ["other cookies only", "theme=dark; x__client_uat=1765360000", true],
     ["__client_uat=0", "theme=dark; __client_uat=0", true],
     ["__client_uat=0 alone", "__client_uat=0", true],
     ["__client_uat set to a timestamp", "theme=dark; __client_uat=1765360000", false],
     ["__client_uat set to a timestamp, first", "__client_uat=1765360000; theme=dark", false],
+    ["a suffixed timestamp alone", "theme=dark; __client_uat_AbCd1234=1765360000", false],
+    [
+      "__client_uat=0 and a suffixed timestamp",
+      "__client_uat=0; __client_uat_AbCd1234=1765360000",
+      false,
+    ],
+    ["a timestamp and a suffixed 0", "__client_uat=1765360000; __client_uat_AbCd1234=0", false],
+    ["a suffixed 0 alone", "theme=dark; __client_uat_AbCd1234=0", true],
+    ["__client_uat=0 and a suffixed 0", "__client_uat=0; __client_uat_AbCd1234=0", true],
   ] as const;
   const rows = ADDRESSES.flatMap(([pathname, search, atLanding]) =>
     COOKIES.map(([what, cookies, noSession]) => ({
