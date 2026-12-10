@@ -122,7 +122,7 @@ const MODULES = [
     bullets: [
       "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
       "Ranks each Finding by severity, and flags vulnerabilities known to be exploited.",
-      "Opens a Fix PR that upgrades the Dependency.",
+      "Names the version that fixes it, when the CVE data lists one.",
     ],
   },
   {
@@ -278,7 +278,7 @@ export function SignedOutLanding() {
         <section className="landing-hero">
           <div>
             <p className="landing-pill">
-              <b>New</b> Patch now opens Fix PRs
+              <b>New</b> Patch now names the version that fixes each CVE
             </p>
             <h1 className="landing-headline">
               Secure agents. <span className="landing-headline-second">Secure business.</span>
