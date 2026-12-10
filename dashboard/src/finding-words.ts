@@ -31,6 +31,21 @@ export const MODULE_WORDS: Record<Module, string> = {
   vouch: "Vouch",
 };
 
+/**
+ * Each module's tag in plain words, beside its name wherever the name stands alone (#1527, the owner's choice of
+ * 2026-12-10), so a newcomer can tell what each one does.
+ */
+export const MODULE_TAGS: Record<Module, string> = {
+  guard: "AI agent and repo checks",
+  patch: "vulnerable Dependencies (CVEs)",
+  vouch: "audit readiness",
+};
+
+/** A module's name and its tag: "Guard · AI agent and repo checks". */
+export function moduleWithTag(module: Module): string {
+  return `${MODULE_WORDS[module]} · ${MODULE_TAGS[module]}`;
+}
+
 export const ASSET_KIND_WORDS: Record<AssetKind, string> = {
   repo: "Repo",
   product: "Product",

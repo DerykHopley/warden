@@ -239,6 +239,18 @@ describe("yourModules", () => {
     ]);
   });
 
+  it("heads each card with the module's name and its tag (#1527)", () => {
+    const cards = yourModules(
+      startOf({ start: { productAdded: true }, overview: CATALOGUE_ON }),
+      PROFILE_AND_DEVICE,
+    );
+    expect(cards.map((card) => card.heading)).toEqual([
+      "Guard · AI agent and repo checks",
+      "Patch · vulnerable Dependencies (CVEs)",
+      "Vouch · audit readiness",
+    ]);
+  });
+
   it("gives each card its one line and its steps as links, without the invite, and marks no step current", () => {
     const [guard] = yourModules(startOf({ start: { githubConnected: true } }), NO_PROFILE);
 

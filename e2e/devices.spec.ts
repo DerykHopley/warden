@@ -46,6 +46,10 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
   await signIn(RACHEL, MAPLE);
   await page.goto("/device");
   await page.getByRole("textbox", { name: "Code from your laptop" }).fill(started.user_code);
+  // #1600: a WebKit run once sent an empty code; this says whether the fill never landed or was cleared after.
+  await expect(page.getByRole("textbox", { name: "Code from your laptop" })).toHaveValue(
+    started.user_code,
+  );
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText(/^Approved\./)).toBeVisible();
   const { device_id, device_token } = await issuedToken(request, baseURL!, started.device_code);

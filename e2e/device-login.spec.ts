@@ -20,6 +20,8 @@ const approveButton = (page: Page) => page.getByRole("button", { name: "Approve"
 async function approve(page: Page, code: string) {
   await page.goto("/device");
   await codeField(page).fill(code);
+  // #1600: a WebKit run once sent an empty code; this says whether the fill never landed or was cleared after.
+  await expect(codeField(page)).toHaveValue(code);
   await approveButton(page).click();
 }
 

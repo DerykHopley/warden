@@ -20,11 +20,11 @@ const TOTALS = [
   ["Findings raised", "74"],
 ];
 
-/** The module sections under the totals (#1304): each one's id and heading. */
+/** The module sections under the totals (#1304): each one's id and heading, the module's name and its tag (#1527). */
 const MODULES = [
-  { id: "guard", heading: "Guard: how your software is made" },
-  { id: "patch", heading: "Patch: what you ship" },
-  { id: "vouch", heading: "Vouch: proof for the audit" },
+  { id: "guard", heading: "Guard · AI agent and repo checks" },
+  { id: "patch", heading: "Patch · vulnerable Dependencies (CVEs)" },
+  { id: "vouch", heading: "Vouch · audit readiness" },
 ];
 
 /**

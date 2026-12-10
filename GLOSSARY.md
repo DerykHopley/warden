@@ -11,13 +11,15 @@ _Avoid_: Keel, Defender, the platform
 
 **Guard**:
 The module that watches how software is made: AI coding agents, their configuration, their traces and the
-dependencies they add.
+dependencies they add. Its tag, beside its name wherever the name stands alone: "Guard · AI agent and repo checks".
 
 **Patch**:
-The module that watches what ships: products and their dependencies, matched against known vulnerabilities.
+The module that watches what ships: products and their dependencies, matched against known vulnerabilities. Its tag:
+"Patch · vulnerable Dependencies (CVEs)".
 
 **Vouch**:
-The module that proves compliance: policies, controls, gaps and evidence for an audit.
+The module that proves compliance: policies, controls, gaps and evidence for an audit. Its tag: "Vouch · audit
+readiness".
 
 **Ask Warden**:
 Warden's one chat, beside every page, with tools from all three modules. It answers questions about what a person is

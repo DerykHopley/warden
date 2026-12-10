@@ -97,10 +97,11 @@ describe("the landing page", () => {
     ]);
     // The bar's nav names the modules alone; Docs is the footer's (#1522).
     expect(nav.queryByRole("link", { name: "Docs" })).toBeNull();
+    // Each link's section is named by the module and its tag (#1527): the bar has no room for the tag.
     for (const link of nav.getAllByRole("link")) {
       const section = container.querySelector(link.getAttribute("href")!);
       expect(section?.tagName).toBe("SECTION");
-      expect(section).toHaveAccessibleName(new RegExp(`^${link.textContent}: `));
+      expect(section).toHaveAccessibleName(new RegExp(`^${link.textContent} · `));
     }
   });
 
@@ -141,7 +142,7 @@ describe("the landing page", () => {
   it.each([
     [
       "guard",
-      "Guard: how your software is made",
+      "Guard · AI agent and repo checks",
       "Guard watches the AI coding agents your team works with.",
       [
         "Scans each Repo for risky agent configuration, such as permission skips and secrets in agent settings.",
@@ -151,7 +152,7 @@ describe("the landing page", () => {
     ],
     [
       "patch",
-      "Patch: what you ship",
+      "Patch · vulnerable Dependencies (CVEs)",
       "Patch matches your Products' Dependencies against known vulnerabilities.",
       [
         "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
@@ -161,7 +162,7 @@ describe("the landing page", () => {
     ],
     [
       "vouch",
-      "Vouch: proof for the audit",
+      "Vouch · audit readiness",
       "Vouch turns Findings into evidence, Control by Control.",
       [
         "Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.",
