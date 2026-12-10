@@ -24,7 +24,7 @@ import {
   ringGrow,
   windowBottomEdge,
 } from "./a11y.ts";
-import { issuedToken, LOGIN_TEST_TIMEOUT_MS, startLogin } from "./laptop-login.ts";
+import { approveCode, issuedToken, LOGIN_TEST_TIMEOUT_MS, startLogin } from "./laptop-login.ts";
 import {
   ACME,
   ADA,
@@ -107,11 +107,7 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   // code as /device would: a Device of hers, with no link.
   const started = await startLogin(request, baseURL!, ACME);
   const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
-  const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { userCode: started.user_code },
-  });
-  expect(approved.status()).toBe(204);
+  await approveCode(request, baseURL!, token, started.user_code);
   expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
   // Her first day hidden, as Hide does: the global setup stores it hidden already, so this keeps it so.
   const hidden = await request.put(new URL("/api/me/first-day", baseURL).toString(), {
@@ -421,11 +417,7 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   // Her laptop logs in to Maple over HTTP, as `guard-local login` calls it, and she approves its code as /device would.
   const started = await startLogin(request, baseURL!, MAPLE);
   const token = await sessionToken(await signingKey(), baseURL!, EMMY, MAPLE, "admin");
-  const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { userCode: started.user_code },
-  });
-  expect(approved.status()).toBe(204);
+  await approveCode(request, baseURL!, token, started.user_code);
   expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
 
   // Done is read when Me loads: the page open since shows it only on a reload. Her own Device alone starts Guard's card.

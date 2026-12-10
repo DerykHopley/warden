@@ -993,16 +993,13 @@ function notLinkedWords(
   admin: boolean,
   hasOwnDevice: boolean,
 ): string {
+  if (hasLaptopProfile && hasOwnDevice) return CONNECTED_NOT_LINKED;
   if (admin) {
-    if (hasLaptopProfile)
-      return hasOwnDevice
-        ? CONNECTED_NOT_LINKED
-        : "Connect your laptop below to see your sessions here.";
+    if (hasLaptopProfile) return "Connect your laptop below to see your sessions here.";
     return firstDayShown
       ? "No sessions linked to you yet."
       : "Link your laptop below to see your sessions here.";
   }
-  if (hasLaptopProfile && hasOwnDevice) return CONNECTED_NOT_LINKED;
   if (hasLaptopProfile)
     return firstDayShown
       ? "Connect your laptop in Your first day to see your sessions here."
@@ -1098,6 +1095,9 @@ function YourSessions({
             firstDayShown,
             hasLaptopProfile,
             admin,
+            // The same fact from two reads, on purpose: an Admin's line follows the laptop read that also turns Guard's
+            // laptop step Done, so the line and the step change together on one answer. Moving the Admin onto
+            // `hasDevice` would drop that pairing, and was left out of #1535 to keep it small.
             admin ? hasOwnDevice : answer.hasDevice,
           )}
         </p>

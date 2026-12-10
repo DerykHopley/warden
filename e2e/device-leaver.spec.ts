@@ -13,7 +13,7 @@ import {
   type DeviceCodeStarted,
   type DeviceTokenIssued,
 } from "@warden/contracts";
-import { LOGIN_TEST_TIMEOUT_MS } from "./laptop-login.ts";
+import { approveCode, LOGIN_TEST_TIMEOUT_MS } from "./laptop-login.ts";
 import { asAdmin, expect, JANE, MAPLE, sessionToken, signingKey, test } from "./session.ts";
 
 /**
@@ -53,11 +53,7 @@ test("a person who leaves the Team loses their Device at its next request, with 
   expect(start.status()).toBe(201);
   const started = (await start.json()) as DeviceCodeStarted;
   const token = await sessionToken(await signingKey(), baseURL!, JANE, MAPLE, "member");
-  const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { userCode: started.user_code },
-  });
-  expect(approved.status()).toBe(204);
+  await approveCode(request, baseURL!, token, started.user_code);
   const polled = await laptopPost(request, baseURL!, "/api/v1/device-codes/token", {
     device_code: started.device_code,
   });

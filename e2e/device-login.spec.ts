@@ -2,41 +2,16 @@
 // approves the code at `/device`. The laptop's side is played over HTTP, as `guard-local login` calls it (the real
 // binary is #796's): the start, the poll, and the Device token's first call. A person in another Team never matches
 // Acme's code, and one with no Laptop profile can't approve it (#809): Grace has one, given in the global setup. The page's words, states and refusals are DeviceApprovalPage.test.tsx's.
-import type { APIRequestContext, Page } from "@playwright/test";
-import type { DeviceBody, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
+import type { Page } from "@playwright/test";
+import type { DeviceBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { LOGIN_TEST_TIMEOUT_MS, laptopPost } from "./laptop-login.ts";
+import { issuedToken, LOGIN_TEST_TIMEOUT_MS, pollLogin, startLogin } from "./laptop-login.ts";
 import { ACME, ADA, BLUEBIRD, expect, GRACE, MARGARET, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 
 const APPROVED =
   "Approved. Your laptop finishes linking in a few seconds; you can close this page.";
-
-/** Starts a Company login for Acme, as `guard-local login` does, waiting out a 429 as the laptop does. */
-async function startLogin(request: APIRequestContext, baseURL: string) {
-  const res = await laptopPost(request, baseURL, "/api/v1/device-codes", {
-    team: ACME.id,
-    kind: "company",
-  });
-  expect(res.status()).toBe(201);
-  return (await res.json()) as DeviceCodeStarted;
-}
-
-/**
- * Polls once, as the laptop does. A poll sooner than the 5-second interval after the last one answers 429
- * `slow_down`: the laptop waits its Retry-After and polls again, so this does too.
- */
-async function poll(request: APIRequestContext, baseURL: string, deviceCode: string) {
-  for (;;) {
-    const res = await request.post(new URL("/api/v1/device-codes/token", baseURL).toString(), {
-      data: { device_code: deviceCode },
-    });
-    if (res.status() !== 429) return res;
-    const wait = Number(res.headers()["retry-after"] ?? "5");
-    await new Promise((resolve) => setTimeout(resolve, wait * 1000));
-  }
-}
 
 const codeField = (page: Page) => page.getByRole("textbox", { name: "Code from your laptop" });
 const approveButton = (page: Page) => page.getByRole("button", { name: "Approve" });
@@ -55,18 +30,16 @@ test("Grace approves her laptop's code at /device, and the laptop's next poll ge
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  const started = await startLogin(request, baseURL!);
+  // Its first poll, inside the start, is pending.
+  const started = await startLogin(request, baseURL!, ACME);
   expect(started.user_code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
 
   await signIn(GRACE, ACME);
   // Typed as a person might: in lower case, without its hyphen. The server reads it either way.
   await approve(page, started.user_code.replace("-", "").toLowerCase());
   await expect(page.getByText(APPROVED)).toBeVisible();
 
-  const issued = await poll(request, baseURL!, started.device_code);
-  expect(issued.status()).toBe(201);
-  const { device_id, device_token } = (await issued.json()) as DeviceTokenIssued;
+  const { device_id, device_token } = await issuedToken(request, baseURL!, started.device_code);
 
   const device = await request.get(new URL("/api/v1/device", baseURL).toString(), {
     headers: { Authorization: `Bearer ${device_token}` },
@@ -86,8 +59,7 @@ test("a person in another Team approving Acme's code is told no such code is wai
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  const started = await startLogin(request, baseURL!);
-  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+  const started = await startLogin(request, baseURL!, ACME);
 
   await signIn(MARGARET, BLUEBIRD);
   await approve(page, started.user_code);
@@ -95,7 +67,7 @@ test("a person in another Team approving Acme's code is told no such code is wai
     "No code like that is waiting in Bluebird. Check it against your laptop, or run guard-local login again.",
   );
 
-  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+  expect((await pollLogin(request, baseURL!, started.device_code)).status()).toBe(202);
 });
 
 test("an Acme person with no Laptop profile approving Acme's code is told to ask their Admin for one, and the login stays pending (#809)", async ({
@@ -105,8 +77,7 @@ test("an Acme person with no Laptop profile approving Acme's code is told to ask
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  const started = await startLogin(request, baseURL!);
-  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+  const started = await startLogin(request, baseURL!, ACME);
 
   // Ada, Acme's Admin, has no profile: Grace's is the only one given (e2e/global-setup.ts).
   await signIn(ADA, ACME);
@@ -117,7 +88,7 @@ test("an Acme person with no Laptop profile approving Acme's code is told to ask
   // She stays in Acme: the form is still there, with her code as typed.
   await expect(codeField(page)).toHaveValue(started.user_code);
 
-  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+  expect((await pollLogin(request, baseURL!, started.device_code)).status()).toBe(202);
 });
 
 test("/device signed out shows Warden's sign-in and no form", async ({ page }) => {
