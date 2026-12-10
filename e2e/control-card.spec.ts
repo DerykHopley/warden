@@ -106,12 +106,12 @@ test("stories 2 and 3: 1.3.3's card shows its Verdict, reason, credit, and the O
 });
 
 for (const width of [390, 1024, 1600]) {
-  test(`at ${width}px, the card scrolls nothing sideways and wraps its question; the row, the Finding link and the licence link are 44px targets with a focus ring`, async ({
+  test(`at ${width}×768, the card scrolls nothing sideways and wraps its question; its credit line sits below Override, not before the Verdict (#1541); the row, the Finding link and the licence link are 44px targets with a focus ring`, async ({
     page,
     signIn,
   }) => {
     await signIn(FRANCES, FIR);
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: 768 });
     await page.goto("/overview");
     // The row before the panel opens over it, as a full screen on a phone.
     const row = rowButton(page, "1.3.3");
@@ -134,6 +134,18 @@ for (const width of [390, 1024, 1600]) {
       (el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight),
     );
     expect(lines).toBeGreaterThan(1.5);
+
+    // The question, then the Verdict straight after it; the credit and licence at the foot, below Override (#1541).
+    const box = async (locator: Locator) => (await locator.boundingBox())!;
+    const titleBox = await box(title);
+    const verdictBox = await box(shown.getByRole("heading", { level: 4, name: "Verdict" }));
+    const overrideBox = await box(
+      shown.getByRole("group", { name: "Review" }).getByRole("button", { name: "Override" }),
+    );
+    const creditBox = await box(shown.locator("p", { hasText: /^© 2026 ENX Association/ }));
+    expect(verdictBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    expect(creditBox.y).toBeGreaterThanOrEqual(overrideBox.y + overrideBox.height);
+    expect(creditBox.y).toBeGreaterThan(verdictBox.y + verdictBox.height);
 
     const targets = [
       shown.getByRole("list", { name: "Open Findings" }).getByRole("link"),

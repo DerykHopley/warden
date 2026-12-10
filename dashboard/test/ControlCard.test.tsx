@@ -1,6 +1,6 @@
-// The Control card (spec #341, slices 7a and 7b; docs/design.md: Control detail card): its header with the Catalogue's
-// credit, the Verdict with its review state and reason, the evidence with its Open Findings as links, the reviews, and
-// each answer its read can get; then the review form a Lead or an Admin confirms or overrides with, one review per
+// The Control card (spec #341, slices 7a and 7b; docs/design.md: Control detail card): its header, its foot with the
+// Catalogue's credit and licence, the Verdict with its review state and reason, the evidence with its Open Findings as
+// links, the reviews, and each answer its read can get; then the review form a Lead or an Admin confirms or overrides with, one review per
 // submit, each answer its POST can get, and a Member's line. It renders ControlCard alone with spy props, Warden's
 // server faked. The reason's, the evidence's and the review lines' words, and the POST's mapping, are tested below the
 // card (vouch.test.ts): here the card shows them; selecting a Control on the Overview, in Overview.test.tsx.
@@ -84,21 +84,48 @@ function show(
 /** One of the card's sections, by its heading, once the read has answered. */
 const section = async (name: string) => within(await screen.findByRole("region", { name }));
 
+/** The card's foot: the Catalogue's credit and its licence, one line around the licence link. */
+const creditLine = (card: ReturnType<typeof show>["card"]) =>
+  card.getByRole("link", { name: "CC BY-ND 4.0" }).closest("p")!;
+
 describe("the card's header", () => {
-  it("shows the ref in mono, the question, the credit and the licence link at once, before the read answers", async () => {
+  it("shows the ref in mono, the question, and the credit and licence line at once, before the read answers", async () => {
     const late = deferred<Response>();
     const { card, onClear } = show({}, { control: () => late.promise });
     expect(card.getByText("1.3.3").tagName).toBe("CODE");
     expect(card.getByRole("heading", { level: 3, name: "Is AI tool use approved?" })).toBeVisible();
-    expect(card.getByText("© 2026 ENX Association.")).toHaveClass("muted");
-    const licence = card.getByRole("link", { name: "CC BY-ND 4.0" });
-    expect(licence.parentElement).toHaveTextContent(/^Licence: CC BY-ND 4\.0$/);
-    expect(licence).toHaveAttribute("href", ISA.licence_url);
-    expect(licence).toHaveAttribute("target", "_blank");
-    expect(licence).toHaveAttribute("rel", "noreferrer");
+    expect(creditLine(card)).toHaveTextContent(
+      /^© 2026 ENX Association\. · Licence: CC BY-ND 4\.0$/,
+    );
 
     await userEvent.click(card.getByRole("button", { name: "Clear the focus" }));
     expect(onClear).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the card's foot (#1541)", () => {
+  it("runs the question, then the Verdict, … the Review row, then one muted line with the credit and the licence link, in a new tab", async () => {
+    const { card } = show({}, {}, "admin");
+    const verdict = await screen.findByRole("region", { name: "Verdict" });
+    const title = card.getByRole("heading", { level: 3, name: "Is AI tool use approved?" });
+    const reviewRow = card.getByRole("group", { name: "Review" });
+    const line = creditLine(card);
+
+    // Nothing between the question and the Verdict.
+    expect(title.nextElementSibling).toBe(verdict);
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(title, verdict)).toBe(true);
+    expect(follows(verdict, reviewRow)).toBe(true);
+    expect(follows(reviewRow, line)).toBe(true);
+    expect(line.parentElement?.lastElementChild).toBe(line);
+
+    expect(line).toHaveTextContent(/^© 2026 ENX Association\. · Licence: CC BY-ND 4\.0$/);
+    expect(line).toHaveClass("muted");
+    const licence = card.getByRole("link", { name: "CC BY-ND 4.0" });
+    expect(licence).toHaveAttribute("href", ISA.licence_url);
+    expect(licence).toHaveAttribute("target", "_blank");
+    expect(licence).toHaveAttribute("rel", "noreferrer");
   });
 });
 

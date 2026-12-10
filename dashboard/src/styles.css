@@ -3638,11 +3638,15 @@ html {
   margin-top: 8px;
 }
 
-/* The Control card (spec #341, slice 7a): the Catalogue's credit under the question, then the Verdict, the evidence
-   and the reviews, each under its heading, set like the Patch section above. */
+/* The Control card (spec #341, slice 7a): the question, then the Verdict, the evidence and the reviews, each under its
+   heading, set like the Patch section above; the Catalogue's credit and licence one line at its foot (#1541). */
 .control-card > p {
   margin: 0 8px 4px 0;
   font-size: 0.875rem;
+}
+
+.control-card > p.control-credit {
+  margin-top: 16px;
 }
 
 .control-section {
