@@ -130,7 +130,8 @@ describe("the Connect step", () => {
 
     expect(await section.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
     expect(section.getByText(UNVERIFIED)).toBeInTheDocument();
-    expect(connectHeading()).toBeInTheDocument();
+    // The Connect step waits for Your sessions' answer (#1556).
+    expect(await screen.findByRole("heading", { name: "Connect your laptop" })).toBeInTheDocument();
     expect(userNameField()).not.toBeInTheDocument();
   });
 
@@ -437,6 +438,48 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
     expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
     expect(card.queryByText(/is connected/)).not.toBeInTheDocument();
   });
+
+  // #1556: the line comes from Your sessions' read, so step 2's Connect step waits for it. Shown before it answers, the
+  // step would drop under the line when it arrives.
+  it("shows no Connect step in step 2 while the sessions read is held, then the heading with the connected line above it once it answers", async () => {
+    const sessions = deferred<Response>();
+    renderMe(
+      {
+        myLaptopProfile: () => json(200, HAS_PROFILE),
+        mySessions: () => sessions.promise,
+      },
+      { team: "org_a" },
+      "member",
+    );
+    const card = await stepCard();
+    await within(await yourSessions()).findByText("Loading your sessions…");
+
+    expect(card.getByText("Step 2 of 2 · optional")).toBeInTheDocument();
+    expect(card.queryByRole("heading", { name: "Connect your laptop" })).not.toBeInTheDocument();
+    expect(card.queryByText(/guard-local login/)).not.toBeInTheDocument();
+
+    sessions.resolve(json(200, { ...NOT_LINKED, hasDevice: true }));
+    const heading = await card.findByRole("heading", { level: 4, name: "Connect your laptop" });
+    // The line is there in the same render as the heading, so it never arrives above a heading already shown.
+    expect(before(card.getByText(CONNECTED_LINE), heading)).toBe(true);
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["a 5xx", () => json(500, { error: "boom" })],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])(
+    "shows step 2's Connect step without the connected line when the sessions read is refused (%s)",
+    async (_, refused) => {
+      renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE), mySessions: refused });
+      const card = await stepCard();
+
+      expect(
+        await card.findByRole("heading", { level: 4, name: "Connect your laptop" }),
+      ).toBeInTheDocument();
+      expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
+      expect(card.queryByText(CONNECTED_LINE)).not.toBeInTheDocument();
+    },
+  );
 });
 
 // An Admin's Connect step (#1214): under Your sessions, in the card of its own, whenever they have a Laptop profile, so

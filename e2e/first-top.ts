@@ -7,16 +7,17 @@ import { expect } from "./session.ts";
 const READ_WAIT = "READ_WAIT_MS, 1 s";
 
 /**
- * Before the page loads, has it record the top of its h2 named `heading` the moment it first shows: in the page, from
- * its first DOM change, so the check doesn't hang on how fast the test reads it. With `after`, only once an element
- * matching that selector is on the page too. Shown is visible: a heading inside a `hidden` block doesn't count yet.
+ * Before the page loads, has it record the top of its h2 (or `tag`) named `heading` the moment it first shows: in the
+ * page, from its first DOM change, so the check doesn't hang on how fast the test reads it. With `after`, only once an
+ * element matching that selector is on the page too. Shown is visible: a heading inside a `hidden` block doesn't count
+ * yet. Read it back with `expectAtFirstTop`, or `firstTop` for a wait of the test's own.
  */
-export function recordFirstTop(page: Page, heading: string, after?: string) {
+export function recordFirstTop(page: Page, heading: string, after?: string, tag = "h2") {
   return page.addInitScript(
-    ({ heading, after }) => {
+    ({ heading, after, tag }) => {
       const shown = window as Window & { firstTop?: number };
       new MutationObserver((_, observer) => {
-        const found = [...document.querySelectorAll("h2")].find((h) => h.textContent === heading);
+        const found = [...document.querySelectorAll(tag)].find((h) => h.textContent === heading);
         if (found === undefined || !found.checkVisibility()) return;
         if (after !== null && document.querySelector(after) === null) return;
         shown.firstTop = found.getBoundingClientRect().top;
@@ -28,8 +29,15 @@ export function recordFirstTop(page: Page, heading: string, after?: string) {
         attributeFilter: ["hidden"],
       });
     },
-    { heading, after: after ?? null },
+    { heading, after: after ?? null, tag },
   );
+}
+
+/** The top `recordFirstTop` saw its heading first show at, checked to be recorded. */
+export async function firstTop(page: Page) {
+  const top = await page.evaluate(() => (window as Window & { firstTop?: number }).firstTop);
+  expect(top, "the heading's first top, recorded in the page").toBeDefined();
+  return top;
 }
 
 /**
@@ -37,13 +45,10 @@ export function recordFirstTop(page: Page, heading: string, after?: string) {
  * under the page's wait: past it on a slow runner, the late answer moves the heading, and the message says so.
  */
 export async function expectAtFirstTop(heading: Locator, held: { read: string; ms: number }) {
-  const firstTop = await heading
-    .page()
-    .evaluate(() => (window as Window & { firstTop?: number }).firstTop);
-  expect(firstTop, "the heading's first top, recorded in the page").toBeDefined();
+  const top = await firstTop(heading.page());
   expect(
     await heading.evaluate((h) => h.getBoundingClientRect().top),
     `the heading moved after it first showed: ${held.read} was held ${held.ms} ms, inside the page's wait ` +
       `(${READ_WAIT}); an answer past the wait, on a slow runner, moves it`,
-  ).toBe(firstTop);
+  ).toBe(top);
 }
