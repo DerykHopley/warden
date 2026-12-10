@@ -304,18 +304,18 @@ for (const width of WIDTHS) {
   }
 }
 
-/** Each journey card's left and top, rounded to whole pixels. */
+/** Each journey item's left and top, rounded to whole pixels. */
 const journeyBoxes = (page: Page) =>
-  page.locator(".journey-card").evaluateAll((cards) =>
-    cards.map((card) => {
-      const box = card.getBoundingClientRect();
+  page.locator(".journey-item").evaluateAll((items) =>
+    items.map((item) => {
+      const box = item.getBoundingClientRect();
       return { left: Math.round(box.left), top: Math.round(box.top) };
     }),
   );
 
-// The Overview: closed, and pinned where pinning is offered (from 1100px). The journey cards stack under a 640px column
-// and sit three in a row from it. Overview has no 1100px rule, so one width per mode (#1412): 390px, and 1600px, where
-// the content's 1480px limit is reached and the panel can be pinned.
+// The Overview: closed, and pinned where pinning is offered (from 1100px). The journey strip's items stack under a
+// 640px column and sit three in a row from it. Overview has no 1100px rule, so one width per mode (#1412): 390px, and
+// 1600px, where the content's 1480px limit is reached and the panel can be pinned.
 const OVERVIEW_PANEL: Record<(typeof WIDTHS)[number], ("closed" | "pinned")[]> = {
   390: ["closed"],
   1024: [],
@@ -324,7 +324,7 @@ const OVERVIEW_PANEL: Record<(typeof WIDTHS)[number], ("closed" | "pinned")[]> =
 
 for (const width of WIDTHS) {
   for (const state of OVERVIEW_PANEL[width]) {
-    test(`Overview at ${width}px in light, with the panel ${state}: nothing scrolls sideways, and the journey cards fit`, async ({
+    test(`Overview at ${width}px in light, with the panel ${state}: nothing scrolls sideways, and the journey's items fit`, async ({
       page,
     }) => {
       await page.addInitScript(
@@ -334,7 +334,7 @@ for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: "light" });
       await page.goto("/overview");
-      await expect(page.locator(".journey-card")).toHaveCount(3);
+      await expect(page.locator(".journey-item")).toHaveCount(3);
       await expect(page.locator(".trend-line")).toBeVisible();
       if (state === "pinned") {
         await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
@@ -1001,11 +1001,12 @@ const pillColours = (pill: Locator) =>
     return { colour: style.color, background: style.backgroundColor };
   });
 
-// Stories 6 and 7 of spec #1448 (#1459): Start here's cards and Overview's journey cards are dark panel cards, the
-// chosen card and the current Level outlined with a thin --focus-line and no ring; a bronze "Fix these first" eyebrow
-// sits above Start here's heading, whose accessible name stays "Start here".
+// Story 6 of spec #1448 (#1459): Start here's cards are dark panel cards, the chosen card outlined with a thin
+// --focus-line and no ring; a bronze "Fix these first" eyebrow sits above Start here's heading, whose accessible name
+// stays "Start here". Overview's journey was story 7's dark cards too, until #1540 made it a --surface strip: its look
+// is overview.spec.ts's.
 for (const scheme of ["light", "dark"] as const) {
-  test(`at 1024px in ${scheme}, Start here's cards and Overview's journey cards are dark panel cards with a thin outline when chosen or current`, async ({
+  test(`at 1024px in ${scheme}, Start here's cards are dark panel cards with a thin outline when chosen`, async ({
     page,
   }) => {
     await openAt(page, 1024, scheme);
@@ -1104,27 +1105,6 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByRole("list", { name: "Start here", exact: true })).toBeVisible();
     const eyebrowBox = (await eyebrow.boundingBox())!;
     expect(eyebrowBox.y + eyebrowBox.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
-
-    // Overview: each journey card on the panel, the current Level outlined in --focus-line, every bar bronze.
-    await page.goto("/overview");
-    const journey = page.locator(".journey-card");
-    await expect(journey).toHaveCount(3);
-    await expect(page.locator('.journey-card[data-state="current"]')).toHaveCount(1);
-    for (const card of await journey.all()) {
-      const current = (await card.getAttribute("data-state")) === "current";
-      expect(await cardSurface(card)).toEqual({
-        ...panelCard,
-        border: current ? token["--focus-line"] : token["--panel-line"],
-      });
-      for (const text of await textColours(card)) {
-        expect(panelText, `${text.className} on a journey card`).toContain(text.colour);
-      }
-      const bar = await card.locator(".journey-bar").evaluate((element) => ({
-        track: getComputedStyle(element).backgroundColor,
-        fill: getComputedStyle(element.firstElementChild!).backgroundColor,
-      }));
-      expect(bar).toEqual({ track: token["--panel-line"], fill: token["--gold"] });
-    }
   });
 }
 

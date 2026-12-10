@@ -1861,6 +1861,7 @@ html {
 .what-checked h2,
 .all-findings h2,
 .audit h2,
+.journey-heading,
 .setup-section h2 {
   margin: 32px 0 12px;
   font-family: var(--font-head);
@@ -2835,63 +2836,101 @@ html {
   margin: 0;
 }
 
-/* The Overview (story 10): the journey as three cards, the trend line, and "Are we ready for the audit?". Nothing here
-   moves. Under 640px the cards stack; from 640px three sit in a row. */
+/* The Overview (story 10): "Are we ready for the audit?" first, then the journey as a compact strip, then the trend
+   line (#1540). Nothing here moves. The strip is one quiet --surface box with a --line border; under 640px its items
+   stack, one short row each, with a --line rule between them; from 640px three sit in a row, ruled apart the same way. */
 .journey {
+  --inner-radius: calc(var(--radius) - 1px);
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* Each item carries the strip's own background and its outer corners, so the current Level's outline follows the
+   strip's rounding where it meets it. */
+.journey-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.journey-item + .journey-item {
+  border-top: 1px solid var(--line);
+}
+
+.journey-item:first-child {
+  border-radius: var(--inner-radius) var(--inner-radius) 0 0;
+}
+
+.journey-item:last-child {
+  border-radius: 0 0 var(--inner-radius) var(--inner-radius);
 }
 
 @container app-column (min-width: 640px) {
   .journey {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .journey-item + .journey-item {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .journey-item:first-child {
+    border-radius: var(--inner-radius) 0 0 var(--inner-radius);
+  }
+
+  .journey-item:last-child {
+    border-radius: 0 var(--inner-radius) var(--inner-radius) 0;
+  }
 }
 
-/* A journey card says its state in words. A dark panel card, as a Start here card is (spec #1448, story 7): the
-   current Level has the chosen card's thin --focus-line outline, with no ring. */
-.journey-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 16px;
-  color: var(--panel-fg);
-  background: var(--panel);
-  border: 1px solid var(--panel-line);
-  border-radius: var(--radius);
-  overflow-wrap: anywhere;
-}
-
-.journey-card[data-state="current"] {
-  border-color: var(--focus-line);
+/* The current Level keeps the thin --focus-line outline the chosen Start here card has (spec #1448), drawn inside the
+   item over its rule, with no ring. */
+.journey-item[data-state="current"] {
+  outline: 1px solid var(--focus-line);
+  outline-offset: -1px;
   box-shadow: none;
+}
+
+/* The Level's word, then its state in words on the same line. The item's 12px sides and this 6px gap leave the longest
+   pair, "Audit-ready" and "Not started", room on one line in the narrowest items, a 640px column's; it wraps only
+   where text is larger than that. */
+.journey-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
 }
 
 .journey-level {
   font-family: var(--font-head);
   font-weight: 600;
-  font-size: 1.125rem;
+  font-size: 1rem;
 }
 
-.journey-adds,
+.journey-state,
 .journey-note {
-  color: var(--panel-muted);
+  color: var(--muted);
   font-size: 0.875rem;
 }
 
-/* The bar: a --panel-line track, filled bronze as far as the Level has come. Bronze is only a fill here, never text on
-   the panel. Its value is also in aria-valuenow. */
+/* The bar: a --line track, filled bronze as far as the Level has come. Bronze is only a fill here, never text. Its
+   value is also in aria-valuenow. */
 .journey-bar {
   display: block;
   height: 6px;
-  margin-top: 4px;
   overflow: hidden;
-  background: var(--panel-line);
+  background: var(--line);
   border-radius: 999px;
 }
 
@@ -2899,11 +2938,6 @@ html {
   display: block;
   height: 100%;
   background: var(--gold);
-}
-
-.journey-state {
-  font-weight: 600;
-  font-size: 0.875rem;
 }
 
 /* The Overview's one-line answers, the trend and "Are we ready for the audit?", in the heading font. */
