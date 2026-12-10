@@ -9,6 +9,7 @@ export * from "./finding.ts";
 export { fingerprint } from "./fingerprint.ts";
 export { agentEventsHash } from "./agent-events-hash.ts";
 export * from "./reconcile-case.ts";
+export * from "./named-rules.ts";
 
 /** `GET /api/health`: 200 when every part is ok, 503 naming the part that failed. */
 export const HealthBody = z.object({

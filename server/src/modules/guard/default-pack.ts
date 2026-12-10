@@ -1,7 +1,12 @@
 // The Default Pack (GLOSSARY: Pack), as data: the Rules a Guard Scan checks at Quick, each with its Severity, the
 // title a Finding shows, and a one-line fix. The fix goes in the evidence summary, as a new Finding field would change
 // the Finding format.
-import type { RuleId, RuleTopic, Severity } from "@warden/contracts";
+import {
+  AGENT_CAN_READ_ENV_RULE,
+  type RuleId,
+  type RuleTopic,
+  type Severity,
+} from "@warden/contracts";
 
 export type PackRule = {
   ruleId: RuleId;
@@ -17,7 +22,8 @@ export const SECRET_IN_REPO = "guard/secret-in-repo";
 export const SECRET_IN_AGENT_SETTINGS = "guard/secret-in-agent-settings";
 export const BLANKET_BASH_ALLOW = "guard/blanket-bash-allow";
 export const PERMISSION_SKIP = "guard/permission-skip";
-export const AGENT_CAN_READ_ENV = "guard/agent-can-read-env";
+// Its id, Severity and title live in the contracts, as the landing names it too (#1566).
+export const AGENT_CAN_READ_ENV = AGENT_CAN_READ_ENV_RULE.ruleId;
 export const NO_RUNTIME_GUARD = "guard/no-runtime-guard";
 export const MCP_SERVER_UNPINNED = "guard/mcp-server-unpinned";
 export const UNAPPROVED_AI_TOOL = "guard/unapproved-ai-tool";
@@ -52,10 +58,11 @@ export const DEFAULT_PACK: readonly PackRule[] = [
     fix: "Remove the flag or setting, so the agent asks before each risky tool call.",
   },
   {
-    ruleId: AGENT_CAN_READ_ENV,
+    // Field by field, not spread, so the Rule's keys keep their order beside the others'.
+    ruleId: AGENT_CAN_READ_ENV_RULE.ruleId,
     topic: "agent_permissions",
-    severity: "high",
-    title: "The agent can read .env files",
+    severity: AGENT_CAN_READ_ENV_RULE.severity,
+    title: AGENT_CAN_READ_ENV_RULE.title,
     fix: "Add Read(./.env) and Read(./.env.*) to permissions.deny in .claude/settings.json.",
   },
   {

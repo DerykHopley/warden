@@ -7,7 +7,7 @@ import type { MountRoutes } from "../../app.ts";
 import { refusedBody } from "../../refused-body.ts";
 import type { HookSettings } from "./hook-settings.ts";
 import { managedSettings } from "./managed-settings.ts";
-import { ownOrigin } from "./own-origin.ts";
+import { ownOrigin } from "../../own-origin.ts";
 
 export function hookRoutes({ hookSettings }: { hookSettings: HookSettings }): MountRoutes {
   /** The Team's settings as `GET /api/hook` answers them: never a token, so the block holds the placeholder. */
