@@ -555,7 +555,7 @@ test(
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/people");
-    const table = page.getByRole("table", { name: "The Team's people" });
+    const table = page.getByRole("table", { name: "In the Team" });
     await expect(table.locator(".role-picker").first()).toBeVisible();
     const paddingLeft = () =>
       table
@@ -719,6 +719,194 @@ test(
     await expectNothingPastThePage(page);
   },
 );
+
+// People's words break only between words, its members table has a visible heading, and a pick to or from Admin asks
+// first (#1537). As Ada in Acme, with Grace made a Lead and two pending invitations, one to a long address, in the
+// answers this page reads only: nothing is written, so Acme's other tests see Grace as the Member she is.
+
+/** A long address, 64 characters before the @, with no break in it. */
+const LONG_ADDRESS = `${"a-very-long-pending-invitation-address-".padEnd(64, "x")}@acme.test`;
+
+/** A Lead's user id, 64 characters with no break in it, whom Clerk doesn't list: the table names them by it. */
+const LONG_USER_ID = "user_".padEnd(64, "x");
+
+/**
+ * Serves Acme's people with Grace as a Lead, and two invitations not accepted yet, the first to `LONG_ADDRESS`. With
+ * `withLongUserId`, one more Lead joined as Grace did: `LONG_USER_ID`.
+ */
+async function graceALeadWithInvitations(page: Page, withLongUserId = false) {
+  await page.route("**/api/team/members", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { members: { userId: string; role: string }[] };
+    for (const member of body.members) if (member.userId === GRACE.userId) member.role = "lead";
+    const grace = body.members.find((member) => member.userId === GRACE.userId);
+    if (withLongUserId && grace !== undefined) {
+      body.members.push({ ...grace, userId: LONG_USER_ID });
+    }
+    return route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/team/invitations", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const invitedAt = new Date().toISOString();
+    return route.fulfill({
+      json: {
+        invitations: [
+          { id: "inv_e2e_long", emailAddress: LONG_ADDRESS, role: "lead", invitedAt },
+          { id: "inv_e2e_short", emailAddress: "lin@acme.test", role: "lead", invitedAt },
+        ],
+      },
+    });
+  });
+}
+
+/**
+ * Opens People as Ada in Acme at `width`, once Grace's Role picker shows and every read has answered; with
+ * `withLongUserId`, as `graceALeadWithInvitations` says.
+ */
+async function openAcmePeopleAt(page: Page, width: number, withLongUserId = false) {
+  await graceALeadWithInvitations(page, withLongUserId);
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/people");
+  await expect(
+    page.getByRole("combobox", { name: `Role for ${GRACE.firstName} ${GRACE.lastName}` }),
+  ).toHaveValue("lead");
+  await page.waitForLoadState("networkidle");
+}
+
+/**
+ * The text of each of `targets` that takes more than one line of its font: its text's box (a Range round its words,
+ * not the element, whose padding and 44px floor aren't lines) against the font's line height.
+ */
+const brokenTexts = (targets: Locator) =>
+  targets.evaluateAll((all) =>
+    all.flatMap((el) => {
+      const style = getComputedStyle(el);
+      const lineHeight =
+        style.lineHeight === "normal"
+          ? parseFloat(style.fontSize) * 1.2
+          : parseFloat(style.lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const height = range.getBoundingClientRect().height;
+      return height > lineHeight * 1.5
+        ? [`"${el.textContent}": ${height}px, a line ${lineHeight}px`]
+        : [];
+    }),
+  );
+
+test(
+  "/people at 390px as an Admin, with pending invitations and a Lead: no header, Role word or button breaks inside a word, a long address wraps in its cell, and nothing scrolls sideways (#1537)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await openAcmePeopleAt(page, 390);
+    const invitations = page.getByRole("table", { name: "Invited, not joined yet" });
+    const team = page.getByRole("table", { name: "In the Team" });
+    await expect(invitations.getByRole("button", { name: /^Revoke / })).toHaveCount(2);
+
+    const words = page.locator(
+      [
+        ".people th",
+        ".pending-invitations td:nth-child(2)",
+        ".pending-invitations .revoke-cell button",
+        ".people .role-word",
+      ].join(", "),
+    );
+    // Both tables' "Role" headers, both invitations' "Lead" and "Revoke", and Ada's "Admin": the only Admin's word.
+    expect(await words.allTextContents()).toEqual(
+      expect.arrayContaining(["Role", "Lead", "Revoke", "Admin"]),
+    );
+    expect(await brokenTexts(words)).toEqual([]);
+    await expect(team.getByRole("columnheader", { name: "Role" })).toBeVisible();
+
+    // The long address wraps inside its own cell.
+    const longCell = invitations.getByRole("cell", { name: LONG_ADDRESS, exact: true });
+    const fits = await longCell.evaluate((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return {
+        lines: range.getClientRects().length,
+        textRight: range.getBoundingClientRect().right,
+        cellRight: cell.getBoundingClientRect().right,
+      };
+    });
+    expect(fits.lines).toBeGreaterThan(1);
+    expect(fits.textRight).toBeLessThanOrEqual(fits.cellRight + 0.5);
+    await expectNoSidewaysScroll(page);
+  },
+);
+
+test(
+  "/people at 390px: the Role confirm for a Lead named by a long user id wraps the id in its question, and nothing scrolls sideways (#1537)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await openAcmePeopleAt(page, 390, true);
+    await expectNoSidewaysScroll(page);
+
+    await page.getByRole("combobox", { name: `Role for ${LONG_USER_ID}` }).selectOption({
+      label: "Admin",
+    });
+
+    const confirm = page.getByRole("group", { name: `Make ${LONG_USER_ID} an Admin?` });
+    await expect(confirm).toBeVisible();
+    // The id wraps on more lines, inside the window.
+    const fits = await confirm.locator(".delete-question").evaluate((question) => {
+      const range = document.createRange();
+      range.selectNodeContents(question);
+      return {
+        lines: range.getClientRects().length,
+        textRight: range.getBoundingClientRect().right,
+        windowRight: document.documentElement.clientWidth,
+      };
+    });
+    expect(fits.lines).toBeGreaterThan(1);
+    expect(fits.textRight).toBeLessThanOrEqual(fits.windowRight);
+    await expectNoSidewaysScroll(page);
+  },
+);
+
+for (const width of WIDTHS) {
+  test(
+    `/people at ${width}px: the members table shows the h2 "In the Team", which names it (#1537)`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(ADA, ACME);
+      await openAcmePeopleAt(page, width);
+      const heading = page.getByRole("heading", { level: 2, name: "In the Team" });
+      await expect(heading).toBeVisible();
+      await expect(page.getByRole("table", { name: "In the Team" })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+    },
+  );
+
+  test(
+    `/people at ${width}px: Ada picks Admin for Grace, a Lead, and the confirm's Change Role and Cancel are 44px targets with the focus ring; then she cancels (#1537)`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(ADA, ACME);
+      await openAcmePeopleAt(page, width);
+      const name = `${GRACE.firstName} ${GRACE.lastName}`;
+
+      await page.getByRole("combobox", { name: `Role for ${name}` }).selectOption({
+        label: "Admin",
+      });
+
+      const confirm = page.getByRole("group", { name: `Make ${name} an Admin?` });
+      await expect(confirm).toBeVisible();
+      const changeRole = confirm.getByRole("button", { name: "Change Role" });
+      const cancel = confirm.getByRole("button", { name: "Cancel" });
+      await expectTargets([changeRole, cancel]);
+      await expectRings(page, [changeRole, cancel]);
+      await expectNoSidewaysScroll(page);
+
+      // What Cancel and Esc do (Lead back, nothing sent, focus on the picker) is People.test.tsx's to prove.
+      await cancel.click();
+    },
+  );
+}
 
 /**
  * Each select dressed as a Role picker inside `main.page` (Role pickers, Laptop profile selects, Device kind selects)
