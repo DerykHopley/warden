@@ -37,6 +37,29 @@ const BAND_LINE =
   "Install Warden's read-only GitHub app, pick the Repos, and press Scan. Your Findings show up here.";
 
 /**
+ * The video band under the hero (#1568, the owner's words of 2026-12-10), See how it works' target: "Warden in 20
+ * seconds", the owner's product video and its poster (its frame at 3.2s), both the dashboard's own static files, so
+ * the CSP's `default-src 'self'` covers them. The video has no speech, so its scenes are listed as its text
+ * alternative. Its last scene's totals are the video's own, as rendered: they match `LANDING_TOTALS` today.
+ */
+export const LANDING_VIDEO = {
+  id: "see-how-it-works",
+  heading: "Warden in 20 seconds",
+  line: "From an agent's risky step to a Fix PR and audit evidence.",
+  src: "/warden-in-20-seconds.mp4",
+  poster: "/warden-in-20-seconds.webp",
+  scenes: [
+    "An agent reads secrets, runs commands and adds Dependencies faster than anyone can review them.",
+    'Warden: "Secure agents. Secure business."',
+    "A Scan raises Findings: risky agent configuration, leaked secrets and vulnerable Dependencies, in every Repo.",
+    "Warden opens the Fix PR; a person merges it.",
+    'Vouch answers "Are we ready for the audit?" against VDA ISA 2027.1: "Not yet: 1 Gap."',
+    '"Built by AI agents. Guarded by Warden." 48 Repos scanned, 74 Findings raised.',
+  ],
+  licenceUrl: "https://ende.app/standard-license",
+} as const;
+
+/**
  * Sign in's address: the signed-out overview at `/`, its Discord button and email link. `sign-in` is one of the
  * sign-in's own query keys (return-path.ts), so either sign-in comes back to `/`, the person's usual first page.
  */
@@ -92,12 +115,14 @@ const ABOUT_LINKS = [
 ] as const;
 
 /**
- * The module section an address's anchor names (`/#patch`), or null for any other anchor. The headings' own ids
- * (`guard-heading`) are there for the sections' names, not as addresses: nothing links to them, so they don't land
- * (Firefox's own late jump may still reach one; #1309).
+ * The section an address's anchor names, a module's (`/#patch`) or the video band's (`/#see-how-it-works`), or null for
+ * any other anchor. The headings' own ids (`guard-heading`) are there for the sections' names, not as addresses:
+ * nothing links to them, so they don't land (Firefox's own late jump may still reach one; #1309).
  */
-function findModuleSection(anchor: string): HTMLElement | null {
-  return MODULES.some(({ id }) => id === anchor) ? document.getElementById(anchor) : null;
+function findLandingSection(anchor: string): HTMLElement | null {
+  return anchor === LANDING_VIDEO.id || MODULES.some(({ id }) => id === anchor)
+    ? document.getElementById(anchor)
+    : null;
 }
 
 /**
@@ -159,10 +184,48 @@ function AccountLinks({ shown }: { shown: "landing-account-narrow" | "landing-ac
   );
 }
 
+/**
+ * The video band (#1568): the heading and its line, the video, which plays only when pressed, with its sound (no
+ * autoplay, no loop, not muted) and downloads nothing until then (`preload="none"`), then its scenes in a disclosure
+ * and the music credit.
+ */
+function LandingVideo() {
+  const headingId = `${LANDING_VIDEO.id}-heading`;
+  return (
+    <section id={LANDING_VIDEO.id} className="landing-video" aria-labelledby={headingId}>
+      <h2 id={headingId}>{LANDING_VIDEO.heading}</h2>
+      <p className="landing-video-line">{LANDING_VIDEO.line}</p>
+      <video
+        aria-labelledby={headingId}
+        controls
+        preload="none"
+        playsInline
+        poster={LANDING_VIDEO.poster}
+        width={1920}
+        height={1080}
+      >
+        <source src={LANDING_VIDEO.src} type="video/mp4" />
+      </video>
+      <details className="landing-video-shows">
+        <summary>What the video shows</summary>
+        <ol>
+          {LANDING_VIDEO.scenes.map((scene) => (
+            <li key={scene}>{scene}</li>
+          ))}
+        </ol>
+      </details>
+      <p className="landing-video-credit">
+        Music: Happy Beats &amp; Business Moves Vol. 10 by Sascha Ende, ende.app (
+        <a href={LANDING_VIDEO.licenceUrl}>CC BY 4.0</a>).
+      </p>
+    </section>
+  );
+}
+
 export function SignedOutLanding() {
   // The page shows once the dashboard's script has run, so the browser's own jump to `/#patch` (a shared link, a reload)
   // found nothing.
-  useLandOnAnchor(true, findModuleSection);
+  useLandOnAnchor(true, findLandingSection);
   return (
     <div className="landing">
       <header className="landing-bar">
@@ -197,7 +260,7 @@ export function SignedOutLanding() {
               <a className="landing-button primary" href={EMAIL_SIGN_IN}>
                 Scan your repos
               </a>
-              <a className="landing-button" href={`#${MODULES[0].id}`}>
+              <a className="landing-button" href={`#${LANDING_VIDEO.id}`}>
                 See how it works
               </a>
             </p>
@@ -207,6 +270,7 @@ export function SignedOutLanding() {
           </div>
           <LandingSession />
         </section>
+        <LandingVideo />
         <section className="landing-totals" aria-label="Warden so far">
           <dl className="ruled-cells">
             {LANDING_TOTALS.stats.map(({ name, value }) => (

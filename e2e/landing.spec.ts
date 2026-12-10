@@ -1,5 +1,6 @@
 // The landing page (#1284): a signed-out visitor at `/` sees what Warden is and its totals so far, and chooses Sign in
-// or Sign up; the nav's Guard, Patch and Vouch, and See how it works, jump to the modules' sections below (#1304).
+// or Sign up; the nav's Guard, Patch and Vouch jump to the modules' sections below (#1304), and See how it works to the
+// video band under the hero (#1568).
 // Every other signed-out address keeps going straight to sign-in (the signed-out overview), and comes back to itself
 // after. No one is signed in at the start: each test is tagged as signing in itself. The Clerk stand-in
 // records each `sso` call on `window.__WARDEN_E2E_SSO_CALLS__`; signing in is the stand-in's session set before the
@@ -25,6 +26,32 @@ const MODULES = [
   { id: "patch", heading: "Patch: what you ship" },
   { id: "vouch", heading: "Vouch: proof for the audit" },
 ];
+
+/**
+ * The video band under the hero (#1568), "See how it works"'s target, in the owner's words of 2026-12-10: its heading
+ * and line, its two files on Warden's own origin, the six scenes its text alternative lists, and the music credit.
+ */
+const VIDEO_ID = "see-how-it-works";
+const VIDEO_HEADING = "Warden in 20 seconds";
+const VIDEO_LINE = "From an agent's risky step to a Fix PR and audit evidence.";
+const VIDEO_PATH = "/warden-in-20-seconds.mp4";
+const POSTER_PATH = "/warden-in-20-seconds.webp";
+const VIDEO_SCENES = [
+  "An agent reads secrets, runs commands and adds Dependencies faster than anyone can review them.",
+  'Warden: "Secure agents. Secure business."',
+  "A Scan raises Findings: risky agent configuration, leaked secrets and vulnerable Dependencies, in every Repo.",
+  "Warden opens the Fix PR; a person merges it.",
+  'Vouch answers "Are we ready for the audit?" against VDA ISA 2027.1: "Not yet: 1 Gap."',
+  '"Built by AI agents. Guarded by Warden." 48 Repos scanned, 74 Findings raised.',
+];
+const MUSIC_CREDIT =
+  "Music: Happy Beats & Business Moves Vol. 10 by Sascha Ende, ende.app (CC BY 4.0).";
+const MUSIC_LICENCE_URL = "https://ende.app/standard-license";
+const videoBand = (page: Page) => page.getByRole("region", { name: VIDEO_HEADING, exact: true });
+const video = (page: Page) => videoBand(page).locator("video");
+
+/** Each section a link on the page jumps to: the video band (See how it works) and the three modules. */
+const SECTIONS = [{ id: VIDEO_ID, heading: VIDEO_HEADING }, ...MODULES];
 
 /** The closing band after the modules (#1522), in the owner's approved words of 2026-12-10. */
 const BAND_HEADING = "Start with one Scan.";
@@ -125,14 +152,17 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(page.getByRole("region", { name: heading })).toBeAttached();
         }
 
-        // The closing band and the footer (#1522) at the page's end, in view in turn, inside the window's width.
+        // The video band under the hero (#1568), then the closing band and the footer (#1522) at the page's end, in view
+        // in turn, inside the window's width.
         const at = `at ${width}px in ${colorScheme}`;
+        await videoBand(page).scrollIntoViewIfNeeded();
+        await expect(videoBand(page), at).toBeVisible();
         await band(page).scrollIntoViewIfNeeded();
         await expect(band(page), at).toBeVisible();
         const footer = page.getByRole("contentinfo");
         await footer.scrollIntoViewIfNeeded();
         await expect(footer, at).toBeVisible();
-        for (const part of [band(page), footer]) {
+        for (const part of [videoBand(page), video(page), band(page), footer]) {
           const box = (await part.boundingBox())!;
           expect(box.x, at).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, at).toBeLessThanOrEqual(width);
@@ -440,6 +470,160 @@ test(
   },
 );
 
+// #1568: under the hero, "Warden in 20 seconds", the owner's video, which plays only when pressed, with its sound. Its
+// files are the dashboard's own static files, so the CSP's `default-src 'self'` covers them.
+test(
+  "under the hero, a region named Warden in 20 seconds holds the video: controls, preload none, no autoplay, a poster, both files same-origin and answering 200",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+
+    const region = videoBand(page);
+    await region.scrollIntoViewIfNeeded();
+    await expect(
+      region.getByRole("heading", { level: 2, name: VIDEO_HEADING, exact: true }),
+    ).toBeVisible();
+    await expect(region.getByText(VIDEO_LINE, { exact: true })).toBeVisible();
+    await expect(region).toHaveAttribute("id", VIDEO_ID);
+
+    // Right under the hero: after it and before the totals, in the page's order and on screen.
+    const order = await region.evaluate((section) => {
+      const hero = document.querySelector(".landing-hero")!;
+      const totals = document.querySelector(".landing-totals")!;
+      return {
+        afterHero: hero.nextElementSibling === section,
+        beforeTotals: section.nextElementSibling === totals,
+        heroBottom: hero.getBoundingClientRect().bottom,
+        top: section.getBoundingClientRect().top,
+        bottom: section.getBoundingClientRect().bottom,
+        totalsTop: totals.getBoundingClientRect().top,
+      };
+    });
+    expect(order.afterHero, "the band right after the hero").toBe(true);
+    expect(order.beforeTotals, "the totals right after the band").toBe(true);
+    expect(order.top).toBeGreaterThanOrEqual(order.heroBottom);
+    expect(order.totalsTop).toBeGreaterThanOrEqual(order.bottom);
+
+    await expect(video(page)).toHaveCount(1);
+    await expect(video(page)).toBeVisible();
+    await expect(video(page)).toHaveAccessibleName(VIDEO_HEADING);
+    const attributes = await video(page).evaluate((el) => {
+      const media = el as HTMLVideoElement;
+      return {
+        controls: media.controls,
+        preload: media.getAttribute("preload"),
+        autoplay: media.hasAttribute("autoplay"),
+        loop: media.hasAttribute("loop"),
+        muted: media.hasAttribute("muted") || media.muted,
+        playsInline: media.hasAttribute("playsinline"),
+        poster: media.poster,
+        sources: [...media.querySelectorAll("source")].map((source) => source.src),
+        origin: location.origin,
+      };
+    });
+    expect(attributes).toMatchObject({
+      controls: true,
+      preload: "none",
+      autoplay: false,
+      loop: false,
+      muted: false,
+      playsInline: true,
+    });
+    expect(attributes.sources).toHaveLength(1);
+    const files = [
+      { url: attributes.sources[0]!, path: VIDEO_PATH, type: "video/mp4" },
+      { url: attributes.poster, path: POSTER_PATH, type: "image/webp" },
+    ];
+    for (const { url, path, type } of files) {
+      const where = new URL(url);
+      expect(where.origin, `${path} on Warden's own origin`).toBe(attributes.origin);
+      expect(where.pathname).toBe(path);
+      const answer = await page.request.get(url);
+      expect(answer.status(), `${path} answers`).toBe(200);
+      expect(answer.headers()["content-type"], path).toContain(type);
+    }
+  },
+);
+
+test(
+  "the band's What the video shows lists the video's six scenes, and the music credit shows with its CC BY 4.0 link",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+    const region = videoBand(page);
+    await region.scrollIntoViewIfNeeded();
+
+    const shows = region.locator("details");
+    const summary = shows.locator("summary");
+    await expect(summary).toHaveText("What the video shows");
+    const scenes = shows.locator("ol > li");
+    await expect(scenes.first()).toBeHidden();
+    await summary.click();
+    await expect(scenes).toHaveText(VIDEO_SCENES);
+    for (const scene of await scenes.all()) await expect(scene).toBeVisible();
+
+    const credit = region.locator("p", { hasText: "Music:" });
+    await expect(credit).toHaveText(MUSIC_CREDIT);
+    await expect(credit).toBeVisible();
+    const licence = credit.getByRole("link", { name: "CC BY 4.0", exact: true });
+    await expect(licence).toHaveAttribute("href", MUSIC_LICENCE_URL);
+    const look = await credit.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { colour: style.color, size: style.fontSize };
+    });
+    expect(look).toEqual({ colour: await tokenColour(page, "--muted"), size: "14px" });
+
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectTargets([summary, licence]);
+      await expectRings(page, [video(page), summary, licence]);
+    }
+  },
+);
+
+test(
+  "opening the landing doesn't download the video: no request for its file on load, nor with the band in view",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      await videoBand(page).scrollIntoViewIfNeeded();
+      await page.waitForLoadState("networkidle");
+    }
+    // The poster is asked for, so the record holds the band's requests; the video never is.
+    expect(asked, "the poster's request").toContain(POSTER_PATH);
+    expect(asked.filter((path) => path === VIDEO_PATH)).toEqual([]);
+  },
+);
+
+test(
+  "the video keeps 16:9 at 390, 1024 and 1600px, across the page's column up to 1100px, centred",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      await videoBand(page).scrollIntoViewIfNeeded();
+      const at = `at ${width}px`;
+      const box = (await video(page).boundingBox())!;
+      expect(box.width / box.height, `the video's ratio ${at}`).toBeCloseTo(16 / 9, 2);
+      const column = width - 32;
+      expect(box.width, `the video's width ${at}`).toBeCloseTo(Math.min(column, 1100), 0);
+      expect(box.x + box.width / 2, `the video centred ${at}`).toBeCloseTo(width / 2, 0);
+      await expectNoSidewaysScroll(page);
+    }
+  },
+);
+
 // #1522: the page ends on a closing band that repeats the hero's main action, on the dark panel's tokens (the owner's
 // option B, 2026-12-10), then a footer with what Warden reads and stores, its docs, its source and a way to report a
 // problem.
@@ -567,17 +751,17 @@ test(
 );
 
 test(
-  "Tab from the hero's last link, and from the last module's end, reaches the band's Scan your repos and Sign in, then the footer's links in order",
+  "Tab from the hero's last link, through the video band, and from the last module's end, reaches the band's Scan your repos and Sign in, then the footer's links in order",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
-    /** Where the focus is: the footer, or the section by its heading, and the focused element's text. */
+    /** Where the focus is: the footer, or the section by its heading, and the focused element's text (or its tag). */
     const focused = () =>
       page.evaluate(() => {
         const el = document.activeElement!;
         const where = el.closest("footer")
           ? "footer"
           : (el.closest("section")?.querySelector("h2")?.textContent ?? "?");
-        return `${where}: ${el.textContent?.trim()}`;
+        return `${where}: ${el.textContent?.trim() || el.localName}`;
       });
     const after = [
       `${BAND_HEADING}: Scan your repos`,
@@ -591,16 +775,28 @@ test(
       await expect(headline(page)).toBeVisible();
       const at = `at ${width}px`;
 
-      // From the hero's last link, the session card's Play again (#1566), then the totals and the modules hold no stop:
-      // the band's Scan your repos is next.
+      // From the hero's last link, the session card's Play again (#1566), then the video band's video, What the video
+      // shows and the credit's licence link (#1568); the totals and the modules hold no stop: the band's Scan your repos
+      // is next.
       await page
         .getByRole("main")
         .getByRole("link", { name: "What Warden reads and keeps", exact: true })
         .focus();
-      await page.keyboard.press("Tab");
-      expect(await focused(), at).toBe("Agent session: Play again");
-      await page.keyboard.press("Tab");
-      expect(await focused(), at).toBe(after[0]);
+      // The video's own controls take a stop each, as many as the browser draws, so a run of stops on the video counts
+      // as one.
+      const fromHero: string[] = [];
+      for (let presses = 0; presses < 12 && fromHero.at(-1) !== after[0]; presses++) {
+        await page.keyboard.press("Tab");
+        const stop = await focused();
+        if (stop !== fromHero.at(-1)) fromHero.push(stop);
+      }
+      expect(fromHero, at).toEqual([
+        "Agent session: Play again",
+        `${VIDEO_HEADING}: video`,
+        `${VIDEO_HEADING}: What the video shows`,
+        `${VIDEO_HEADING}: CC BY 4.0`,
+        after[0],
+      ]);
 
       // From the last module's end: its last bullet, made focusable for the test alone.
       await page
@@ -777,7 +973,8 @@ test(
       { name: "Guard", id: "guard" },
       { name: "Patch", id: "patch" },
       { name: "Vouch", id: "vouch" },
-      { name: "See how it works", id: "guard" },
+      // The video band under the hero (#1568).
+      { name: "See how it works", id: VIDEO_ID },
     ];
     for (const width of [390, 1024, 1600]) {
       await page.setViewportSize({ width, height: 900 });
@@ -788,7 +985,7 @@ test(
         await page.getByRole("link", { name, exact: true }).click();
 
         await expect(page).toHaveURL(new RegExp(`/#${id}$`));
-        const { heading } = MODULES.find((module) => module.id === id)!;
+        const { heading } = SECTIONS.find((section) => section.id === id)!;
         await expect(page.getByRole("heading", { level: 2, name: heading })).toBeInViewport();
         const where = await landing(page, id);
         const what = `${name} at ${width}px: ${JSON.stringify(where)}`;
@@ -853,7 +1050,7 @@ test(
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 390, height: 900 });
     const landsOn = async (id: string, how: string) => {
-      const { heading } = MODULES.find((module) => module.id === id)!;
+      const { heading } = SECTIONS.find((section) => section.id === id)!;
       await expect(page.getByRole("heading", { level: 2, name: heading })).toBeInViewport();
       // At 390px each section reaches the window's top, the last one too: the closing band and the footer under Vouch
       // leave room to scroll it there (#1522).
@@ -868,7 +1065,7 @@ test(
     };
 
     // A shared link: each section's address opened in a fresh load, from a blank page.
-    for (const { id } of MODULES) {
+    for (const { id } of SECTIONS) {
       await page.goto("about:blank");
       await markDocument(page);
       await page.goto(`/#${id}`);

@@ -103,14 +103,17 @@ describe("the landing page", () => {
     }
   });
 
-  // #1304 kept the nav and See how it works on the page; #1521's access line adds the one link in the page's main part
-  // that leaves it, to the README's What Warden reads and keeps, as the first-day path's keeps line does. The footer's
-  // links (#1522) are the others.
-  it("points See how it works at the Guard section, and only What Warden reads and keeps and the footer's links at github.com (#1304, #1521, #1522)", () => {
+  // #1304 kept the nav and See how it works on the page, which goes to the video band since #1568; #1521's access line
+  // adds the one link in the page's main part that leaves it for github.com, to the README's What Warden reads and
+  // keeps, as the first-day path's keeps line does. The footer's links (#1522) are the others.
+  it("points See how it works at the video band, and only What Warden reads and keeps and the footer's links at github.com (#1304, #1521, #1522, #1568)", () => {
     const { container } = render(<SignedOutLanding />);
     expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
       "href",
-      "#guard",
+      "#see-how-it-works",
+    );
+    expect(container.querySelector("#see-how-it-works")).toHaveAccessibleName(
+      "Warden in 20 seconds",
     );
     const links = [...container.querySelectorAll("a")];
     expect(links.length).toBeGreaterThan(1);
