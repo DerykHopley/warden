@@ -2,7 +2,7 @@
 // ticket's first comment). Not the signed-in person's landing page (`landingPage`, landing.ts), which `/` opens once
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
-import { moduleWithTag } from "./finding-words.ts";
+import { MODULE_WORDS, moduleWithTag } from "./finding-words.ts";
 import {
   DATA_DOC_PAGE_URL,
   NEW_ISSUE_URL,
@@ -68,14 +68,12 @@ export const SIGN_IN_CHOICE = "/?sign-in=choose";
 
 /**
  * Each module's section under the totals, with the owner's approved copy (#1304, 2026-12-08), word for word, bar the
- * headings: each is the module's name and its tag (#1527). The nav links to each by its id, with the name alone, as the
- * bar has no room for the tags.
+ * headings: each is the module's name and its tag, from its id (`moduleWithTag`, #1527). The nav links to each by its
+ * id, with the name alone (`MODULE_WORDS`), as the bar has no room for the tags.
  */
 const MODULES = [
   {
     id: "guard",
-    name: "Guard",
-    heading: moduleWithTag("guard"),
     summary: "Guard watches the AI coding agents your team works with.",
     bullets: [
       "Scans each Repo for risky agent configuration, such as permission skips and secrets in agent settings.",
@@ -85,8 +83,6 @@ const MODULES = [
   },
   {
     id: "patch",
-    name: "Patch",
-    heading: moduleWithTag("patch"),
     summary: "Patch matches your Products' Dependencies against known vulnerabilities.",
     bullets: [
       "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
@@ -96,8 +92,6 @@ const MODULES = [
   },
   {
     id: "vouch",
-    name: "Vouch",
-    heading: moduleWithTag("vouch"),
     summary: "Vouch turns Findings into evidence, Control by Control.",
     bullets: [
       "Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.",
@@ -237,9 +231,9 @@ export function SignedOutLanding() {
         </span>
         <AccountLinks shown="landing-account-narrow" />
         <nav className="landing-modules" aria-label="Warden">
-          {MODULES.map(({ id, name }) => (
+          {MODULES.map(({ id }) => (
             <a key={id} href={`#${id}`}>
-              {name}
+              {MODULE_WORDS[id]}
             </a>
           ))}
         </nav>
@@ -284,10 +278,10 @@ export function SignedOutLanding() {
           </dl>
           <p className="landing-totals-line">{LANDING_TOTALS.line}</p>
         </section>
-        {MODULES.map(({ id, heading, summary, bullets }) => (
+        {MODULES.map(({ id, summary, bullets }) => (
           <section key={id} id={id} className="landing-module" aria-labelledby={`${id}-heading`}>
             <div>
-              <h2 id={`${id}-heading`}>{heading}</h2>
+              <h2 id={`${id}-heading`}>{moduleWithTag(id)}</h2>
               <p className="landing-module-summary">{summary}</p>
             </div>
             <ul>
