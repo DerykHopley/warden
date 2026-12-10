@@ -31,11 +31,16 @@ import { nothingToDo } from "./panel.ts";
 import { CATALOGUES_ANCHOR, REVIEW_STATE_WORDS, VOUCH_VERDICT_WORDS } from "./vouch.ts";
 import { CallRefused, TeamRefused } from "./warden-call.tsx";
 
-/** Writes `control` into the address's entry in place: only its two params change, the rest of the entry stays. */
+/**
+ * Writes `control` into the address's entry in place: only its two params change, and its anchor (`#journey`,
+ * `#audit`) goes, so the address names the Control alone and a reload or a shared copy opens on it, not on the anchor
+ * (#1550). An address naming a Control loses its anchor even when its params already say so: an old link with both
+ * opens on the Control. One naming none, unchanged, keeps its anchor, which the page then lands on.
+ */
 function showInAddress(control: ControlInAddress) {
   const search = searchWithControl(location.search, control);
-  if (search !== location.search) {
-    history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
+  if (search !== location.search || (control !== null && location.hash !== "")) {
+    history.replaceState(history.state, "", `${location.pathname}${search}`);
   }
 }
 
