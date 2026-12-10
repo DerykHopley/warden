@@ -720,7 +720,13 @@ ${light[0]}
 
 ${dark[0]}
 
-body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.5; }
+/* A long name in the prose, inline code or not, breaks across lines rather than scroll a phone sideways (issue 1659).
+   break-word, not anywhere: it breaks a word only when it can't fit its line, so the tables' columns keep their width
+   and the tables scroll in their box as before. */
+body {
+  margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.5;
+  overflow-wrap: break-word;
+}
 a { color: var(--accent); }
 .site-header {
   display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: baseline;

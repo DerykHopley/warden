@@ -243,6 +243,20 @@ ok = ("display: none" in rule(css.split("@media (max-width")[0], ".chart-dots-na
 if ok: print("ok: the stylesheet: under 640px the narrow dot plot shows, not the wide one, at least 313px wide")
 sys.exit(0 if ok else 1)
 PY
+# Inline code in a report's prose, and a long word outside code, breaks across lines rather than scroll a narrow page
+# sideways, as Ask Warden's `WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY` did at 360px (#1659): the page's text wraps, and no
+# rule takes that from code. break-word, not anywhere: it breaks a word only when the word can't fit its line, so the
+# tables' code columns keep their width and the tables still scroll in their box.
+python3 - "$scratch/site/style.css" <<'PY' || fail "the stylesheet doesn't let inline code in the prose wrap"
+import re, sys
+css = re.sub(r"/\*.*?\*/", "", open(sys.argv[1]).read(), flags=re.S)
+body = re.search(r"^body\s*\{([^}]*)\}", css, re.M)
+elsewhere = re.findall(r"([^{}]*)\{[^}]*overflow-wrap:\s*([\w-]+)", css)
+ok = (body is not None and "overflow-wrap: break-word" in body.group(1)
+      and [(sel.strip(), how) for sel, how in elsewhere] == [("body", "break-word")])
+if ok: print("ok: the stylesheet: the prose wraps a long word, inline code too (overflow-wrap: break-word on body)")
+sys.exit(0 if ok else 1)
+PY
 python3 "$root/scripts/design-lint.py" "$build" >/dev/null 2>&1 ||
   fail "build-pages.mjs: a colour outside the tokens"
 pass "build-pages.mjs: no colour outside the tokens"
