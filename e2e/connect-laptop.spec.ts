@@ -12,7 +12,7 @@
 // step (#1225) and for a click on the bottom of its box (#1264). The refused reads are your-modules.test.ts's and
 // Me.test.tsx's. Each Admin's first day is hidden (the global setup), so Me shows Your modules, and a module shows only
 // once one of its steps is Done from the Team's data (#1358).
-import type { Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { FirstDayBody, FirstDayStartBody, MeBody } from "@warden/contracts";
 import {
   blurAndScrollBy,
@@ -24,7 +24,7 @@ import {
   ringGrow,
   windowBottomEdge,
 } from "./a11y.ts";
-import { firstTop, recordFirstTop } from "./first-top.ts";
+import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import { approveCode, issuedToken, LOGIN_TEST_TIMEOUT_MS, startLogin } from "./laptop-login.ts";
 import {
   ACME,
@@ -111,6 +111,38 @@ test("Grace, given a Laptop profile, sees the Connect step's two commands for Ac
   await expectRings(page, [device]);
 });
 
+/** The Connect step's paragraph under its heading, and under the connected line when it shows (#1587). */
+const CONNECT_PARAGRAPH =
+  "Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or macOS). Run these " +
+  "in a terminal there, as yourself, not with sudo.";
+/** The connected-not-linked line in step 2 (#1551). */
+const STEP_CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
+
+/**
+ * Logs Grace's laptop in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and approves its code
+ * as /device would: a Device of hers, with no link. Returns her session token.
+ */
+async function connectGracesLaptop(request: APIRequestContext, baseURL: string) {
+  const started = await startLogin(request, baseURL, ACME);
+  const token = await sessionToken(await signingKey(), baseURL, GRACE, ACME, "member");
+  await approveCode(request, baseURL, token, started.user_code);
+  expect((await issuedToken(request, baseURL, started.device_code)).device_token).toBeTruthy();
+  return token;
+}
+
+/** Grace's step 2 card, and its Connect step's heading, connected line and paragraph. */
+function step2(page: Page) {
+  const card = page
+    .getByRole("region", { name: "Your first day" })
+    .getByRole("region", { name: "Link your laptop" });
+  return {
+    card,
+    heading: card.getByRole("heading", { level: 4, name: "Connect your laptop" }),
+    line: card.getByText(STEP_CONNECTED_LINE, { exact: true }),
+    paragraph: card.getByText(CONNECT_PARAGRAPH, { exact: true }),
+  };
+}
+
 test("Grace logs her laptop in with no user name, hides her first day, and on a reload Your sessions says her laptop is connected but not linked (#1535)", async ({
   page,
   signIn,
@@ -118,12 +150,7 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  // Her laptop logs in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and she approves its
-  // code as /device would: a Device of hers, with no link.
-  const started = await startLogin(request, baseURL!, ACME);
-  const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
-  await approveCode(request, baseURL!, token, started.user_code);
-  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
+  const token = await connectGracesLaptop(request, baseURL!);
   // Her first day hidden, as Hide does: the global setup stores it hidden already, so this keeps it so.
   const hidden = await request.put(new URL("/api/me/first-day", baseURL).toString(), {
     headers: { Authorization: `Bearer ${token}` },
@@ -150,55 +177,64 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   }
 
   // With her first day showing (this page's read only, so her stored flag stays hidden for the other tests), step 2's
-  // Connect step opens with the same line, above its heading and the commands (#1551), as she still has to link.
+  // Connect step says the same (#1551), as she still has to link. Where the line sits is MeConnectStep.test.tsx's.
   await showFirstDay(page);
   await findingsSeen(page);
   await page.reload();
-  const card = page
-    .getByRole("region", { name: "Your first day" })
-    .getByRole("region", { name: "Link your laptop" });
-  await expect(card.getByText(/^Step 2 of 2 · optional/)).toBeVisible();
-  const line = card.getByText(
-    "Your laptop is connected, but its user name isn't linked to you yet.",
-    {
-      exact: true,
-    },
-  );
-  await expect(line).toBeVisible();
-  const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
-  await expect(heading).toBeVisible();
+  const step = step2(page);
+  await expect(step.card.getByText(/^Step 2 of 2 · optional/)).toBeVisible();
+  await expect(step.line).toBeVisible();
+  await expect(step.heading).toBeVisible();
   await expect(
-    card.getByText(`guard-local login --team ${ACME.id}`, { exact: true }),
+    step.card.getByText(`guard-local login --team ${ACME.id}`, { exact: true }),
   ).toBeVisible();
-  // The line comes before the heading, so before the commands under it.
-  const lineBox = (await line.boundingBox())!;
-  const headingBox = (await heading.boundingBox())!;
-  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(headingBox.y);
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(line).toBeVisible();
+    await expect(step.line).toBeVisible();
     await expectNoSidewaysScroll(page);
   }
 });
 
-/** How long the #1556 case holds Your sessions' read: as slow as the verifier's run that saw step 2 drop. */
-const SESSIONS_DELAY_MS = 2_000;
-/** How long after that answer the #1556 case still finds the heading where it first showed: the ticket's 1 s. */
+/**
+ * How long the #1556 case holds Your sessions' read: inside step 2's wait for it (READ_WAIT_MS, 1 s, #1588), as the
+ * other specs' held reads inside a page's wait are. Past it, the step shows without the line, which then comes in under
+ * the heading (the #1587 case).
+ */
+const SESSIONS_DELAY_MS = 300;
+/** How long after that answer the #1556 case still finds the paragraph where it first showed: the ticket's 1 s. */
 const AFTER_ANSWER_MS = 1_000;
+/** The step's 12px paragraph gap (#1557): heading to line, and line to paragraph. */
+const STEP_GAP_PX = 12;
 
-test("Grace's step 2 waits for a slow sessions read, so Connect your laptop doesn't drop when the connected line arrives, and the line has the step's paragraph gap under it (#1556, #1557)", async ({
+/** Checks the line sits under the heading and over the paragraph, the step's 12px gap on each side, at `width`. */
+async function expectLineGaps(
+  { heading, line, paragraph }: ReturnType<typeof step2>,
+  width: number,
+) {
+  const [headingBox, lineBox, paragraphBox] = await Promise.all(
+    [heading, line, paragraph].map(async (l) => (await l.boundingBox())!),
+  );
+  const above = lineBox!.y - (headingBox!.y + headingBox!.height);
+  const under = paragraphBox!.y - (lineBox!.y + lineBox!.height);
+  expect(
+    Math.abs(above - STEP_GAP_PX),
+    `the heading-to-line gap at ${width}px: ${above}`,
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(under - STEP_GAP_PX),
+    `the line-to-paragraph gap at ${width}px: ${under}`,
+  ).toBeLessThanOrEqual(1);
+}
+
+test("Grace's step 2 waits for a slow sessions read, so nothing in her Connect step drops when the connected line arrives, and the line has the step's paragraph gap round it (#1556, #1557)", async ({
   page,
   signIn,
   request,
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  // Her laptop logs in with no user name and she approves it, as in the #1535 case: a Device of hers, with no link.
-  const started = await startLogin(request, baseURL!, ACME);
-  const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
-  await approveCode(request, baseURL!, token, started.user_code);
-  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
+  await connectGracesLaptop(request, baseURL!);
 
   await showFirstDay(page);
   await findingsSeen(page);
@@ -207,7 +243,8 @@ test("Grace's step 2 waits for a slow sessions read, so Connect your laptop does
     await new Promise((resolve) => setTimeout(resolve, SESSIONS_DELAY_MS));
     await route.fallback();
   });
-  await recordFirstTop(page, "Connect your laptop", { tag: "h4" });
+  // The line sits under the heading (#1587), so the paragraph under the line is what would drop.
+  await recordFirstTop(page, CONNECT_PARAGRAPH, { tag: "p" });
   await signIn(GRACE, ACME);
   await page.setViewportSize({ width: 1024, height: 900 });
   const answered = page.waitForResponse(
@@ -215,34 +252,64 @@ test("Grace's step 2 waits for a slow sessions read, so Connect your laptop does
   );
   await page.goto("/me");
 
-  const card = page
-    .getByRole("region", { name: "Your first day" })
-    .getByRole("region", { name: "Link your laptop" });
-  const line = card.getByText(
-    "Your laptop is connected, but its user name isn't linked to you yet.",
-    { exact: true },
-  );
-  const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+  const step = step2(page);
   await (await answered).finished();
-  await expect(line).toBeVisible();
+  await expect(step.line).toBeVisible();
   await new Promise((resolve) => setTimeout(resolve, AFTER_ANSWER_MS));
-  // Where the heading first showed is where it is a second after the answer: the line was above it from its first paint.
-  expect(
-    await heading.evaluate((h) => h.getBoundingClientRect().top),
-    `the heading moved after it first showed, with GET /api/me/sessions held ${SESSIONS_DELAY_MS} ms`,
-  ).toBe(await firstTop(page));
+  // Where the paragraph first showed is where it is a second after the answer: the line was over it from its first paint.
+  await expectAtFirstTop(step.paragraph, { read: "GET /api/me/sessions", ms: SESSIONS_DELAY_MS });
 
-  // #1557: the line's gap to the heading is the step's gap from the heading to its paragraph.
-  const paragraph = card.getByText(/^Your Team gave you a Laptop profile/);
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
-    const [lineBox, headingBox, paragraphBox] = await Promise.all(
-      [line, heading, paragraph].map(async (l) => (await l.boundingBox())!),
-    );
-    const lineGap = headingBox!.y - (lineBox!.y + lineBox!.height);
-    const stepGap = paragraphBox!.y - (headingBox!.y + headingBox!.height);
-    expect(stepGap, `the step's heading-to-paragraph gap at ${width}px`).toBeGreaterThan(0);
-    expect(lineGap, `the line's gap to the heading at ${width}px`).toBeCloseTo(stepGap, 1);
+    await expectLineGaps(step, width);
+  }
+});
+
+test("Grace's step 2 shows Connect your laptop when her first sessions read is refused, and a Retry that finds her laptop brings the connected line in under the heading without moving it (#1587)", async ({
+  page,
+  signIn,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
+  await connectGracesLaptop(request, baseURL!);
+
+  await showFirstDay(page);
+  await findingsSeen(page);
+  // Her first sessions read is refused; the ones after it are the server's.
+  let refused = false;
+  await page.route("**/api/me/sessions", async (route) => {
+    if (route.request().method() !== "GET" || refused) return route.fallback();
+    refused = true;
+    await route.fulfill({ status: 500, json: { error: "boom" } });
+  });
+  await signIn(GRACE, ACME);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/me");
+
+  const step = step2(page);
+  await expect(step.heading).toBeVisible();
+  await expect(step.line).toHaveCount(0);
+  const sessions = page.getByRole("region", { name: "Your sessions" });
+  const retry = sessions.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  // Its top in the page, not the window: pressing Retry, under Your sessions, scrolls the page to it.
+  const pageTop = (h: HTMLElement | SVGElement) => h.getBoundingClientRect().top + window.scrollY;
+  const before = await step.heading.evaluate(pageTop);
+
+  await retry.click();
+  await expect(step.line).toBeVisible();
+  const after = await step.heading.evaluate(pageTop);
+  expect(
+    Math.abs(after - before),
+    `the heading moved from ${before} to ${after}`,
+  ).toBeLessThanOrEqual(1);
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(step.line).toBeVisible();
+    await expectLineGaps(step, width);
+    await expectNoSidewaysScroll(page);
   }
 });
 
