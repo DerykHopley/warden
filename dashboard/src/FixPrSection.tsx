@@ -1,6 +1,7 @@
 // The detail card's Fix PR section (docs/design.md: Fix PR section (Detail card)): a Guard Finding's Fix PR, asked
 // when the card opens on it. Its link, who opened it and when; and, for an Open Finding on a Repo whose Rule and
-// Location get a Fix PR, "Open a Fix PR" while the Team holds a write grant. Without the button, one line says why (#1326), but for a
+// Location get a Fix PR, "Open a Fix PR" while the Team holds a write grant ("Open a new Fix PR" while one shows, after a
+// line saying when, #1539). Without the button, one line says why (#1326), but for a
 // Fixed Finding. Nothing shows while it asks, nor when there's nothing to show. A new Status (a decision, or the
 // page's read after a 409) asks again and drops the earlier ask's answer; it drops the line too, but for a 409's. The
 // Fix PR an open answered with stays shown through any read, until a read answers with a Fix PR of its own.
@@ -27,6 +28,12 @@ export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
 /** No answer to the POST itself: it may have reached GitHub, and a second click gives back the PR it opened. */
 export const MAYBE_OPENED =
   "Warden's server didn't answer, so a Fix PR may have been opened. Open a Fix PR again: it gives back the one already open.";
+/**
+ * Before the button while a Fix PR shows (#1539): the card can't tell an open PR from one closed without merging
+ * (`FixPrBody` holds no state), so the button stays, as "Open a new Fix PR", and this says when to press it.
+ */
+const NEW_FIX_PR_LINE =
+  "Only if this one was closed without merging. While it's open, Warden gives back the same PR.";
 /** A refusal with no words from the server. */
 const REFUSED = "Warden refused this.";
 
@@ -59,6 +66,7 @@ export function FixPrSection(props: {
   const { id, team, status } = finding;
   const assetKind = finding.asset.kind;
   const headingId = useId();
+  const newLineId = useId();
   const call = useCallback(
     () => readFixPrInTeam(getToken, team, id, status, assetKind),
     [getToken, id, team, status, assetKind],
@@ -164,6 +172,8 @@ export function FixPrSection(props: {
 
   const read = result !== "loading" && result.kind === "read" ? result : null;
   const fixPr = read?.fixPr ?? opened;
+  // While a Fix PR shows, the button is "Open a new Fix PR", after a line saying when (#1539).
+  const showsFixPr = fixPr !== null;
   const link =
     fixPr === null ? null : (
       <FixPrLink fixPr={fixPr} userId={props.userId} clerkUsers={props.clerkUsers} />
@@ -182,6 +192,11 @@ export function FixPrSection(props: {
       shown = (
         <>
           {link}
+          {showButton && showsFixPr && (
+            <p id={newLineId} className="fix-pr-new muted">
+              {NEW_FIX_PR_LINE}
+            </p>
+          )}
           {showButton && (
             <div className="fix-pr-actions">
               <button
@@ -189,9 +204,10 @@ export function FixPrSection(props: {
                 className="secondary"
                 aria-disabled={opening ? "true" : undefined}
                 aria-busy={opening ? "true" : undefined}
+                aria-describedby={showsFixPr ? newLineId : undefined}
                 onClick={() => void open()}
               >
-                Open a Fix PR
+                {showsFixPr ? "Open a new Fix PR" : "Open a Fix PR"}
               </button>
             </div>
           )}

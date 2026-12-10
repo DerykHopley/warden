@@ -132,6 +132,10 @@ async function shownAfterReads(card: Card, reads: number) {
 
 const openButton = (card: Card) => card.findByRole("button", { name: "Open a Fix PR" });
 
+/** The muted line before the button while a Fix PR shows (#1539). */
+const NEW_FIX_PR_LINE =
+  "Only if this one was closed without merging. While it's open, Warden gives back the same PR.";
+
 describe("the Fix PR section's button", () => {
   it.each<Role>(["member", "lead", "admin"])(
     "on an Open, fixable Finding with a grant, a %s sees Open a Fix PR (secondary) under the heading Fix PR",
@@ -321,8 +325,42 @@ describe("the Fix PR section's link", () => {
     const opened = fixPr.getByText(/^Opened by you/);
     expect(opened).toHaveClass("muted");
     expect(opened).toHaveTextContent(`Opened by you, ${dayAndTimeWords(FIX_PR.opened_at)}`);
-    // The button shows under the link: a second click gives back the PR still open.
-    expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toBeVisible();
+  });
+
+  // #1539: "Open a Fix PR" beside the PR it opened read as an invitation to open a second. The card can't tell an open
+  // PR from one closed without merging, so the button stays, renamed, with a line saying when to press it.
+  it.each<Role>(["member", "lead", "admin"])(
+    "with a Fix PR shown, a %s sees a muted line saying when to press, then Open a new Fix PR, and no Open a Fix PR",
+    async (role) => {
+      const { card } = show(OPEN, fixable({ fix_pr: FIX_PR }), role);
+      const fixPr = await section(card);
+      const button = await fixPr.findByRole("button", { name: "Open a new Fix PR" });
+      expect(button).toHaveClass("secondary");
+      const line = fixPr.getByText(NEW_FIX_PR_LINE);
+      expect(line).toHaveClass("muted");
+      expect(button).toHaveAccessibleDescription(NEW_FIX_PR_LINE);
+      // The line sits after who opened it, and before the button.
+      const opened = fixPr.getByText(/^Opened by you/);
+      expect(opened.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(fixPr.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
+    },
+  );
+
+  it("with no Fix PR, the button reads Open a Fix PR and the line doesn't show", async () => {
+    const { card } = show(OPEN, fixable());
+    const button = await openButton(card);
+    expect(button).not.toHaveAccessibleDescription();
+    expect(card.queryByText(NEW_FIX_PR_LINE)).toBeNull();
+    expect(card.queryByRole("button", { name: "Open a new Fix PR" })).toBeNull();
+  });
+
+  it("an Accepted Finding holding a Fix PR shows no line about a new one", async () => {
+    const accepted = finding(ID, { status: "accepted", ...ACCEPTED_FIELDS });
+    const { card } = show(accepted, fixable({ fix_pr: FIX_PR }), "lead");
+    const fixPr = await section(card);
+    await fixPr.findByText("Reopen it to get a Fix PR.");
+    expect(fixPr.queryByText(NEW_FIX_PR_LINE)).toBeNull();
   });
 
   it("names someone else by their name in Clerk", async () => {
@@ -444,6 +482,10 @@ describe("opening a Fix PR", () => {
     expect(line).toHaveAttribute("role", "status");
     expect(line).toHaveFocus();
     expect(fixPr.getByRole("link", { name: "Fix PR #12" })).toHaveAttribute("href", FIX_PR.url);
+    // #1539: the PR it opened now shows, so the button is renamed, with its line.
+    expect(fixPr.getByText(NEW_FIX_PR_LINE)).toHaveClass("muted");
+    expect(fixPr.getByRole("button", { name: "Open a new Fix PR" })).toBeVisible();
+    expect(fixPr.queryByRole("button", { name: "Open a Fix PR" })).toBeNull();
   });
 
   it("a 200 shows Fix PR #12 is still open.", async () => {
