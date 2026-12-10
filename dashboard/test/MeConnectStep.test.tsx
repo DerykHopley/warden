@@ -442,8 +442,10 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
     await within(await yourSessions()).findByText(
       "Connect your laptop in Your first day to see your sessions here.",
     );
+    // Your sessions tells Me it answered in an effect after its line shows, and only then does step 2's Connect step
+    // show, so its heading is waited for, not read once (#1612, as #1597).
     expect(
-      card.getByRole("heading", { level: 4, name: "Connect your laptop" }),
+      await card.findByRole("heading", { level: 4, name: "Connect your laptop" }),
     ).toBeInTheDocument();
     expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
     expect(card.queryByText(/is connected/)).not.toBeInTheDocument();
