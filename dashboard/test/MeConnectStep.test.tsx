@@ -6,9 +6,11 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { READ_WAIT_MS } from "../src/bounded-wait.ts";
 import { HEADER_NOTHING_STARTED } from "../src/first-day.ts";
 import { MePage } from "../src/Me.tsx";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+import { answersRead } from "./fake-timeouts.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -386,9 +388,10 @@ describe("Your sessions, not linked, for a Member or a Lead whose laptop is conn
   );
 });
 
-// The same connected, unlinked laptop in the path's step 2 (#1551): the Connect step opens with the connected line, above
-// its heading and the commands, so it doesn't read as if nothing were connected. The commands stay, as a second login
-// with a user name is how a person links; the heading stays, as Guard's step and `#connect-laptop` lead to it.
+// The same connected, unlinked laptop in the path's step 2 (#1551): the Connect step says so, under its heading and above
+// the paragraph and the commands, so it doesn't read as if nothing were connected; under the heading, a later sessions
+// answer that brings or takes the line never moves the heading (#1587). The commands stay, as a second login with a
+// user name is how a person links; the heading stays, as Guard's step and `#connect-laptop` lead to it.
 describe("step 2's Connect step for a Member or a Lead whose laptop is connected (#1551)", () => {
   const CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
 
@@ -411,15 +414,17 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
     ["a Member", "member"],
     ["a Lead", "lead"],
   ])(
-    "shows %s with a Device of their own and no link the connected line in step 2, above the Connect step's heading and commands",
+    "shows %s with a Device of their own and no link the connected line in step 2, under the Connect step's heading and above its paragraph and commands",
     async (_, role) => {
       renderStep2(role, true);
       const card = await stepCard();
 
       const line = await card.findByText(CONNECTED_LINE);
       const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+      const paragraph = card.getByText(/^Your Team gave you a Laptop profile/);
       const commands = card.getByRole("list", { name: "Connect your laptop" });
-      expect(before(line, heading)).toBe(true);
+      expect(before(heading, line)).toBe(true);
+      expect(before(line, paragraph)).toBe(true);
       expect(before(line, commands)).toBe(true);
       expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
       // Still not linked, so step 2 isn't Done.
@@ -441,9 +446,9 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
     expect(card.queryByText(/is connected/)).not.toBeInTheDocument();
   });
 
-  // #1556: the line comes from Your sessions' read, so step 2's Connect step waits for it. Shown before it answers, the
-  // step would drop under the line when it arrives.
-  it("shows no Connect step in step 2 while the sessions read is held, then the heading with the connected line above it once it answers", async () => {
+  // #1556: the line comes from Your sessions' read, so step 2's Connect step waits for it, inside READ_WAIT_MS (#1588).
+  // Shown before it answers, the paragraph and commands would drop under the line when it arrives.
+  it("shows no Connect step in step 2 while the sessions read is held, then the heading with the connected line under it once it answers", async () => {
     const sessions = deferred<Response>();
     renderMe(
       {
@@ -462,8 +467,50 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
 
     sessions.resolve(json(200, { ...NOT_LINKED, hasDevice: true }));
     const heading = await card.findByRole("heading", { level: 4, name: "Connect your laptop" });
-    // The line is there in the same render as the heading, so it never arrives above a heading already shown.
-    expect(before(card.getByText(CONNECTED_LINE), heading)).toBe(true);
+    // The line is there in the same render as the heading, so nothing under it is shown before it arrives.
+    expect(before(heading, card.getByText(CONNECTED_LINE))).toBe(true);
+  });
+
+  // #1588: a sessions read that never answers can't hold step 2 empty for good. The Connect step waits at most
+  // READ_WAIT_MS, then shows without the line; an answer that lands later brings the line in under the heading (#1587).
+  describe("with the sessions read held past READ_WAIT_MS (#1588)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("shows the Connect step without the connected line once READ_WAIT_MS passes, then the line under its heading when the read answers", async () => {
+      const sessions = deferred<Response>();
+      renderMe(
+        {
+          myLaptopProfile: () => json(200, HAS_PROFILE),
+          mySessions: () => sessions.promise,
+        },
+        { team: "org_a" },
+        "member",
+      );
+      await answersRead();
+      // Read at once: the find queries poll on timeouts, which are fake here.
+      const path = within(screen.getByRole("region", { name: "Your first day" }));
+      const card = within(path.getAllByRole("region")[0]!);
+      expect(card.getByText("Step 2 of 2 · optional")).toBeInTheDocument();
+      expect(card.queryByRole("heading", { name: "Connect your laptop" })).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - 1));
+      expect(card.queryByRole("heading", { name: "Connect your laptop" })).not.toBeInTheDocument();
+      expect(card.queryByText(/guard-local login/)).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+      expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
+      expect(card.queryByText(CONNECTED_LINE)).not.toBeInTheDocument();
+
+      sessions.resolve(json(200, { ...NOT_LINKED, hasDevice: true }));
+      await answersRead();
+      // The same heading, not one mounted anew, with the line under it.
+      expect(card.getByRole("heading", { level: 4, name: "Connect your laptop" })).toBe(heading);
+      expect(before(heading, card.getByText(CONNECTED_LINE))).toBe(true);
+    });
   });
 
   // A 5xx and no answer at all both reach Your sessions as not answering (`callWarden`, `parsed`), so one case covers
