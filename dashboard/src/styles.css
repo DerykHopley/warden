@@ -1489,7 +1489,12 @@ html {
   margin: 0;
 }
 
+/* --tilt-*: the card's resting tilt from 1100px (below), the one source for both of its transforms there; the lean
+   (#1510, below) adds to it. */
 .landing-example {
+  --tilt-perspective: 1200px;
+  --tilt-y: -10deg;
+  --tilt-x: 4deg;
   min-width: 0;
   padding: 20px;
   background: var(--surface);
@@ -1552,7 +1557,7 @@ html {
   }
 
   .landing-example {
-    transform: perspective(1200px) rotateY(-10deg) rotateX(4deg);
+    transform: perspective(var(--tilt-perspective)) rotateY(var(--tilt-y)) rotateX(var(--tilt-x));
   }
 }
 
@@ -1562,8 +1567,9 @@ html {
    under 1100px or with no hover the card stays at rest whatever is set. */
 @media (min-width: 1100px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .landing-example {
-    transform: perspective(1200px) rotateY(calc(-10deg + var(--lean-y, 0deg)))
-      rotateX(calc(4deg + var(--lean-x, 0deg)));
+    transform: perspective(var(--tilt-perspective))
+      rotateY(calc(var(--tilt-y) + var(--lean-y, 0deg)))
+      rotateX(calc(var(--tilt-x) + var(--lean-x, 0deg)));
     transition: transform 300ms ease-out;
   }
 }

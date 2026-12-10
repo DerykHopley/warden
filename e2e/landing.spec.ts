@@ -381,19 +381,21 @@ const exampleCard = (page: Page) => page.getByRole("region", { name: "Example Fi
 const hero = (page: Page) => page.locator(".landing-hero");
 
 /**
- * The card's computed transform; the resting tilt from 1100px (`perspective(1200px) rotateY(-10deg) rotateX(4deg)`) as
- * this browser computes it, read off a probe; and the lean the page has set on the card (`--lean-x`, `--lean-y`, in
- * degrees; empty at rest).
+ * The card's computed transform; the resting tilt from 1100px (the card's `--tilt-perspective`, `--tilt-y` and
+ * `--tilt-x`, styles.css) as this browser computes it, read off a probe; and the lean the page has set on the card
+ * (`--lean-x`, `--lean-y`, in degrees; empty at rest).
  */
 const cardTilt = (page: Page) =>
   exampleCard(page).evaluate((card: HTMLElement) => {
+    const style = getComputedStyle(card);
+    const tilt = (name: string) => style.getPropertyValue(name).trim();
     const probe = document.createElement("div");
-    probe.style.transform = "perspective(1200px) rotateY(-10deg) rotateX(4deg)";
+    probe.style.transform = `perspective(${tilt("--tilt-perspective")}) rotateY(${tilt("--tilt-y")}) rotateX(${tilt("--tilt-x")})`;
     document.body.append(probe);
     const tilted = getComputedStyle(probe).transform;
     probe.remove();
     return {
-      transform: getComputedStyle(card).transform,
+      transform: style.transform,
       tilted,
       leanX: card.style.getPropertyValue("--lean-x"),
       leanY: card.style.getPropertyValue("--lean-y"),
@@ -423,6 +425,8 @@ test(
     await page.goto("/");
     await expect(headline(page)).toBeVisible();
     const resting = await cardTilt(page);
+    // A tilt at all: the probe read the card's tilt properties, so the comparisons below aren't "none" against "none".
+    expect(resting.tilted).not.toBe("none");
     expect(resting.transform).toBe(resting.tilted);
 
     // Over the card's top right: its face turns right and up, toward the pointer.

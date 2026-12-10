@@ -34,14 +34,14 @@ export function cardLean(
   card: Box,
   hero: Box,
 ): { x: number; y: number } {
-  const across = reach(pointer.x - (card.left + card.width / 2), hero.width / 2);
-  const down = reach(pointer.y - (card.top + card.height / 2), hero.height / 2);
+  const across = clampedRatio(pointer.x - (card.left + card.width / 2), hero.width / 2);
+  const down = clampedRatio(pointer.y - (card.top + card.height / 2), hero.height / 2);
   // `+ 0` turns a -0 into 0, so a pointer on the centre line reads as no lean either way.
   return { x: -down * LEAN_DEGREES + 0, y: across * LEAN_DEGREES + 0 };
 }
 
 /** `distance` over `half`, held within -1 to 1; 0 when `half` isn't a positive size. */
-function reach(distance: number, half: number): number {
+function clampedRatio(distance: number, half: number): number {
   if (!(half > 0)) return 0;
   return Math.min(1, Math.max(-1, distance / half));
 }
@@ -57,41 +57,41 @@ export function useCardLean(
   card: RefObject<HTMLElement | null>,
 ): void {
   useEffect(() => {
-    const area = hero.current;
-    const leaning = card.current;
-    if (area === null || leaning === null || typeof window.matchMedia !== "function") return;
-    const leans = window.matchMedia(LEANS_WHEN);
+    const heroEl = hero.current;
+    const cardEl = card.current;
+    if (heroEl === null || cardEl === null || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(LEANS_WHEN);
     let pointer = { x: 0, y: 0 };
     let frame = 0;
 
-    const lean = () => {
+    const applyLean = () => {
       frame = 0;
-      const { x, y } = cardLean(pointer, layoutBox(leaning, area), area.getBoundingClientRect());
-      leaning.style.setProperty("--lean-x", `${x}deg`);
-      leaning.style.setProperty("--lean-y", `${y}deg`);
+      const { x, y } = cardLean(pointer, layoutBox(cardEl, heroEl), heroEl.getBoundingClientRect());
+      cardEl.style.setProperty("--lean-x", `${x}deg`);
+      cardEl.style.setProperty("--lean-y", `${y}deg`);
     };
     const rest = () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      leaning.style.removeProperty("--lean-x");
-      leaning.style.removeProperty("--lean-y");
+      cardEl.style.removeProperty("--lean-x");
+      cardEl.style.removeProperty("--lean-y");
     };
-    const move = (event: PointerEvent) => {
-      if (!leans.matches || event.pointerType === "touch") return;
+    const onPointerMove = (event: PointerEvent) => {
+      if (!query.matches || event.pointerType === "touch") return;
       pointer = { x: event.clientX, y: event.clientY };
-      if (frame === 0) frame = requestAnimationFrame(lean);
+      if (frame === 0) frame = requestAnimationFrame(applyLean);
     };
-    const change = () => {
-      if (!leans.matches) rest();
+    const onQueryChange = () => {
+      if (!query.matches) rest();
     };
 
-    area.addEventListener("pointermove", move);
-    area.addEventListener("pointerleave", rest);
-    leans.addEventListener("change", change);
+    heroEl.addEventListener("pointermove", onPointerMove);
+    heroEl.addEventListener("pointerleave", rest);
+    query.addEventListener("change", onQueryChange);
     return () => {
-      area.removeEventListener("pointermove", move);
-      area.removeEventListener("pointerleave", rest);
-      leans.removeEventListener("change", change);
+      heroEl.removeEventListener("pointermove", onPointerMove);
+      heroEl.removeEventListener("pointerleave", rest);
+      query.removeEventListener("change", onQueryChange);
       rest();
     };
   }, [hero, card]);
@@ -103,10 +103,10 @@ export function useCardLean(
  * with each lean and feed back into the next.
  */
 function layoutBox(card: HTMLElement, hero: HTMLElement): Box {
-  const area = hero.getBoundingClientRect();
+  const heroBox = hero.getBoundingClientRect();
   return {
-    left: area.left + card.offsetLeft - hero.offsetLeft,
-    top: area.top + card.offsetTop - hero.offsetTop,
+    left: heroBox.left + card.offsetLeft - hero.offsetLeft,
+    top: heroBox.top + card.offsetTop - hero.offsetTop,
     width: card.offsetWidth,
     height: card.offsetHeight,
   };
