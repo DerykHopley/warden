@@ -24,6 +24,7 @@ import {
   ringGrow,
   windowBottomEdge,
 } from "./a11y.ts";
+import { firstTop, recordFirstTop } from "./first-top.ts";
 import { approveCode, issuedToken, LOGIN_TEST_TIMEOUT_MS, startLogin } from "./laptop-login.ts";
 import {
   ACME,
@@ -178,6 +179,70 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
     await page.setViewportSize({ width, height: 900 });
     await expect(line).toBeVisible();
     await expectNoSidewaysScroll(page);
+  }
+});
+
+/** How long the #1556 case holds Your sessions' read: as slow as the verifier's run that saw step 2 drop. */
+const SESSIONS_DELAY_MS = 2_000;
+/** How long after that answer the #1556 case still finds the heading where it first showed: the ticket's 1 s. */
+const AFTER_ANSWER_MS = 1_000;
+
+test("Grace's step 2 waits for a slow sessions read, so Connect your laptop doesn't drop when the connected line arrives, and the line has the step's paragraph gap under it (#1556, #1557)", async ({
+  page,
+  signIn,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
+  // Her laptop logs in with no user name and she approves it, as in the #1535 case: a Device of hers, with no link.
+  const started = await startLogin(request, baseURL!, ACME);
+  const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
+  await approveCode(request, baseURL!, token, started.user_code);
+  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
+
+  await showFirstDay(page);
+  await findingsSeen(page);
+  await page.route("**/api/me/sessions", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await new Promise((resolve) => setTimeout(resolve, SESSIONS_DELAY_MS));
+    await route.fallback();
+  });
+  await recordFirstTop(page, "Connect your laptop", { tag: "h4" });
+  await signIn(GRACE, ACME);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const answered = page.waitForResponse(
+    (res) => res.request().method() === "GET" && new URL(res.url()).pathname === "/api/me/sessions",
+  );
+  await page.goto("/me");
+
+  const card = page
+    .getByRole("region", { name: "Your first day" })
+    .getByRole("region", { name: "Link your laptop" });
+  const line = card.getByText(
+    "Your laptop is connected, but its user name isn't linked to you yet.",
+    { exact: true },
+  );
+  const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+  await (await answered).finished();
+  await expect(line).toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, AFTER_ANSWER_MS));
+  // Where the heading first showed is where it is a second after the answer: the line was above it from its first paint.
+  expect(
+    await heading.evaluate((h) => h.getBoundingClientRect().top),
+    `the heading moved after it first showed, with GET /api/me/sessions held ${SESSIONS_DELAY_MS} ms`,
+  ).toBe(await firstTop(page));
+
+  // #1557: the line's gap to the heading is the step's gap from the heading to its paragraph.
+  const paragraph = card.getByText(/^Your Team gave you a Laptop profile/);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    const [lineBox, headingBox, paragraphBox] = await Promise.all(
+      [line, heading, paragraph].map(async (l) => (await l.boundingBox())!),
+    );
+    const lineGap = headingBox!.y - (lineBox!.y + lineBox!.height);
+    const stepGap = paragraphBox!.y - (headingBox!.y + headingBox!.height);
+    expect(stepGap, `the step's heading-to-paragraph gap at ${width}px`).toBeGreaterThan(0);
+    expect(lineGap, `the line's gap to the heading at ${width}px`).toBeCloseTo(stepGap, 1);
   }
 });
 

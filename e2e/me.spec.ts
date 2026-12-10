@@ -1091,7 +1091,7 @@ for (const { who, open, under } of [
       await new Promise((resolve) => setTimeout(resolve, OVERVIEW_DELAY_MS));
       await route.continue();
     });
-    await recordFirstTop(page, "Your sessions", under);
+    await recordFirstTop(page, "Your sessions", { after: under });
     await page.goto("/me");
 
     const modules = page.getByRole("region", { name: "Your modules" });
