@@ -6,7 +6,7 @@
 // The global setup holds each Scan Job a few seconds before it runs, so the new Scan reads queued first.
 import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectLinesInside, expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
   ADA,
   CEDAR,
@@ -366,6 +366,49 @@ test("an Admin with the write app sees its install link, and opens the how-to to
   await expectHowToSteps(page, new URL(baseURL!).origin);
 });
 
+// #1585: the write app's 503 with a write grant (the lost-settings line), then with the grants read refused (its
+// refusal and Retry, no 503 line). The 503 and the grants are faked in the browser; the words and the how-to's states
+// are Setup.test.tsx's, so this only finds each state's lines and measures them at each width.
+const WRITE_LOST_SETTINGS =
+  "This Warden has lost its write app settings, so write access can't be granted to another account. Whoever runs this Warden adds them again, with the steps below.";
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, the write lost-settings line and the grants' refusal wrap, nothing scrolling sideways (#1585)`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(ADA);
+    await withoutWriteApp(page);
+    let grants: { status: number; json: object } = {
+      status: 200,
+      json: {
+        installations: [
+          {
+            installation_id: 42,
+            granted_by: "user_ada",
+            granted_at: "2026-11-26T09:14:00.000Z",
+          },
+        ],
+      },
+    };
+    await page.route("**/api/github/write-grant", (route) =>
+      route.request().method() === "GET" ? route.fulfill(grants) : route.fallback(),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/setup");
+
+    const lost = writeAccess(page).getByText(WRITE_LOST_SETTINGS);
+    await expect(lost).toBeVisible();
+    await expectLinesInside(page, [lost]);
+
+    grants = { status: 500, json: { error: "Internal error" } };
+    await page.reload();
+
+    const refused = writeAccess(page).getByText("Warden's server isn't answering");
+    await expect(refused).toBeVisible();
+    await expectLinesInside(page, [refused]);
+  });
+}
+
 // #1538: a Team with a linked installation on a Warden that has lost the read app's settings (its route answers 503),
 // and a repo whose last Scan failed. The linked installation, the 503 and the repo are faked in the browser. The words
 // and the how-to's states are Setup.test.tsx's, so this only finds the new lines and measures them at each width.
@@ -423,12 +466,7 @@ for (const width of [390, 1024, 1600]) {
     const failed = page.getByRole("region", { name: "Repos" }).getByText(/^Failed, /);
     await expect(failed).toBeVisible();
 
-    const clientWidth = await expectNoSidewaysScroll(page);
-    for (const line of [lost, failed]) {
-      const box = (await line.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(clientWidth);
-    }
+    await expectLinesInside(page, [lost, failed]);
   });
 }
 
