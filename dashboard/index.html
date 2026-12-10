@@ -3,7 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Warden</title>
+    <!-- The page's --bg from src/styles.css, so a page load's first paint isn't white before the stylesheet applies
+         (#1508). test/first-paint.test.ts keeps these in step with the tokens. -->
+    <style>
+      html {
+        background: #f3f1ec;
+      }
+      @media (prefers-color-scheme: dark) {
+        html {
+          background: #14120f;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
