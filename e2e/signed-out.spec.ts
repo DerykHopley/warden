@@ -106,6 +106,28 @@ const shieldAt = async (page: Page) => {
   return { top: box!.y, left: box!.x };
 };
 
+/**
+ * At `width` wide, opens the landing page, presses its Sign in and expects the bar's shield where it was, within half a
+ * pixel. `onLanding` runs on the landing page before the shield is read.
+ */
+const expectShieldStaysToSignIn = async (
+  page: Page,
+  width: number,
+  onLanding?: () => Promise<void>,
+) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/");
+  await onLanding?.();
+  const landing = await shieldAt(page);
+  await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Sign in to Warden", exact: true }),
+  ).toBeVisible();
+  const signIn = await shieldAt(page);
+  expect(signIn.top, `${width}px`).toBeCloseTo(landing.top, 0);
+  expect(signIn.left, `${width}px`).toBeCloseTo(landing.left, 0);
+};
+
 // The bar is the landing page's (#1536), so going from the landing to Sign in, its shield stays where it was (#1643):
 // under 640px the landing's bar is two rows, and its mark sits in the first.
 test(
@@ -113,16 +135,7 @@ test(
   SIGNS_IN_ITSELF,
   async ({ page }) => {
     for (const width of [390, 1024, 1600]) {
-      await page.setViewportSize({ width, height: 900 });
-      await page.goto("/");
-      const landing = await shieldAt(page);
-      await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Sign in to Warden", exact: true }),
-      ).toBeVisible();
-      const signIn = await shieldAt(page);
-      expect(signIn.top, `${width}px`).toBeCloseTo(landing.top, 0);
-      expect(signIn.left, `${width}px`).toBeCloseTo(landing.left, 0);
+      await expectShieldStaysToSignIn(page, width);
     }
   },
 );
@@ -131,34 +144,29 @@ test(
 // landing scrolls and Sign in doesn't, so wide enough for the bar to centre, Sign in has the scroll bar's 15px more and
 // the shield moved 7.5px right. Headless Chromium hides scroll bars by default (Playwright's `--hide-scrollbars`), so
 // the test starts its own Chromium without it (a launch option can't change per test). Chromium only: the flag is
-// Chromium's, and Firefox's headless scroll bars take no room.
+// Chromium's, and Firefox's headless scroll bars take no room. Launched from the `playwright` fixture, its context is
+// traced by the config's `trace: "retain-on-failure"` like the `page` fixture's (a second `tracing.start` is refused).
 test(
   "with classic scroll bars, going from the landing page to Sign in, wide enough for the bar to centre, the bar's shield stays in place",
   SIGNS_IN_ITSELF,
   async ({ playwright, browserName, baseURL }) => {
     test.skip(browserName !== "chromium", "--hide-scrollbars is Chromium's");
     const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+    const context = await browser.newContext({ baseURL });
     try {
-      const page = await browser.newPage({ baseURL });
+      const page = await context.newPage();
       for (const width of [1600, 1920]) {
-        await page.setViewportSize({ width, height: 900 });
-        await page.goto("/");
-        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        // The landing scrolls, and its scroll bar takes room: otherwise this test proves nothing.
-        const barWidth = await page.evaluate(
-          () => window.innerWidth - document.documentElement.clientWidth,
-        );
-        expect(barWidth, `${width}px`).toBeGreaterThan(0);
-        const landing = await shieldAt(page);
-        await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
-        await expect(
-          page.getByRole("heading", { level: 1, name: "Sign in to Warden", exact: true }),
-        ).toBeVisible();
-        const signIn = await shieldAt(page);
-        expect(signIn.top, `${width}px`).toBeCloseTo(landing.top, 0);
-        expect(signIn.left, `${width}px`).toBeCloseTo(landing.left, 0);
+        await expectShieldStaysToSignIn(page, width, async () => {
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          // The landing scrolls, and its scroll bar takes room: otherwise this test proves nothing.
+          const barWidth = await page.evaluate(
+            () => window.innerWidth - document.documentElement.clientWidth,
+          );
+          expect(barWidth, `${width}px`).toBeGreaterThan(0);
+        });
       }
     } finally {
+      await context.close();
       await browser.close();
     }
   },
