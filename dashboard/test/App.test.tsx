@@ -139,7 +139,9 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
     (path) => {
       window.history.replaceState(null, "", path);
       render(<App />);
-      expect(screen.getByRole("heading", { level: 1, name: "Warden" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Sign in to Warden" }),
+      ).toBeInTheDocument();
       expect(cardNames()).toEqual(CARD_NAMES);
       expect(discordButton()).toBeInTheDocument();
       expect(clerk.signInProps).toEqual([]);
@@ -231,7 +233,12 @@ describe("a session waiting on a Clerk session task (#937)", () => {
       clerk.sessionTask = task;
       render(<App />);
       expect(discordButton()).toBeInTheDocument();
-      expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+      // The one banner is the sign-in page's bar, its link home alone (#1536), never the shell's header.
+      expect(
+        within(screen.getByRole("banner"))
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["Warden"]);
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );

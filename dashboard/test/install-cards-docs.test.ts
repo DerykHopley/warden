@@ -21,6 +21,9 @@ function bullets(section: string): Map<string, string> {
   return found;
 }
 
+/** A card's Leaves for, all its lines (the Agent hook's are four, #1536) as one text. */
+const leavesWords = (card: InstallCard) => card.leavesLines.join(" ");
+
 /** Bullets with no card yet, each with its reason; each is a bullet in the section. */
 const NO_CARD: Record<string, string> = {
   "Guard Local": "the spec's decision 7: its card is a follow-up once spec #562 lands",
@@ -53,7 +56,7 @@ describe("INSTALL_CARDS and docs/data.md's What leaves the machine", () => {
       for (const service of card.leavesFor) {
         expect([...titles.keys()]).toContain(service);
         // A bullet for two services ("npm and PyPI") is named when the line names each of them.
-        for (const part of service.split(" and ")) expect(card.leavesLine).toContain(part);
+        for (const part of service.split(" and ")) expect(leavesWords(card)).toContain(part);
       }
     },
   );
@@ -73,7 +76,7 @@ describe("INSTALL_CARDS and docs/data.md's What leaves the machine", () => {
     const days = /\*\*So an Agent event lasts at most (\d+) days in any form:\*\*/.exec(data)?.[1];
     expect(days).toBeDefined();
     const hook = INSTALL_CARDS.find((card) => card.name === "Agent hook")!;
-    expect(hook.leavesLine).toContain(`at most ${days} days in any form`);
+    expect(leavesWords(hook)).toContain(`at most ${days} days in any form`);
   });
 
   it("fails a made-up extra bullet until a card or the no-card list takes it", () => {

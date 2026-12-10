@@ -8,8 +8,11 @@ export type InstallCard = {
   sees: string;
   /** What it can change, or "Nothing". */
   changes: string;
-  /** Who it sends anything to, and what. */
-  leavesLine: string;
+  /**
+   * Who it sends anything to, and what: one line, or one line a destination where one line would run long (the Agent
+   * hook's, #1536), which the overview shows as a list.
+   */
+  leavesLines: readonly string[];
   /** The "What leaves the machine" bullets this card stands for, by their bold titles in docs/data.md. */
   leavesFor: readonly string[];
 };
@@ -45,8 +48,9 @@ export const INSTALL_CARDS: readonly InstallCard[] = [
     name: "Read-only GitHub App",
     sees: "The repos the Admin who links it can read, and their default branch's code, streamed in memory during a Scan.",
     changes: "Nothing.",
-    leavesLine:
+    leavesLines: [
       "GitHub only: Warden asks it for a token per repo, to read that repo's contents. The code isn't sent on.",
+    ],
     leavesFor: ["GitHub"],
   },
   {
@@ -54,23 +58,28 @@ export const INSTALL_CARDS: readonly InstallCard[] = [
     sees: "When an Admin links it, which of their repos they administer and how many repos it reaches, none of them stored. For a Fix PR, the Finding's one file and the head of the default branch, to branch from.",
     changes:
       "Only when someone opens a Fix PR: one branch, warden/fix-<Finding id>, one commit and one PR. Never the default branch.",
-    leavesLine:
+    leavesLines: [
       "GitHub, and for an unpinned MCP server's fix, a package's name only, to npm or PyPI.",
+    ],
     leavesFor: ["GitHub", "npm and PyPI"],
   },
   {
     name: "Agent hook",
     sees: "Claude Code's events on the laptop, at the Team's Privacy tier.",
     changes: "Nothing on the laptop beyond its managed hook settings.",
-    leavesLine:
-      "Warden (redacted on arrival, kept until judged: at most 7 days in the live database, and at most 15 days in any form, backups included), OpenRouter (the redacted events, for the Judge, with zero data retention routing) and Langfuse (metadata only, never content, for a Judge run on OpenRouter). A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
+    leavesLines: [
+      "Warden: redacted on arrival, kept until judged: at most 7 days in the live database, and at most 15 days in any form, backups included.",
+      "OpenRouter: the redacted events, for the Judge, with zero data retention routing.",
+      "Langfuse: metadata only, never content, for a Judge run on OpenRouter.",
+      "A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
+    ],
     leavesFor: ["OpenRouter", "Langfuse"],
   },
   {
     name: "Sign-in through Clerk and Discord",
     sees: "Clerk holds each person's name, email and sessions, and the Team's Organization. When someone creates a Team under the Team creation limit, Warden asks Discord once for their list of servers, and keeps none of it.",
     changes: "Nothing in Discord.",
-    leavesLine: "Clerk (in the United States) and Discord.",
+    leavesLines: ["Clerk (in the United States) and Discord."],
     leavesFor: ["Clerk", "Discord"],
   },
 ];

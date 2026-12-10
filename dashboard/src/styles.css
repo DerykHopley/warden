@@ -273,6 +273,8 @@ h1[data-focus]:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .email-form-home a:focus-visible,
+.signed-out-home:focus-visible,
+.install-cards-more summary:focus-visible,
 .first-day h2:focus-visible,
 .first-day h3:focus-visible,
 .first-day h4:focus-visible,
@@ -1212,8 +1214,9 @@ html {
   }
 }
 
-/* The signed-out overview (spec #845, stories 1 and 2): the lede, the four install cards, then Sign in with Discord
-   and the email link. It sits outside the app column, so its widths are the viewport's: one card a row under 640px,
+/* The signed-out overview (spec #845, stories 1 and 2; #1536): under the landing's bar, the lede, Sign in with Discord
+   and the email link, then the four install cards folded in a disclosure. It sits outside the app column, so its
+   widths are the viewport's: one card a row under 640px,
    two from 640px, four from 1100px, each a Product entry's surface. A card's three lines are a term in --muted bold
    over its words. The Discord line (why sign-in didn't start) is the row message's box, in the page while empty but
    taking no room. */
@@ -1315,6 +1318,81 @@ html {
 
 .email-sign-in {
   margin: 8px 0 0;
+}
+
+/* #1536: the frame holds the landing page's bar (`landing-bar` and `landing-mark`, their own rules as they are) over
+   the page, at the landing's width and sides, with the ring's reach above the bar as the landing keeps (#1347). The
+   page under it keeps its top and bottom padding and takes its sides from the frame. */
+.signed-out-frame {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: var(--ring-reach) 16px 0;
+}
+
+.signed-out-frame > .page {
+  padding-inline: 0;
+}
+
+/* The bar's mark is the way back to `/` (#1339): the mark's own look, a 44px target with the focus ring, underlined
+   on hover as the email form's h1 is. */
+.signed-out-home {
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.signed-out-home:hover {
+  text-decoration: underline;
+}
+
+/* The line saying why a deep link asks for a sign-in, in --muted under the lede. */
+.signed-out-return {
+  margin: 0 0 24px;
+}
+
+/* The install cards, folded after the sign-ins: the video band's disclosure look (a 45px summary with a drawn
+   marker in --muted), closed on load. */
+.install-cards-more {
+  margin: 24px 0 0;
+}
+
+.install-cards-more summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 45px;
+  font-weight: 500;
+  border-radius: var(--radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+.install-cards-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.install-cards-more summary::before {
+  content: "▸";
+  color: var(--muted);
+}
+
+.install-cards-more[open] summary::before {
+  content: "▾";
+}
+
+.install-cards-more .install-cards {
+  margin-top: 8px;
+}
+
+/* The Agent hook's Leaves for, one destination a line. */
+.install-card-leaves {
+  margin: 0;
+  padding-left: 1.25em;
+}
+
+.install-card-leaves li + li {
+  margin-top: 4px;
 }
 
 /* Ruled cells (spec #1448, story 11, #1489): the landing page's totals strip and What Warden checked's cells, a `dl`

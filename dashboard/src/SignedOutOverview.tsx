@@ -1,5 +1,6 @@
-// What a signed-out person sees (spec #845, stories 1 and 2). The signed-out overview: what each of Warden's installs
-// sees, changes and sends where (INSTALL_CARDS), then "Sign in with Discord" and a link to the email form. Not the
+// What a signed-out person sees (spec #845, stories 1 and 2). The signed-out overview: "Sign in with Discord" and a
+// link to the email form, then what each of Warden's installs sees, changes and sends where (INSTALL_CARDS), folded
+// in a disclosure (#1536). Not the
 // Overview page (`/overview`), which is a signed-in Team's. Also the email form, which an invitation's link opens at
 // once, and the page Clerk's Discord sign-in comes back to.
 import { HandleSSOCallback, SignIn, useClerk, useSignIn } from "@clerk/react";
@@ -7,12 +8,14 @@ import { isClerkAPIResponseError } from "@clerk/react/errors";
 import { useEffect, useId, useRef, useState } from "react";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
 import { CREATED_LANDING } from "./landing.ts";
+import { ShieldMark } from "./marks.tsx";
 import { goTo } from "./navigate.ts";
 import {
   emailSignInAt,
   forgetReturnPath,
   keepReturnPath,
   keptReturnPath,
+  returnLineOf,
   SSO_CALLBACK_PATH,
 } from "./return-path.ts";
 import { waitsOnTeamTask } from "./session-task.ts";
@@ -60,24 +63,38 @@ export function SignedOutOverview({
   sessionEnded: boolean;
   returnPath: string;
 }) {
+  const returnLine = returnLineOf(returnPath);
   return (
-    <main className="page signed-out">
-      <h1>Warden</h1>
-      <p className="signed-out-lede">
-        Warden keeps the software your Team builds with AI coding agents safe, and proves it at an
-        audit.
-      </p>
-      {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
-      <div className="install-cards">
-        {INSTALL_CARDS.map((card) => (
-          <InstallCardView key={card.name} card={card} />
-        ))}
-      </div>
-      <DiscordSignIn returnPath={returnPath} />
-      <p className="email-sign-in">
-        <a href={emailSignInAt(returnPath)}>Sign in with email</a>
-      </p>
-    </main>
+    <div className="signed-out-frame">
+      {/* The landing page's bar with only its mark, a link home (#1339): this page is the sign-in. */}
+      <header className="landing-bar">
+        <a className="landing-mark signed-out-home" href="/">
+          <ShieldMark />
+          Warden
+        </a>
+      </header>
+      <main className="page signed-out">
+        <h1>Sign in to Warden</h1>
+        <p className="signed-out-lede">
+          Warden keeps the software your Team builds with AI coding agents safe, and proves it at an
+          audit.
+        </p>
+        {returnLine !== null && <p className="muted signed-out-return">{returnLine}</p>}
+        {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
+        <DiscordSignIn returnPath={returnPath} />
+        <p className="email-sign-in">
+          <a href={emailSignInAt(returnPath)}>Sign in with email</a>
+        </p>
+        <details className="install-cards-more">
+          <summary>What each install sees, changes and sends</summary>
+          <div className="install-cards">
+            {INSTALL_CARDS.map((card) => (
+              <InstallCardView key={card.name} card={card} />
+            ))}
+          </div>
+        </details>
+      </main>
+    </div>
   );
 }
 
@@ -92,7 +109,17 @@ function InstallCardView({ card }: { card: InstallCard }) {
         <dt>Changes</dt>
         <dd>{card.changes}</dd>
         <dt>Leaves for</dt>
-        <dd>{card.leavesLine}</dd>
+        <dd>
+          {card.leavesLines.length === 1 ? (
+            card.leavesLines[0]
+          ) : (
+            <ul className="install-card-leaves">
+              {card.leavesLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+        </dd>
       </dl>
       <p className="install-card-link">
         <a href={DATA_DOC_URL}>What leaves the machine</a>

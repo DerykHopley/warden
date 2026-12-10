@@ -97,7 +97,7 @@ test("/device signed out shows Warden's sign-in and no form", async ({ page }) =
   await page.goto("/device");
 
   // Main's signed-out page (#892): Sign in with Discord, and the email link that keeps /device as the return path.
-  await expect(page.getByRole("heading", { name: "Warden" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in to Warden" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
     "href",
