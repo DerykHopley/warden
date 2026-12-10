@@ -47,6 +47,7 @@ import {
   WRITE_APP,
   type InstallationsResult,
   type WardenApp,
+  type WriteGrantsResult,
 } from "./github-setup.ts";
 import { HOOK_ANCHOR } from "./hook.ts";
 import { HookSection } from "./HookSection.tsx";
@@ -176,6 +177,13 @@ const WRITE_WORDS: AppWords = {
     `GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and grant ${team} write access through it.`,
 };
 
+/** The write app's words while the Team has a write grant: a 503 means this Warden lost its settings (#1585). */
+const WRITE_WORDS_GRANTED: AppWords = {
+  ...WRITE_WORDS,
+  notSetUp:
+    "This Warden has lost its write app settings, so write access can't be granted to another account. Whoever runs this Warden adds them again, with the steps below.",
+};
+
 /** `call`, run at most once however often it's called. */
 function useOnce(call: () => void): () => void {
   const called = useRef(false);
@@ -221,14 +229,7 @@ export function SetupPage(props: PageProps) {
         <h2 id={WRITE_ANCHOR} ref={writeHeading} tabIndex={-1}>
           Grant write access
         </h2>
-        <AppSection
-          {...sectionProps}
-          refreshMe={roleChanged}
-          words={WRITE_WORDS}
-          HowTo={WriteAppHowTo}
-          heading={writeHeading}
-        />
-        <WriteGrantList {...sectionProps} />
+        <WriteSection {...sectionProps} refreshMe={roleChanged} heading={writeHeading} />
       </section>
       <section className="setup-section" aria-labelledby={REPOS_ANCHOR}>
         <h2 id={REPOS_ANCHOR} tabIndex={-1}>
@@ -609,14 +610,47 @@ function linkedIn(result: InstallationsResult | "loading"): {
   return { linked, hasLinked: linked.length > 0 ? "linked" : "none" };
 }
 
-/** The Team's write grants, shown to every Role; who granted each (a Clerk user id) isn't shown. */
-function WriteGrantList(props: SectionProps) {
+/**
+ * Setup's Grant write access section: the write app's install link (or who grants it), then the Team's write grants.
+ * The grants are read once for both: as the GitHub section's linked installations do (#1577), they say what the write
+ * app's 503 means. With a grant it says this Warden lost the write app's settings, and the how-to stays closed; while
+ * the grants are read it asks; while their read is refused it shows no line, and the how-to stays closed (#1585).
+ */
+function WriteSection(props: SectionProps & Pick<AppProps, "heading">) {
+  const grants = useSectionRead(fetchWriteGrants, "grants", props);
+  const hasGrant = hasGrantIn(grants.result);
+  return (
+    <>
+      <AppSection
+        {...props}
+        words={hasGrant === "linked" ? WRITE_WORDS_GRANTED : WRITE_WORDS}
+        HowTo={WriteAppHowTo}
+        hasLinked={hasGrant}
+      />
+      <WriteGrantList call={grants} />
+    </>
+  );
+}
+
+const grantsOf = (result: WriteGrantsResult) =>
+  result.kind === "grants" ? result.grants : undefined;
+
+/** What the write grants' read says of the Team's grants, as `linkedIn` says of its linked installations. */
+function hasGrantIn(result: WriteGrantsResult | "loading"): HasLinked {
+  if (result === "loading") return "loading";
+  const grants = grantsOf(result);
+  if (grants === undefined) return "unknown";
+  return grants.length > 0 ? "linked" : "none";
+}
+
+/** The Team's write grants (`call`), shown to every Role; who granted each (a Clerk user id) isn't shown. */
+function WriteGrantList({ call }: { call: WardenCall<WriteGrantsResult> }) {
   return (
     <InstallationLines
-      call={useSectionRead(fetchWriteGrants, "grants", props)}
+      call={call}
       loading="Loading the Team's write access…"
       empty="No write access granted."
-      linesOf={(result) => (result.kind === "grants" ? result.grants : undefined)}
+      linesOf={grantsOf}
       words={(grant) =>
         `Write access granted: installation ${grant.installation_id}, ${dayAndTimeWords(grant.granted_at)}`
       }
