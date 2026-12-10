@@ -591,9 +591,9 @@ export function MePage({
   // A Member's or a Lead's laptop connected but not linked, from Your sessions' answer (#1535): their step 2's Connect
   // step says so too (#1551). An Admin's Connect step, under Your sessions, doesn't read it.
   const [connectedNotLinked, setConnectedNotLinked] = useState(false);
-  // Their step 2's Connect step waits for Your sessions' first answer, on Findings' bound (#1588): inside it, the line
-  // is there from the step's first paint (#1556); past it, the step shows without the line, which comes in under its
-  // heading once the answer lands (#1587). A new Team gets a wait of its own.
+  // Their step 2's Connect step waits for Your sessions' first answer, at most READ_WAIT_MS (#1588): inside it, the
+  // line is there from the step's first paint (#1556); past it, the step shows without the line, which comes in under
+  // its heading once the answer lands (#1587). A new Team gets a wait of its own.
   const { waiting: connectWaiting } = useBoundedWait(shown !== null && !sessionsAnswered, me.team);
   useLandOnAnchor(
     shown !== null &&
@@ -973,7 +973,7 @@ function ConnectStep({
         Connect your laptop
       </Heading>
       {/* Under the heading, so a later sessions answer that brings or takes the line never moves it (#1587). */}
-      {connectedNotLinked && <p className="connected-line">{CONNECTED_NOT_LINKED_STEP}</p>}
+      {connectedNotLinked && <p>{CONNECTED_NOT_LINKED_STEP}</p>}
       <p>
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.

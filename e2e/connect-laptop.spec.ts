@@ -111,6 +111,38 @@ test("Grace, given a Laptop profile, sees the Connect step's two commands for Ac
   await expectRings(page, [device]);
 });
 
+/** The Connect step's paragraph under its heading, and under the connected line when it shows (#1587). */
+const CONNECT_PARAGRAPH =
+  "Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or macOS). Run these " +
+  "in a terminal there, as yourself, not with sudo.";
+/** The connected-not-linked line in step 2 (#1551). */
+const STEP_CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
+
+/**
+ * Logs Grace's laptop in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and approves its code
+ * as /device would: a Device of hers, with no link. Returns her session token.
+ */
+async function connectGracesLaptop(request: APIRequestContext, baseURL: string) {
+  const started = await startLogin(request, baseURL, ACME);
+  const token = await sessionToken(await signingKey(), baseURL, GRACE, ACME, "member");
+  await approveCode(request, baseURL, token, started.user_code);
+  expect((await issuedToken(request, baseURL, started.device_code)).device_token).toBeTruthy();
+  return token;
+}
+
+/** Grace's step 2 card, and its Connect step's heading, connected line and paragraph. */
+function step2(page: Page) {
+  const card = page
+    .getByRole("region", { name: "Your first day" })
+    .getByRole("region", { name: "Link your laptop" });
+  return {
+    card,
+    heading: card.getByRole("heading", { level: 4, name: "Connect your laptop" }),
+    line: card.getByText(STEP_CONNECTED_LINE, { exact: true }),
+    paragraph: card.getByText(CONNECT_PARAGRAPH, { exact: true }),
+  };
+}
+
 test("Grace logs her laptop in with no user name, hides her first day, and on a reload Your sessions says her laptop is connected but not linked (#1535)", async ({
   page,
   signIn,
@@ -118,12 +150,7 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   baseURL,
 }) => {
   test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
-  // Her laptop logs in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and she approves its
-  // code as /device would: a Device of hers, with no link.
-  const started = await startLogin(request, baseURL!, ACME);
-  const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
-  await approveCode(request, baseURL!, token, started.user_code);
-  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
+  const token = await connectGracesLaptop(request, baseURL!);
   // Her first day hidden, as Hide does: the global setup stores it hidden already, so this keeps it so.
   const hidden = await request.put(new URL("/api/me/first-day", baseURL).toString(), {
     headers: { Authorization: `Bearer ${token}` },
@@ -150,34 +177,21 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   }
 
   // With her first day showing (this page's read only, so her stored flag stays hidden for the other tests), step 2's
-  // Connect step says the same, under its heading and above the commands (#1551, #1587), as she still has to link.
+  // Connect step says the same (#1551), as she still has to link. Where the line sits is MeConnectStep.test.tsx's.
   await showFirstDay(page);
   await findingsSeen(page);
   await page.reload();
-  const card = page
-    .getByRole("region", { name: "Your first day" })
-    .getByRole("region", { name: "Link your laptop" });
-  await expect(card.getByText(/^Step 2 of 2 · optional/)).toBeVisible();
-  const line = card.getByText(
-    "Your laptop is connected, but its user name isn't linked to you yet.",
-    {
-      exact: true,
-    },
-  );
-  await expect(line).toBeVisible();
-  const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
-  await expect(heading).toBeVisible();
+  const step = step2(page);
+  await expect(step.card.getByText(/^Step 2 of 2 · optional/)).toBeVisible();
+  await expect(step.line).toBeVisible();
+  await expect(step.heading).toBeVisible();
   await expect(
-    card.getByText(`guard-local login --team ${ACME.id}`, { exact: true }),
+    step.card.getByText(`guard-local login --team ${ACME.id}`, { exact: true }),
   ).toBeVisible();
-  // The line comes after the heading, before the commands.
-  const lineBox = (await line.boundingBox())!;
-  const headingBox = (await heading.boundingBox())!;
-  expect(headingBox.y + headingBox.height).toBeLessThanOrEqual(lineBox.y);
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(line).toBeVisible();
+    await expect(step.line).toBeVisible();
     await expectNoSidewaysScroll(page);
   }
 });
@@ -190,35 +204,8 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
 const SESSIONS_DELAY_MS = 300;
 /** How long after that answer the #1556 case still finds the paragraph where it first showed: the ticket's 1 s. */
 const AFTER_ANSWER_MS = 1_000;
-/** The Connect step's paragraph under its heading, and under the connected line when it shows (#1587). */
-const CONNECT_PARAGRAPH =
-  "Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or macOS). Run these " +
-  "in a terminal there, as yourself, not with sudo.";
-/** The connected-not-linked line in step 2 (#1551). */
-const STEP_CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
 /** The step's 12px paragraph gap (#1557): heading to line, and line to paragraph. */
 const STEP_GAP_PX = 12;
-
-/** Logs Grace's laptop in to Acme with no user name, and approves it, as in the #1535 case: a Device of hers, no link. */
-async function connectGracesLaptop(request: APIRequestContext, baseURL: string) {
-  const started = await startLogin(request, baseURL, ACME);
-  const token = await sessionToken(await signingKey(), baseURL, GRACE, ACME, "member");
-  await approveCode(request, baseURL, token, started.user_code);
-  expect((await issuedToken(request, baseURL, started.device_code)).device_token).toBeTruthy();
-}
-
-/** Grace's step 2 card, and its Connect step's heading, connected line and paragraph. */
-function step2(page: Page) {
-  const card = page
-    .getByRole("region", { name: "Your first day" })
-    .getByRole("region", { name: "Link your laptop" });
-  return {
-    card,
-    heading: card.getByRole("heading", { level: 4, name: "Connect your laptop" }),
-    line: card.getByText(STEP_CONNECTED_LINE, { exact: true }),
-    paragraph: card.getByText(CONNECT_PARAGRAPH, { exact: true }),
-  };
-}
 
 /** Checks the line sits under the heading and over the paragraph, the step's 12px gap on each side, at `width`. */
 async function expectLineGaps(

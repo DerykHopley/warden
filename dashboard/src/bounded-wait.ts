@@ -5,7 +5,8 @@ import { useWardenCall } from "./warden-call.tsx";
 
 /**
  * How long a page waits for an optional read before it shows without its answer: Findings' What Warden checked (#1293)
- * and its repos line (#1297), and the sections under an Admin's Your modules on Me (#1399).
+ * and its repos line (#1297), the sections under an Admin's Your modules on Me (#1399), and the Connect step in a
+ * Member's or a Lead's step 2 on Me, which waits for Your sessions (#1588).
  */
 export const READ_WAIT_MS = 1000;
 
