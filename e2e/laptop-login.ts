@@ -7,6 +7,12 @@ import type { DeviceCodeStarted, DeviceReportBody, DeviceTokenIssued } from "@wa
 import { expect, MAPLE, RACHEL, sessionToken, signingKey, type Team } from "./session.ts";
 
 /**
+ * How long a test that starts a login gets (`test.setTimeout`): its start may wait out the server's per-address limit,
+ * up to a minute, while other specs log laptops in from the same address (#1535).
+ */
+export const LOGIN_TEST_TIMEOUT_MS = 90_000;
+
+/**
  * Posts to the laptop's `path` until it answers other than 429: the server holds a start or a poll that comes too soon
  * (another test's start from the same address, a poll inside the interval) with a Retry-After, which the laptop waits.
  */
@@ -24,26 +30,48 @@ export async function laptopPost(
   }
 }
 
-/** Starts a Company login for `team`, as `guard-local login` does, and polls once: pending. */
-export async function startLogin(request: APIRequestContext, baseURL: string, team: Team) {
+/** The laptop's poll of its login, as Guard Local makes it, waiting out a 429 `slow_down` as the laptop does. */
+export const pollLogin = (request: APIRequestContext, baseURL: string, deviceCode: string) =>
+  laptopPost(request, baseURL, "/api/v1/device-codes/token", { device_code: deviceCode });
+
+/**
+ * Starts a Company login for `team`, as `guard-local login` does, with the laptop's `userName` when given, and polls
+ * once: pending.
+ */
+export async function startLogin(
+  request: APIRequestContext,
+  baseURL: string,
+  team: Team,
+  userName?: string,
+) {
   const res = await laptopPost(request, baseURL, "/api/v1/device-codes", {
     team: team.id,
     kind: "company",
+    ...(userName === undefined ? {} : { user_name: userName }),
   });
   expect(res.status()).toBe(201);
   const started = (await res.json()) as DeviceCodeStarted;
-  const pending = await laptopPost(request, baseURL, "/api/v1/device-codes/token", {
-    device_code: started.device_code,
-  });
-  expect(pending.status()).toBe(202);
+  expect((await pollLogin(request, baseURL, started.device_code)).status()).toBe(202);
   return started;
+}
+
+/** Approves the laptop's `userCode` with the person's session `token`, as their `/device` page does. */
+export async function approveCode(
+  request: APIRequestContext,
+  baseURL: string,
+  token: string,
+  userCode: string,
+) {
+  const res = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { userCode },
+  });
+  expect(res.status()).toBe(204);
 }
 
 /** The laptop's next poll, once its code is approved: its Device token. */
 export async function issuedToken(request: APIRequestContext, baseURL: string, deviceCode: string) {
-  const res = await laptopPost(request, baseURL, "/api/v1/device-codes/token", {
-    device_code: deviceCode,
-  });
+  const res = await pollLogin(request, baseURL, deviceCode);
   expect(res.status()).toBe(201);
   return (await res.json()) as DeviceTokenIssued;
 }
@@ -80,11 +108,7 @@ export async function sendReport(
 export async function rachelsReportedLaptop(request: APIRequestContext, baseURL: string) {
   const started = await startLogin(request, baseURL, MAPLE);
   const token = await sessionToken(await signingKey(), baseURL, RACHEL, MAPLE, "member");
-  const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { userCode: started.user_code },
-  });
-  expect(approved.status()).toBe(204);
+  await approveCode(request, baseURL, token, started.user_code);
   const { device_token } = await issuedToken(request, baseURL, started.device_code);
   const loginOrg = randomUUID();
   await sendReport(request, baseURL, device_token, reportSignedInTo(loginOrg));

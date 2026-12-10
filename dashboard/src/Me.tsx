@@ -1004,11 +1004,17 @@ const OUTCOME_WORDS: Record<SessionOutcome, string> = {
 };
 const NOT_JUDGED_YET = "Not judged yet";
 
+/** Your sessions' line for a person whose own laptop is connected, a Device of theirs, with no link (#1224, #1535). */
+const CONNECTED_NOT_LINKED =
+  "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.";
+
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
  * day is the path, which has no link step (#945, #1358): with a Laptop profile, the Connect step waits below whether
  * it shows or not (#1214), unless they have a Device of their own already, whose user name isn't linked (#1224);
- * without one, while it shows nothing points them to the link step, which waits below once it's hidden.
+ * without one, while it shows nothing points them to the link step, which waits below once it's hidden. A Member or a
+ * Lead with a Laptop profile and a Device of their own reads that same connected line, the first day shown or not
+ * (#1535). `hasOwnDevice` is an Admin's from their own laptop's read, anyone else's from the sessions answer.
  */
 function notLinkedWords(
   firstDayShown: boolean,
@@ -1016,11 +1022,9 @@ function notLinkedWords(
   admin: boolean,
   hasOwnDevice: boolean,
 ): string {
+  if (hasLaptopProfile && hasOwnDevice) return CONNECTED_NOT_LINKED;
   if (admin) {
-    if (hasLaptopProfile)
-      return hasOwnDevice
-        ? "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here."
-        : "Connect your laptop below to see your sessions here.";
+    if (hasLaptopProfile) return "Connect your laptop below to see your sessions here.";
     return firstDayShown
       ? "No sessions linked to you yet."
       : "Link your laptop below to see your sessions here.";
@@ -1065,7 +1069,8 @@ function YourSessions({
   admin: boolean;
   /**
    * Whether an Admin has a Device of their own in the Team, as Guard's laptop step reads it (#1224): only the line's
-   * words follow it, so its answer never reads the sessions again. False for anyone else, and until it answers.
+   * words follow it, so its answer never reads the sessions again. False for anyone else, and until it answers; a
+   * Member's or a Lead's comes from the sessions answer's `hasDevice` instead (#1535).
    */
   hasOwnDevice: boolean;
   /** Called once the read answers, whatever it answers: Me lands on an anchor under the list only then (#1214). */
@@ -1114,7 +1119,17 @@ function YourSessions({
       {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
-        <p>{notLinkedWords(firstDayShown, hasLaptopProfile, admin, hasOwnDevice)}</p>
+        <p>
+          {notLinkedWords(
+            firstDayShown,
+            hasLaptopProfile,
+            admin,
+            // The same fact from two reads, on purpose: an Admin's line follows the laptop read that also turns Guard's
+            // laptop step Done, so the line and the step change together on one answer. Moving the Admin onto
+            // `hasDevice` would drop that pairing, and was left out of #1535 to keep it small.
+            admin ? hasOwnDevice : answer.hasDevice,
+          )}
+        </p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (
         <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>

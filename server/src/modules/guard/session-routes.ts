@@ -4,7 +4,9 @@
 // events. The Team is always the session's, never the request's.
 //
 // A person's own sessions (People spec #561, slice 5a, story 8): `GET /api/me/sessions` lists the sessions under the
-// pseudonym they linked, and the Findings on them. The person is always the session's too: it takes no user id.
+// pseudonym they linked, and the Findings on them. The person is always the session's too: it takes no user id. Every
+// answer says whether that person has a Device of their own in the Team (#1535), so Me never tells someone whose laptop
+// is connected, but not linked, to connect it.
 import {
   AgentSessionBody,
   MeSessionsBody,
@@ -17,6 +19,7 @@ import { FindingNotFound, findingOf, type Findings } from "../../findings/index.
 import type { Members } from "../../members.ts";
 import { idParam } from "../../path-id.ts";
 import type { AgentSessions, DeveloperSession, SessionRecord } from "./agent-sessions.ts";
+import type { Devices } from "./devices.ts";
 
 const NOT_A_SESSION = "This Finding isn't on an Agent session";
 const NO_RECORD = "Warden holds no record of this session";
@@ -40,25 +43,40 @@ function meSession(session: DeveloperSession): MeSession {
   };
 }
 
-const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
-
 export function agentSessionRoutes({
   findings,
   agentSessions,
   members,
+  devices,
 }: {
   findings: Pick<Findings, "list">;
   agentSessions: Pick<AgentSessions, "record" | "listByDeveloper">;
   members: Pick<Members, "pseudonymLink">;
+  devices: Pick<Devices, "hasDevice">;
 }): MountRoutes {
   return (app, requireRole) => {
     // A person reads their own sessions: those whose developer is the pseudonym they linked, stored before the link or
     // after, newest first, at most MY_SESSIONS_LIMIT, and every Finding of any Status on them. With no link (never
-    // made, or gone with the leave step) there is nothing of theirs to list: 200, not linked.
+    // made, or gone with the leave step) there is nothing of theirs to list: 200, not linked. Either way, whether they
+    // have a Device of their own (#1535).
     app.get("/api/me/sessions", requireRole("member"), async (c) => {
       const team = c.get("team");
-      const link = await members.pseudonymLink(team, c.get("session").userId);
-      if (link === undefined) return c.json(MeSessionsBody.parse(NOT_LINKED));
+      const userId = c.get("session").userId;
+      const [link, hasDevice] = await Promise.all([
+        members.pseudonymLink(team, userId),
+        devices.hasDevice(team, userId),
+      ]);
+      if (link === undefined) {
+        return c.json(
+          MeSessionsBody.parse({
+            linked: false,
+            sessions: [],
+            more: false,
+            findings: [],
+            hasDevice,
+          } satisfies MeSessionsBody),
+        );
+      }
       // One past the limit says whether there are more.
       const read = await agentSessions.listByDeveloper(team, link.pseudonym, MY_SESSIONS_LIMIT + 1);
       const listed = read.slice(0, MY_SESSIONS_LIMIT);
@@ -75,6 +93,7 @@ export function agentSessionRoutes({
           sessions: listed.map(meSession),
           more: read.length > MY_SESSIONS_LIMIT,
           findings: onListed,
+          hasDevice,
         } satisfies MeSessionsBody),
       );
     });

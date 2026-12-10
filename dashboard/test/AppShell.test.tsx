@@ -653,6 +653,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
             },
           ],
           findings: [onSession],
+          hasDevice: true,
         }),
       proposals: () => json(200, { team: "org_a", proposals: [] }),
       ...routes,

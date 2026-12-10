@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const NOT_LINKED = { linked: false, sessions: [], more: false, findings: [] };
+const NOT_LINKED = { linked: false, sessions: [], more: false, findings: [], hasDevice: false };
 const TYPED_LINK = {
   pseudonym: "ab12cd34".repeat(8),
   linkedAt: "2026-11-30T09:00:00.000Z",
@@ -324,6 +324,63 @@ describe("Your sessions, not linked, for a person with a profile", () => {
       ),
     ).toBeInTheDocument();
   });
+});
+
+// A Member's or a Lead's laptop that logged in with no user name, or with a claim left pending, has a Device and no link
+// (#1535): Your sessions says so, from the sessions answer's `hasDevice`, as an Admin's does from their own laptop's
+// read (#1224), rather than telling them to connect a laptop they already connected.
+describe("Your sessions, not linked, for a Member or a Lead whose laptop is connected (#1535)", () => {
+  const CONNECTED_NOT_LINKED =
+    "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.";
+  const CONNECT_IN_FIRST_DAY = "Connect your laptop in Your first day to see your sessions here.";
+  const SHOW_THEN_CONNECT =
+    "Show your first day again, then connect your laptop there to see your sessions here.";
+  const firstDayAnswer = (dismissed: boolean) => () =>
+    json(200, { dismissed, privacyTier: "details", place: null });
+
+  /** Renders Me as `role` with a Laptop profile, the first day hidden or shown, and the sessions answer's `hasDevice`. */
+  function renderConnected(role: Role, dismissed: boolean, hasDevice: boolean) {
+    renderMe(
+      {
+        myLaptopProfile: () => json(200, HAS_PROFILE),
+        firstDay: firstDayAnswer(dismissed),
+        mySessions: () => json(200, { ...NOT_LINKED, hasDevice }),
+      },
+      { team: "org_a" },
+      role,
+    );
+  }
+
+  it.each<[string, Role, boolean]>([
+    ["a Member, the first day hidden", "member", true],
+    ["a Member, the first day shown", "member", false],
+    ["a Lead, the first day hidden", "lead", true],
+    ["a Lead, the first day shown", "lead", false],
+  ])(
+    "tells %s, with a Device of their own and no link, that their laptop is connected but not linked",
+    async (_, role, dismissed) => {
+      renderConnected(role, dismissed, true);
+
+      const section = within(await yourSessions());
+      expect(await section.findByText(CONNECTED_NOT_LINKED)).toBeInTheDocument();
+      expect(section.queryByText(SHOW_THEN_CONNECT)).not.toBeInTheDocument();
+      expect(section.queryByText(CONNECT_IN_FIRST_DAY)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each<[string, boolean, string]>([
+    ["hidden", true, SHOW_THEN_CONNECT],
+    ["shown", false, CONNECT_IN_FIRST_DAY],
+  ])(
+    "keeps a Member's line with no Device of their own, the first day %s",
+    async (_, dismissed, line) => {
+      renderConnected("member", dismissed, false);
+
+      const section = within(await yourSessions());
+      expect(await section.findByText(line)).toBeInTheDocument();
+      expect(section.queryByText(CONNECTED_NOT_LINKED)).not.toBeInTheDocument();
+    },
+  );
 });
 
 // An Admin's Connect step (#1214): under Your sessions, in the card of its own, whenever they have a Laptop profile, so

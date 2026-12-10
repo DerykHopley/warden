@@ -12,7 +12,13 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
-import { createMembers, teamLockKey, type ClerkOrganizations } from "../src/members.ts";
+import {
+  createMembers,
+  linkVerified,
+  teamLockKey,
+  type ClerkOrganizations,
+} from "../src/members.ts";
+import { createDevices } from "../src/modules/guard/devices.ts";
 import {
   createAgentSessions,
   type AgentSessionTables,
@@ -78,6 +84,7 @@ const clerkDown: ClerkOrganizations = {
 /** The app with linking and Me's sessions route on one pseudonym key, as the start-up file wires them. */
 function linksApp(clerk: ClerkOrganizations = inClerk()) {
   const logger = createLogger(() => {});
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
   const { app, lines } = testApp({
     publicPem,
     withTeam,
@@ -85,9 +92,10 @@ function linksApp(clerk: ClerkOrganizations = inClerk()) {
     pseudonymOf: pseudonymOfUserName(PSEUDONYM_KEY),
     moduleRoutes: [
       agentSessionRoutes({
-        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+        findings,
         agentSessions: createAgentSessions({ withTeam }),
         members: createMembers({ withTeam, clerkOrganizations: clerk, logger }),
+        devices: createDevices({ withTeam, linkVerified, findings }),
       }),
     ],
   });

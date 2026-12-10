@@ -4,7 +4,7 @@
 // Judge start and the per-Team limit are the HTTP route's. `POST /api/hook/events` stands aside for a person whose
 // events come through their Device. Over HTTP against Postgres, wired as index.ts wires the routes, each case with a
 // Team and an app (so limits) of its own.
-import { MeSessionsBody, type PrivacyTier } from "@warden/contracts";
+import { MeSessionsBody, type PrivacyTier, type Role } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../src/findings/index.ts";
@@ -130,7 +130,7 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
         eventsPerMinute: EVENTS_PER_MINUTE,
         device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
       }),
-      agentSessionRoutes({ findings, agentSessions, members }),
+      agentSessionRoutes({ findings, agentSessions, members, devices }),
     ],
   });
   return { app, clock, members };
@@ -868,5 +868,76 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
 
     expect(res.status).toBe(204);
     await expectStoredUnder(t, session, "alice");
+  });
+});
+
+// Me's Your sessions says a connected laptop isn't linked yet, for every Role, rather than "connect your laptop" (#1535):
+// `GET /api/me/sessions` says whether the person asking has a Device of their own in the Team. Only their own counts.
+describe("GET /api/me/sessions: hasDevice, the person's own Device (#1535)", () => {
+  /** Gives `userId` the Team's one Laptop profile, Alice's, so they can approve a login. */
+  async function giveProfile(t: string, userId: string) {
+    const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
+    const [profile] = await profiles.list(t);
+    expect(await profiles.give(t, userId, profile!.id, ADMIN)).toBe("given");
+  }
+
+  /** `as`'s own sessions in `t`, answered 200 and parsed. */
+  async function mySessions(app: App, t: string, as: string) {
+    const res = await call(app, suite.key, "GET", "/api/me/sessions", { as, teamId: t });
+    expect(res.status).toBe(200);
+    return MeSessionsBody.parse(res.body);
+  }
+
+  it.each<[string, string, Role]>([
+    ["a Member", ALICE, "member"],
+    ["a Lead", BOB, "lead"],
+    ["an Admin", ADMIN, "admin"],
+  ])(
+    "answers hasDevice: true, not linked, to %s with a Device of their own whose login sent no user name",
+    async (_, person, role) => {
+      const t = await team(undefined, role === "lead" ? [[BOB, "lead"]] : []);
+      if (person !== ALICE) await giveProfile(t, person);
+      const { app, clock } = eventsApp();
+      expect((await issued(suite, app, clock, person, t, "company")).link).toBe("none");
+
+      expect(await mySessions(app, t, person)).toEqual({
+        linked: false,
+        sessions: [],
+        more: false,
+        findings: [],
+        hasDevice: true,
+      });
+    },
+  );
+
+  it("answers hasDevice: false to everyone else when the Team's only Device is Alice's, and to Alice before it", async () => {
+    const t = await team(undefined, [
+      [BOB, "lead"],
+      [CAROL, "member"],
+    ]);
+    await giveProfile(t, BOB);
+    const { app, clock } = eventsApp();
+    expect((await mySessions(app, t, ALICE)).hasDevice).toBe(false);
+
+    await alicesDevice(app, clock, t, null);
+
+    expect((await mySessions(app, t, ALICE)).hasDevice).toBe(true);
+    for (const other of [BOB, CAROL, ADMIN]) {
+      expect(await mySessions(app, t, other)).toEqual({
+        linked: false,
+        sessions: [],
+        more: false,
+        findings: [],
+        hasDevice: false,
+      });
+    }
+  });
+
+  it("answers hasDevice with a link too: true for Alice once her Device's login linked her", async () => {
+    const t = await team();
+    const { app, clock } = eventsApp();
+    expect((await alicesDevice(app, clock, t)).link).toBe("verified");
+
+    expect(await mySessions(app, t, ALICE)).toMatchObject({ linked: true, hasDevice: true });
   });
 });

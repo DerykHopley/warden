@@ -229,6 +229,11 @@ export interface Devices {
    */
   list(team: string): Promise<TeamDeviceRow[]>;
   /**
+   * Whether `userId` has a Device of their own in `team` (#1535), for Me's Your sessions: any Role, linked or not. Read
+   * through `withTeam`; another person's Device never counts.
+   */
+  hasDevice(team: string, userId: string): Promise<boolean>;
+  /**
    * Sets the kind of `team`'s Device `id` (a UUID) (#870), by the Admin `by`. Its Findings are then stood again under
    * the Standing acceptances in force for the new kind, in the same transaction under the Team's Findings lock, with
    * `by` as a reopen's Actor (#887). The kind it already has writes nothing; no such Device in the Team writes nothing.
@@ -672,6 +677,18 @@ export function createDevices({
               ? null
               : { receivedAt: row.latest_report_at, report: row.latest_report },
         }));
+      }),
+
+    hasDevice: (team, userId) =>
+      withTeam(team, async (tx) => {
+        const row = await tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select("id")
+          .where("user_id", "=", userId)
+          .limit(1)
+          .executeTakeFirst();
+        return row !== undefined;
       }),
 
     async setKind(team, id, kind, by) {

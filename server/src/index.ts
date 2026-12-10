@@ -314,7 +314,7 @@ const appDeps: AppDeps = {
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.
-    agentSessionRoutes({ findings, agentSessions, members }),
+    agentSessionRoutes({ findings, agentSessions, members, devices }),
     patchRoutes({
       products,
       scan: createPatchScan({ findings, logger }),

@@ -10,7 +10,7 @@ const session = {
   outcome: "flagged",
 };
 
-const body = { linked: true, sessions: [session], more: false, findings: [] };
+const body = { linked: true, sessions: [session], more: false, findings: [], hasDevice: true };
 
 describe("MeSessionsBody", () => {
   it("refuses an unknown field, on the body and on a session", () => {
