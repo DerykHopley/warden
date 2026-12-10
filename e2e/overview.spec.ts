@@ -272,6 +272,25 @@ test("Elm's Overview answers from ISA2027's Controls as Mary reviews them, and i
   await expect(card(page, "Standard").locator(".journey-state")).not.toHaveText("Done");
 });
 
+// #1550: an address that names a Control and an anchor (a link shared before selecting a Control dropped the anchor)
+// opens as the Control's link alone does, at the page's top with its row in view, and the anchor leaves the address. At
+// a phone's 844px, the journey's heading starts below the first screen, so landing on it would hide the row.
+test("Elm's Overview opened at Control 1.3.3 and #journey lands on the Control's row, not the journey", async ({
+  page,
+  signIn,
+}) => {
+  await switchCatalogue(ELM, true);
+  await signIn(MARY, ELM);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/overview?catalogue=vda-isa-2027.1&control=1.3.3#journey");
+
+  const row = rows(page).filter({ has: page.locator(".audit-ref", { hasText: "1.3.3" }) });
+  await expect(row.getByRole("button")).toHaveAttribute("aria-current", "true");
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("heading", { level: 2, name: "The journey" })).not.toBeInViewport();
+  await expect(page).toHaveURL(/\/overview\?catalogue=vda-isa-2027\.1&control=1\.3\.3$/);
+});
+
 // Spec #225's story 12 (#500). The browser tests run no Judge (it would call a model), so Acme's real answer comes back
 // at Standard with the hook sending and three sessions judged, one needing human review: what the server answers for
 // those rows is overview-api.test.ts's, and every other case of the item is overview.test.ts's. The strip's items

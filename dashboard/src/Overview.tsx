@@ -31,17 +31,28 @@ import { nothingToDo } from "./panel.ts";
 import { CATALOGUES_ANCHOR, REVIEW_STATE_WORDS, VOUCH_VERDICT_WORDS } from "./vouch.ts";
 import { CallRefused, TeamRefused } from "./warden-call.tsx";
 
-/** Writes `control` into the address's entry in place: only its two params change, the rest of the entry stays. */
+/**
+ * Writes `control` into the address's entry in place: only its two params change, and its anchor (`#journey`,
+ * `#audit`) goes, so the address names the Control alone and a reload or a shared copy opens on it, not on the anchor
+ * (#1550). An address naming a Control loses its anchor even when its params already say so: an old link with both
+ * opens on the Control. One naming none, unchanged, keeps its anchor, which the page then lands on.
+ */
 function showInAddress(control: ControlInAddress) {
   const search = searchWithControl(location.search, control);
-  if (search !== location.search) {
-    history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
+  if (search !== location.search || (control !== null && location.hash !== "")) {
+    history.replaceState(history.state, "", `${location.pathname}${search}`);
   }
 }
 
-/** The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor. */
+/**
+ * The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor, nor for an
+ * address that names a Control, which wins over its anchor (#1550).
+ */
 const findAnchorHeading = (anchor: string) =>
-  anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR ? document.getElementById(anchor) : null;
+  controlInAddress(location.search) === null &&
+  (anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR)
+    ? document.getElementById(anchor)
+    : null;
 
 export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps) {
   const call = useOverview(getToken, me.team, onSessionEnded);
