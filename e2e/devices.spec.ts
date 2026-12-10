@@ -11,6 +11,7 @@ import { FindingsBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
   issuedToken,
+  LOGIN_TEST_TIMEOUT_MS,
   rachelsReportedLaptop,
   reportSignedInTo,
   sendReport,
@@ -40,6 +41,7 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   const started = await startLogin(request, baseURL!, MAPLE);
   await signIn(RACHEL, MAPLE);
   await page.goto("/device");
@@ -118,6 +120,7 @@ for (const width of WIDTHS) {
     request,
     baseURL,
   }) => {
+    test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
     const loginOrg = await rachelsReportedLaptop(request, baseURL!);
     await signIn(MAPLE.admin, MAPLE);
     await page.setViewportSize({ width, height: 900 });

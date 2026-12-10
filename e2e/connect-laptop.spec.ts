@@ -24,7 +24,7 @@ import {
   ringGrow,
   windowBottomEdge,
 } from "./a11y.ts";
-import { issuedToken, startLogin } from "./laptop-login.ts";
+import { issuedToken, LOGIN_TEST_TIMEOUT_MS, startLogin } from "./laptop-login.ts";
 import {
   ACME,
   ADA,
@@ -102,6 +102,7 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   // Her laptop logs in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and she approves its
   // code as /device would: a Device of hers, with no link.
   const started = await startLogin(request, baseURL!, ACME);
@@ -406,6 +407,7 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   // Me open before her laptop logs in: once the Team's Devices and its start have answered, she has none, and Maple has
   // done none of Guard's steps, so Guard's card doesn't show: a module shows once one of its steps is Done (#1358).
   await signIn(EMMY, MAPLE);

@@ -5,6 +5,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { DeviceBody, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { LOGIN_TEST_TIMEOUT_MS, laptopPost } from "./laptop-login.ts";
 import { ACME, ADA, BLUEBIRD, expect, GRACE, MARGARET, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
@@ -12,10 +13,11 @@ const WIDTHS = [390, 1024, 1600] as const;
 const APPROVED =
   "Approved. Your laptop finishes linking in a few seconds; you can close this page.";
 
-/** Starts a Company login for Acme, as `guard-local login` does. */
+/** Starts a Company login for Acme, as `guard-local login` does, waiting out a 429 as the laptop does. */
 async function startLogin(request: APIRequestContext, baseURL: string) {
-  const res = await request.post(new URL("/api/v1/device-codes", baseURL).toString(), {
-    data: { team: ACME.id, kind: "company" },
+  const res = await laptopPost(request, baseURL, "/api/v1/device-codes", {
+    team: ACME.id,
+    kind: "company",
   });
   expect(res.status()).toBe(201);
   return (await res.json()) as DeviceCodeStarted;
@@ -52,6 +54,7 @@ test("Grace approves her laptop's code at /device, and the laptop's next poll ge
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   const started = await startLogin(request, baseURL!);
   expect(started.user_code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
@@ -82,6 +85,7 @@ test("a person in another Team approving Acme's code is told no such code is wai
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   const started = await startLogin(request, baseURL!);
   expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
 
@@ -100,6 +104,7 @@ test("an Acme person with no Laptop profile approving Acme's code is told to ask
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   const started = await startLogin(request, baseURL!);
   expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
 

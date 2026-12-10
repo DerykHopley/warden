@@ -7,6 +7,12 @@ import type { DeviceCodeStarted, DeviceReportBody, DeviceTokenIssued } from "@wa
 import { expect, MAPLE, RACHEL, sessionToken, signingKey, type Team } from "./session.ts";
 
 /**
+ * How long a test that starts a login gets (`test.setTimeout`): its start may wait out the server's per-address limit,
+ * up to a minute, while other specs log laptops in from the same address (#1535).
+ */
+export const LOGIN_TEST_TIMEOUT_MS = 90_000;
+
+/**
  * Posts to the laptop's `path` until it answers other than 429: the server holds a start or a poll that comes too soon
  * (another test's start from the same address, a poll inside the interval) with a Retry-After, which the laptop waits.
  */

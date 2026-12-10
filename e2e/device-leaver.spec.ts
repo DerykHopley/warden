@@ -13,6 +13,7 @@ import {
   type DeviceCodeStarted,
   type DeviceTokenIssued,
 } from "@warden/contracts";
+import { LOGIN_TEST_TIMEOUT_MS } from "./laptop-login.ts";
 import { asAdmin, expect, JANE, MAPLE, sessionToken, signingKey, test } from "./session.ts";
 
 /**
@@ -40,6 +41,7 @@ test("a person who leaves the Team loses their Device at its next request, with 
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   const left = process.env.E2E_FAKE_CLERK_LEFT;
   if (!left) throw new Error("E2E_FAKE_CLERK_LEFT is unset: run the browser tests with `pnpm e2e`");
 

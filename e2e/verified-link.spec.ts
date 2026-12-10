@@ -7,6 +7,7 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { LOGIN_TEST_TIMEOUT_MS, laptopPost } from "./laptop-login.ts";
 import { expect, HERTHA, LARCH, LISE, signInOn, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
@@ -17,10 +18,15 @@ const USER_NAME = "larch-e2e-laptop";
 const UNVERIFIED =
   "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
 
-/** Starts a Company login for Larch with the laptop's user name, as `guard-local login` does. */
+/**
+ * Starts a Company login for Larch with the laptop's user name, as `guard-local login` does, waiting out a 429 as the
+ * laptop does.
+ */
 async function startLogin(request: APIRequestContext, baseURL: string) {
-  const res = await request.post(new URL("/api/v1/device-codes", baseURL).toString(), {
-    data: { team: LARCH.id, kind: "company", user_name: USER_NAME },
+  const res = await laptopPost(request, baseURL, "/api/v1/device-codes", {
+    team: LARCH.id,
+    kind: "company",
+    user_name: USER_NAME,
   });
   expect(res.status()).toBe(201);
   return (await res.json()) as DeviceCodeStarted;
@@ -63,6 +69,7 @@ test("a typed link is unverified until a Guard Local login claims it and an Admi
   request,
   baseURL,
 }) => {
+  test.setTimeout(LOGIN_TEST_TIMEOUT_MS);
   await signIn(HERTHA, LARCH);
 
   // Hertha types her laptop user name on Me: the link is unverified. An Admin's first day is the conversation, hidden
