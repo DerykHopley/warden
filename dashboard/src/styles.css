@@ -1342,11 +1342,14 @@ html {
    second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
    example Agent session (#1566); then the video band (#1568) and the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
    their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side.
-   Every link is a 44px target with the focus ring. */
+   Every link is a 44px target with the focus ring.
+   The bar's first row starts at the window's top (Sign in and Sign up under 640px, the full-height module links from
+   640px), so with the page unscrolled their boxes would start at y=0, where scroll padding can't help: room above the
+   bar for the ring's reach keeps the whole ring in the window (#1347). */
 .landing {
   max-width: 1480px;
   margin: 0 auto;
-  padding: 0 16px 32px;
+  padding: var(--ring-reach) 16px 32px;
 }
 
 .landing-bar {

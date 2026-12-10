@@ -7,7 +7,7 @@
 // next load, at the address the sign-in would come back to.
 import type { Page } from "@playwright/test";
 import { README_KEEPS_URL } from "../dashboard/src/install-cards.ts";
-import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectNoSidewaysScroll, expectRings, expectTargets, ringBox, ringGrow } from "./a11y.ts";
 import { expectSmallLabel, labelColours, tokenColour } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
 
@@ -1030,6 +1030,35 @@ test(
         reached.push(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""));
       }
       expect(reached, `at ${width}px`).toEqual(order);
+    }
+  },
+);
+
+// #1347: the bar's first row starts at the window's top (from 640px the module links fill its height; under it Sign in
+// and Sign up head the bar's first row), so with the page unscrolled their boxes started at y=0, and scroll padding can't
+// bring a ring above y=0 into view. Each bar link's ring lies wholly in the window, in Tab's order at each width.
+test(
+  "unscrolled, at 390, 639, 1024 and 1600px, Tab to each bar link shows its whole focus ring inside the window",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    const narrow = ["Sign in", "Sign up", "Guard", "Patch", "Vouch"];
+    const wide = ["Guard", "Patch", "Vouch", "Sign in", "Sign up"];
+    for (const width of [390, 639, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      for (const name of width < 640 ? narrow : wide) {
+        await page.keyboard.press("Tab");
+        const link = page.getByRole("banner").getByRole("link", { name, exact: true });
+        await expect(link).toBeFocused();
+        const ring = await ringBox(link, await ringGrow(link));
+        const at = `${name}'s ring at ${width}px: ${JSON.stringify(ring)}`;
+        expect(await page.evaluate(() => window.scrollY), at).toBe(0);
+        expect(ring.top, at).toBeGreaterThanOrEqual(0);
+        expect(ring.left, at).toBeGreaterThanOrEqual(0);
+        expect(ring.right, at).toBeLessThanOrEqual(width);
+        expect(ring.bottom, at).toBeLessThanOrEqual(900);
+      }
     }
   },
 );
