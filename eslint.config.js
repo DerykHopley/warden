@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import noEvaluateAll from "./scripts/eslint/no-evaluate-all.mjs";
 
 const MODULE_IMPORT_MESSAGE =
   "shared code never imports a module (ADR 0005): wire Guard, Patch and Vouch in server/src/wiring.ts, which the start-up files (index.ts, seed.ts, scan-job.ts) import";
@@ -107,6 +108,12 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    // Playwright's evaluateAll and allTextContents crash Firefox under a region named by aria-labelledby (#1481).
+    files: ["e2e/**/*.ts"],
+    plugins: { warden: { rules: { "no-evaluate-all": noEvaluateAll } } },
+    rules: { "warden/no-evaluate-all": "error" },
   },
   {
     files: ["dashboard/**/*.{ts,tsx}"],
