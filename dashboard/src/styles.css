@@ -1100,6 +1100,20 @@ html {
   width: 100%;
 }
 
+/* The select's percentage width lets a narrow table squeeze it under its own words (a 390px column beside the wide Ask
+   Warden panel, #1594). So the label holds the shown option's words again, unseen and with no height, with the
+   select's padding and border beside them and 16px for its arrow: the cell is never narrower than the select needs to
+   show them whole, up to the label's 16rem. The 4px gap above it is taken back. */
+.profile-picker::after {
+  content: attr(data-shown);
+  height: 0;
+  margin-top: -4px;
+  padding: 0 calc(12px + 1px + 16px) 0 calc(12px + 1px);
+  overflow: hidden;
+  visibility: hidden;
+  white-space: pre;
+}
+
 /* A row's message after a change it couldn't make: words in a quiet box, under the Role. An unbroken word (a long
    address) breaks anywhere, so it wraps inside the page column at any width, the 390px one beside a wide Ask Warden
    panel included (#1503). */

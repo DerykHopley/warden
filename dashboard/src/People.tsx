@@ -1164,11 +1164,14 @@ function InvitationForm(
   );
 }
 
+/** The words of the option that gives a person no Laptop profile. */
+const NO_PROFILE_WORDS = "No Laptop profile";
+
 /** "No Laptop profile" first, then each of the Team's profiles by name. */
 function ProfileOptions(props: { profiles: LaptopProfile[] }) {
   return (
     <>
-      <option value={NO_PROFILE}>No Laptop profile</option>
+      <option value={NO_PROFILE}>{NO_PROFILE_WORDS}</option>
       {props.profiles.map((profile) => (
         <option key={profile.id} value={profile.id}>
           {profile.name}
@@ -1418,7 +1421,15 @@ function PersonRow(props: {
             Team's only Admin's too, whose Role has no picker (#970). Its visible label starts its name, so a
             speech-input user's "click Laptop profile" reaches it (WCAG 2.5.3). */}
         {props.adminPage && props.profiles.length > 0 && (
-          <label className="profile-picker">
+          // `data-shown`: the shown option's words, which the label's unseen `::after` takes up, so a narrow table
+          // leaves the select room for them (#1594).
+          <label
+            className="profile-picker"
+            data-shown={
+              props.profiles.find((profile) => profile.id === shownProfile)?.name ??
+              NO_PROFILE_WORDS
+            }
+          >
             <span className="field-label">Laptop profile</span>
             <select
               className="role-picker"
