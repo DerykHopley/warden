@@ -1,12 +1,13 @@
 // Every Role's first day as one path (spec #1275, slice 5b, #1337): its numbered steps, each step's done-check read
 // from the start read, the current step, the step Me opens at, and the header pages the path has reached. How Me shows
-// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's; which pages an Admin's header
-// shows over the start read is here too (adminHeaderShows).
+// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's; which pages the header shows over
+// the start read is here too (adminHeaderShows, firstDayHeaderShows).
 import type { FirstDayStartBody, Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import {
   adminHeaderShows,
   firstDayPath,
+  firstDayHeaderShows,
   pageReached,
   stepsBeside,
   type FirstDayPath,
@@ -419,7 +420,8 @@ describe("pageReached", () => {
     ["a Member before a Scan", firstDayPath("member", NOTHING), true, ["/findings", "/me"]],
     ["a Lead before a Scan", firstDayPath("lead", NOTHING), true, ["/findings", "/me"]],
     ["an Admin whose path is done", firstDayPath("admin", ADMIN_DONE), true, EVERY_PAGE],
-    // #1533: a Lead whose Team has a Scan but who hasn't opened Findings is still at step 1.
+    // #1533: a Lead whose Team has a Scan but who hasn't opened Findings is still at step 1. Their header doesn't follow
+    // it: it shows every page once the Team has a Scan (firstDayHeaderShows, below).
     [
       "a Lead after a Scan, Findings not opened",
       firstDayPath("lead", start({ scanRun: true })),
@@ -482,6 +484,29 @@ describe("adminHeaderShows", () => {
     ],
   ])("%s", (_who, read, shown) => {
     expect(PAGES.filter((page) => adminHeaderShows(page, read))).toEqual(shown);
+  });
+});
+
+// A Member's and a Lead's header trims on the Team's first Scan, not on their own step 1 (#1533 review): opening the
+// Findings moves their path on, but never adds a header page, so no one loses one they had before #1533.
+describe("firstDayHeaderShows for a Member and a Lead", () => {
+  const PAGES = ["/findings", "/overview", "/products", "/people", "/setup", "/me"];
+
+  it.each<[string, Role | null, FirstDayStartBody | null, string[]]>([
+    ["no Role yet", null, start({ scanRun: true }), ["/me"]],
+    ["the start isn't read yet", "member", null, ["/me"]],
+    ["a Member before a Scan", "member", NOTHING, ["/findings", "/me"]],
+    ["a Lead before a Scan", "lead", NOTHING, ["/findings", "/me"]],
+    ["a Lead whose Team has a Scan, Findings not opened", "lead", start({ scanRun: true }), PAGES],
+    [
+      "a Member whose Team has a Scan, Findings not opened",
+      "member",
+      start({ scanRun: true }),
+      PAGES,
+    ],
+    ["a Lead who opened the Findings", "lead", start({ scanRun: true, findingsSeen: true }), PAGES],
+  ])("%s", (_who, role, read, shown) => {
+    expect(PAGES.filter((page) => firstDayHeaderShows(page, role, read))).toEqual(shown);
   });
 });
 

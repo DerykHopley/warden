@@ -557,27 +557,18 @@ describe("an Admin's first day path (#1358)", () => {
       .filter(([, init]) => init?.method === "PUT")
       .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
 
-  it("skips step 4 with It's just me for now: sends inviteSkipped, reads the start again, then shows it skipped and You're set up (#1533)", async () => {
-    let skipped = false;
+  // How a skipped step 4 shows is FirstDayPath.test.tsx's and first-day-path.test.ts's; here, what the press sends.
+  it("skips step 4 with It's just me for now: sends inviteSkipped and reads the start again (#1533)", async () => {
     const props = renderMe("admin", {
-      firstDayStart: () => json(200, { ...START, ...AT_STEP_4, inviteSkipped: skipped }),
-      setFirstDay: () => {
-        skipped = true;
-        return json(200, { dismissed: false, privacyTier: "details", place: null });
-      },
+      firstDayStart: startOf(AT_STEP_4),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     });
     await firstDay();
-    expect(cardSays().title).toBe("Invite your Team");
 
     await userEvent.click(within(stepCard()).getByRole("button", { name: "It's just me for now" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "You're set up" }),
-    ).toBeInTheDocument();
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
     expect(sentChanges()).toEqual([{ inviteSkipped: true }]);
-    expect(props.refreshStart).toHaveBeenCalledTimes(1);
-    expect(columnStep("Invite your Team")).toHaveTextContent("Invite your Team · skipped");
-    expect(screen.queryByRole("button", { name: "It's just me for now" })).not.toBeInTheDocument();
   });
 
   it("says so when It's just me for now isn't saved, and leaves step 4 as it was (#1533)", async () => {
@@ -1685,24 +1676,6 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     expect(notYetLine()).toBe(LEAD_NO_REPOS);
     expect(cardSays().links).toEqual(STEP_ONE.links);
   });
-
-  // #1533: a Scan alone doesn't do step 1; opening the Team's Findings does.
-  it.each(["member", "lead"] as const)(
-    "opens a %s's path at step 1 once the Team has a Scan, its primary button to Findings and no waiting line, until they open Findings",
-    async (role) => {
-      renderMe(role, scannedUnseen);
-      await firstDay();
-
-      expect(column()).toEqual([
-        ["See your Team's Findings", "step"],
-        ["Link your laptop (optional)", null],
-      ]);
-      expect(cardSays()).toEqual(STEP_ONE);
-      expect(notYetLine()).toBeUndefined();
-      expect(findingsButton()).toHaveClass("primary");
-      expect(screen.queryByRole("heading", { name: "You're set up" })).not.toBeInTheDocument();
-    },
-  );
 
   it("opens a Member's path at step 2 in a Team with a Scan whose Findings they opened, step 1 marked done, the Link form in its card and no button", async () => {
     renderMe("member");

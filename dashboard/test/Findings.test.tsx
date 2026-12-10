@@ -1364,11 +1364,16 @@ describe("the first day's Findings seen (#1533)", () => {
     {
       reads = true,
       setFirstDay = () => json(200, { dismissed: false, privacyTier: "metadata" }),
-    }: { reads?: boolean; setFirstDay?: (body: unknown) => Response } = {},
+      findings = () => answer(),
+    }: {
+      reads?: boolean;
+      setFirstDay?: (body: unknown) => Response;
+      findings?: () => Response;
+    } = {},
   ) {
     window.history.replaceState(null, "", "/findings");
     serve({
-      findings: () => answer(),
+      findings,
       me: meIn(TEAM, "member"),
       setFirstDay: (body: unknown) => setFirstDay(body),
     });
@@ -1407,6 +1412,25 @@ describe("the first day's Findings seen (#1533)", () => {
   ] as const)("sends nothing %s", async (_, start, reads) => {
     const { props } = openWith(start, { reads });
     await screen.findByRole("table", { name: "All Findings" });
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+    expect(props.refreshStart).not.toHaveBeenCalled();
+  });
+
+  // Seen means the list answered: a read that fails or is refused showed no Findings, so it sends nothing.
+  it.each([
+    [
+      "fails (500)",
+      () => json(500, { error: "Internal Server Error" }),
+      "Warden's server isn't answering",
+    ],
+    [
+      "is refused (403)",
+      () => json(403, { error: "Choose a Team first" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+  ] as const)("sends nothing when the Findings read %s", async (_, findings, says) => {
+    const { props } = openWith({}, { findings });
+    expect(await screen.findByText(says)).toBeInTheDocument();
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
     expect(props.refreshStart).not.toHaveBeenCalled();
   });

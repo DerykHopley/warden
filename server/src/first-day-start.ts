@@ -1,8 +1,9 @@
-// Each check every Role's first day needs (#945, #1336): whether the Team has a Product, whether any module's Repo Scan
-// has run (`isRepoScan`, the Overview's rule too, #1324: a Spot run doesn't count, nor a Device report's Scan, one with
-// no queued row that covered Device Assets only), whether the Team has any Finding, whatever run brought it (a Team
-// whose only Findings came from the Agent hook's Spot runs has Findings to see, #951), whether it has a GitHub
-// installation, whether it has a Repo Asset, and whether a second person has ever joined it. Every page load reads it,
+// Each check every Role's first day needs (#945, #1336): the Team's own, and two of the signed-in person's (#1533,
+// below). The Team's: whether it has a Product, whether any module's Repo Scan has run (`isRepoScan`, the Overview's
+// rule too, #1324: a Spot run doesn't count, nor a Device report's Scan, one with no queued row that covered Device
+// Assets only), whether the Team has any Finding, whatever run brought it (a Team whose only Findings came from the
+// Agent hook's Spot runs has Findings to see, #951), whether it has a GitHub installation, whether it has a Repo Asset,
+// and whether a second person has ever joined it. Every page load reads it,
 // so it's `exists` checks in one transaction, in place of the whole Overview, and it never asks Clerk: `invited` doesn't
 // count a pending Invitation, or a person Clerk has who hasn't opened Warden yet (decided on #1336).
 //

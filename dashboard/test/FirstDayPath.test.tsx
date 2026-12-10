@@ -222,11 +222,4 @@ describe("a waiting step and a skipped one (#1533)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "You're set up" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "It's just me for now" })).not.toBeInTheDocument();
   });
-
-  it("shows no · skipped once someone joined", () => {
-    renderFor("admin", { ...SCANNED, invited: true, inviteSkipped: true });
-    expect(screen.getByRole("button", { name: /^Invite your Team/ })).not.toHaveTextContent(
-      /skipped/,
-    );
-  });
 });

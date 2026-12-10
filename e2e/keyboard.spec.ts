@@ -3,7 +3,6 @@
 // visible ring; and touch targets are at least 44 by 44px at phone width. On the Products page (in Cedar), the same for
 // its Repo URL links, and for an Admin's Add, Edit and Product form.
 import type { Locator, Page } from "@playwright/test";
-import type { FirstDayStartBody } from "@warden/contracts";
 import { expectRings, expectTargets } from "./a11y.ts";
 import { ask, panelBodyOverflows } from "./ask-warden-chat.ts";
 import { cedarCveFinding, openCveCard } from "./cedar-cve.ts";
@@ -291,16 +290,6 @@ test(
   SIGNS_IN_ITSELF,
   async ({ page, signIn }) => {
     await ensureProduct(CEDAR, CHAT_ASSISTANT);
-    // Her first day shows: the header has every page once she's opened Cedar's Findings (#1533), answered here.
-    await page.route("**/api/me/first-day/start", async (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
-      const body = (await response.json()) as FirstDayStartBody;
-      await route.fulfill({
-        response,
-        json: { ...body, findingsSeen: true } satisfies FirstDayStartBody,
-      });
-    });
     await signIn(KATHERINE, CEDAR);
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto("/products");

@@ -182,6 +182,26 @@ export function adminHeaderShows(page: string, start: FirstDayStartBody | null):
   return pageReached(page, start === null ? null : firstDayPath("admin", start), true);
 }
 
+/**
+ * Whether the header shows `page` while the person's first day shows, over the start read (null until it answers):
+ * an Admin's by `adminHeaderShows`; a Member's and a Lead's, Findings and Me until the Team's first Scan, then every
+ * page (#1379), as #1376's established rule would never trim a Team that always has a second person. Their path's step
+ * 1 waits on them opening the Findings (#1533), but the header still trims on the Team's Scan alone, so no one loses a
+ * page they had (#1533 review). With no Role yet, Me only.
+ */
+export function firstDayHeaderShows(
+  page: string,
+  role: Role | null,
+  start: FirstDayStartBody | null,
+): boolean {
+  if (role === null) return page === ME_PAGE;
+  if (role === "member" || role === "lead") {
+    if (page === ME_PAGE) return true;
+    return start !== null && (start.scanRun || page === FINDINGS);
+  }
+  return adminHeaderShows(page, start);
+}
+
 /** The steps before and after `id`, or null at either end. Looking at a step changes nothing on the path. */
 export function stepsBeside(
   path: FirstDayPath,

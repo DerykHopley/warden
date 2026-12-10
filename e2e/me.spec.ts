@@ -436,10 +436,10 @@ test("a Lead in a Team with a Scan lands on Me at step 1 of her path, opens the 
   await expect(step("See your Team's Findings")).toHaveAttribute("aria-current", "step");
   await expect(card).toHaveAccessibleName("See your Team's Findings");
   await expect(card.getByText(/^Step 1 of 2/)).toHaveText("Step 1 of 2");
-  // Step 1 isn't done until she opens the Findings, so she isn't set up yet, and her header shows the pages her path
-  // has reached (#1379).
+  // Step 1 isn't done until she opens the Findings, so she isn't set up yet. Fir has a Scan, so her header shows every
+  // page all the same (#1379, #1533 review).
   await expect(setUp).toHaveCount(0);
-  await expect(headerLinks(page)).toHaveText(["Findings", "Me"]);
+  await expect(headerLinks(page)).toHaveText(EVERY_PAGE);
 
   const means = card.locator("details.path-means");
   await expect(means).not.toHaveAttribute("open", "");
@@ -455,7 +455,7 @@ test("a Lead in a Team with a Scan lands on Me at step 1 of her path, opens the 
     await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, width);
   }
 
-  // #1533: opening the Findings marks step 1 seen; her path is done, and her header shows every page.
+  // #1533: opening the Findings marks step 1 seen, and her path is done.
   const seen = page.waitForResponse(
     (res) =>
       res.request().method() === "PUT" && new URL(res.url()).pathname === "/api/me/first-day",

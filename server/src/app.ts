@@ -402,12 +402,12 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const userId = c.get("session").userId;
     // Read before the write, so a failed read leaves nothing stored behind its 500.
     const privacyTier = await deps.privacyTierOf(team);
-    const scanRun = findingsSeen ? (await deps.firstDayStartOf(team, userId)).scanRun : false;
+    // The members module sets `findingsSeen` only if the Team has had a Repo Scan, checked in the same write.
     const result = await deps.members.changeFirstDay({
       team,
       userId,
       ...(dismissed === undefined ? {} : { dismissed }),
-      ...(scanRun ? { findingsSeen } : {}),
+      ...(findingsSeen ? { findingsSeen } : {}),
       ...(inviteSkipped ? { inviteSkipped } : {}),
     });
     // The leave step dropped them while their session token still holds the Team.

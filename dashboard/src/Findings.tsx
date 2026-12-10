@@ -92,8 +92,9 @@ const MODULE_CHOICES: Choice<FindingsView["module"]>[] = [
 /**
  * Tells the server the person saw the Team's Findings (#1533), so a Member's and a Lead's first-day step 1 is done by
  * opening this page, not by the Team's Scan: while their first day shows, once the Team has had a Scan and they haven't
- * yet, once per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one,
- * the shell reads the start again, so the header and the path move on.
+ * yet, once the Findings read has answered with the list (`listed`: a failed or refused read showed them nothing), once
+ * per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one, the shell
+ * reads the start again, so the path moves on.
  */
 function useFindingsSeen({
   getToken,
@@ -101,10 +102,16 @@ function useFindingsSeen({
   refreshStart,
   firstDayStart,
   readsFirstDayStart,
-}: Pick<PageProps, "getToken" | "me" | "refreshStart" | "firstDayStart" | "readsFirstDayStart">) {
+  listed,
+}: Pick<PageProps, "getToken" | "me" | "refreshStart" | "firstDayStart" | "readsFirstDayStart"> & {
+  listed: boolean;
+}) {
   const sentFor = useRef<string | null | undefined>(undefined);
   const sends =
-    readsFirstDayStart !== false && firstDayStart?.scanRun === true && !firstDayStart.findingsSeen;
+    listed &&
+    readsFirstDayStart !== false &&
+    firstDayStart?.scanRun === true &&
+    !firstDayStart.findingsSeen;
   useEffect(() => {
     if (!sends || sentFor.current === me.team) return;
     sentFor.current = me.team;
@@ -125,7 +132,6 @@ export function FindingsPage({
   firstDayStart,
   readsFirstDayStart,
 }: PageProps) {
-  useFindingsSeen({ getToken, me, refreshStart, firstDayStart, readsFirstDayStart });
   // An answer about a Team the person just switched away from is asked again, then counts as not answering.
   const listFindings = useCallback(
     (signal: AbortSignal) =>
@@ -140,6 +146,14 @@ export function FindingsPage({
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
   const findings =
     list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
+  useFindingsSeen({
+    getToken,
+    me,
+    refreshStart,
+    firstDayStart,
+    readsFirstDayStart,
+    listed: findings !== null,
+  });
   // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
   // lands above Start here and the table once they're on screen, moving them under a click or a Tab. It's optional: the
   // page waits for it at most READ_WAIT_MS after the list answers, then shows without it (#1293). An answer after that
