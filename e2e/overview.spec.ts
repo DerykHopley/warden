@@ -78,15 +78,25 @@ test("at 390px, Ada's Overview puts the audit heading above the journey's, withi
   const journeyBox = (await journeyHeading.boundingBox())!;
   expect(auditBox.y + auditBox.height).toBeLessThanOrEqual(journeyBox.y);
   expect(auditBox.y).toBeLessThan(844);
-  await expectNoSidewaysScroll(page);
 });
 
-/** The journey strip's items and their bars as the page draws them: background, outline, and each bar's colours. */
+/** Each journey item's top, rounded to whole pixels. */
+const itemTops = (page: Page) =>
+  page
+    .locator(".journey-item")
+    .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+
+/**
+ * The journey strip's items as the page draws them: background, outline, each bar's colours, and the text colours of
+ * the Level's word, its state and its notes (each colour the notes use once, so a note in any other colour shows).
+ */
 const stripLook = (page: Page) =>
   page.locator(".journey-item").evaluateAll((items) =>
     items.map((item) => {
       const style = getComputedStyle(item);
       const bar = item.querySelector(".journey-bar")!;
+      const colour = (element: Element) => getComputedStyle(element).color;
+      const notes = [...item.querySelectorAll(".journey-note")];
       return {
         state: item.getAttribute("data-state"),
         background: style.backgroundColor,
@@ -95,13 +105,16 @@ const stripLook = (page: Page) =>
         barHeight: bar.getBoundingClientRect().height,
         track: getComputedStyle(bar).backgroundColor,
         fill: getComputedStyle(bar.firstElementChild!).backgroundColor,
+        level: colour(item.querySelector(".journey-level")!),
+        stateWord: colour(item.querySelector(".journey-state")!),
+        notes: [...new Set(notes.map(colour))],
       };
     }),
   );
 
 // #1540: the journey is a quiet strip, not dark cards: every item on --surface in both schemes, the current Level
-// outlined in 1px --focus-line, the bars a --line track with a bronze fill; and short, at most 160px, where its items
-// sit side by side.
+// outlined in 1px --focus-line, the bars a --line track with a bronze fill, the Level's word in --fg and its state and
+// notes in --muted; and short, at most 160px, where its items sit side by side.
 test("Ada's journey strip is on --surface in light and dark, the current Level outlined, and at most 160px tall at 1024 and 1600px", async ({
   page,
   signIn,
@@ -115,7 +128,7 @@ test("Ada's journey strip is on --surface in light and dark, the current Level o
     await page.emulateMedia({ colorScheme: scheme });
     const token = Object.fromEntries(
       await Promise.all(
-        ["--surface", "--panel", "--line", "--focus-line", "--gold"].map(
+        ["--surface", "--panel", "--line", "--focus-line", "--gold", "--fg", "--muted"].map(
           async (name) => [name, await tokenColour(page, name)] as const,
         ),
       ),
@@ -123,6 +136,7 @@ test("Ada's journey strip is on --surface in light and dark, the current Level o
     expect(token["--surface"], "the two surfaces differ, so the check tells them apart").not.toBe(
       token["--panel"],
     );
+    expect(token["--fg"], "the two text colours differ too").not.toBe(token["--muted"]);
     const items = await stripLook(page);
     expect(items.map((item) => item.state)).toEqual(["current", "not-started", "not-started"]);
     for (const item of items) {
@@ -137,19 +151,54 @@ test("Ada's journey strip is on --surface in light and dark, the current Level o
         barHeight: 6,
         track: token["--line"],
         fill: token["--gold"],
+        level: token["--fg"],
+        stateWord: token["--muted"],
+        notes: [token["--muted"]],
       });
     }
   }
 
+  // Side by side at 1024px; layout.spec.ts's Overview case reads them at 1600px.
+  expect(new Set(await itemTops(page)).size, "the items side by side at 1024px").toBe(1);
   for (const width of [1024, 1600]) {
     await page.setViewportSize({ width, height: 900 });
     const strip = (await page.getByRole("list", { name: "The journey" }).boundingBox())!;
     expect(strip.height, `the strip's height at ${width}px`).toBeLessThanOrEqual(160);
-    const tops = await page
-      .locator(".journey-item")
-      .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
-    expect(new Set(tops).size, `the items side by side at ${width}px`).toBe(1);
   }
+});
+
+// #1540: the Level's word and its state share a line. The narrowest items are in a 640px column, where they first sit
+// side by side: Ask Warden pinned at its narrowest leaves one at 1208px or so, and "Audit-ready" with "Not started" is
+// the longest pair.
+test("in a 640px column, each journey item's state stays on the line of its Level's word (#1540)", async ({
+  page,
+  signIn,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "pinned", width: 320 })),
+  );
+  await signIn(ADA);
+  await page.setViewportSize({ width: 1240, height: 900 });
+  await page.goto("/overview");
+  await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
+  await expect(page.locator(".journey-item")).toHaveCount(3);
+  const column = () => page.locator("main.page").evaluate((main) => main.clientWidth);
+  await page.setViewportSize({ width: 1240 - ((await column()) - 640), height: 900 });
+  expect(await column()).toBe(640);
+  expect(new Set(await itemTops(page)).size, "the items side by side").toBe(1);
+
+  const heads = await page.locator(".journey-head").evaluateAll((all) =>
+    all.map((head) => {
+      const level = head.querySelector(".journey-level")!.getBoundingClientRect();
+      const state = head.querySelector(".journey-state")!.getBoundingClientRect();
+      return { pair: head.textContent, sameLine: state.top < level.bottom };
+    }),
+  );
+  expect(heads).toEqual([
+    { pair: "Quick Current", sameLine: true },
+    { pair: "Standard Not started", sameLine: true },
+    { pair: "Audit-ready Not started", sameLine: true },
+  ]);
 });
 
 const ISA_REFS = ["1.3.3", "1.3.4", "4.1.3", "5.2.4"];

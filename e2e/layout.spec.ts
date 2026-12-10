@@ -313,9 +313,9 @@ const journeyBoxes = (page: Page) =>
     }),
   );
 
-// The Overview: closed, and pinned where pinning is offered (from 1100px). The journey strip's items stack under a 640px
-// column and sit three in a row from it. Overview has no 1100px rule, so one width per mode (#1412): 390px, and 1600px, where
-// the content's 1480px limit is reached and the panel can be pinned.
+// The Overview: closed, and pinned where pinning is offered (from 1100px). The journey strip's items stack under a
+// 640px column and sit three in a row from it. Overview has no 1100px rule, so one width per mode (#1412): 390px, and
+// 1600px, where the content's 1480px limit is reached and the panel can be pinned.
 const OVERVIEW_PANEL: Record<(typeof WIDTHS)[number], ("closed" | "pinned")[]> = {
   390: ["closed"],
   1024: [],

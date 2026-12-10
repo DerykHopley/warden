@@ -71,7 +71,7 @@ const cardOf = (word: string) => {
   const card = within(journey())
     .getAllByRole("listitem")
     .find((li) => within(li).queryByText(word, { selector: ".journey-level" }) !== null);
-  if (card === undefined) throw new Error(`no journey card for ${word}`);
+  if (card === undefined) throw new Error(`no ${word} on the journey strip`);
   return within(card);
 };
 
@@ -118,7 +118,7 @@ describe("the journey", () => {
 });
 
 describe("the page", () => {
-  describe("opened at #audit, the first day's Vouch step (#945)", () => {
+  describe("opened at an anchor: #audit, the first day's Vouch step (#945), or #journey (#1540)", () => {
     // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
     const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
     beforeEach(() => {
@@ -130,7 +130,7 @@ describe("the page", () => {
       window.history.replaceState(null, "", "/overview");
     });
 
-    it("brings the audit heading into view once the Overview answers", async () => {
+    it("opened at #audit, brings the audit heading into view once the Overview answers", async () => {
       const read = deferred<Response>();
       open({}, { overview: () => read.promise });
       window.history.replaceState(null, "", "/overview#audit");

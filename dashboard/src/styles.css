@@ -2858,7 +2858,7 @@ html {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 10px 14px;
+  padding: 10px 12px;
   background: var(--surface);
   overflow-wrap: anywhere;
 }
@@ -2902,12 +2902,14 @@ html {
   box-shadow: none;
 }
 
-/* The Level's word, then its state in words on the same line. */
+/* The Level's word, then its state in words on the same line. The item's 12px sides and this 6px gap leave the longest
+   pair, "Audit-ready" and "Not started", room on one line in the narrowest items, a 640px column's; it wraps only
+   where text is larger than that. */
 .journey-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 8px;
+  gap: 0 6px;
 }
 
 .journey-level {

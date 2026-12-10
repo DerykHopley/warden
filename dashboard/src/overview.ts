@@ -60,7 +60,7 @@ export function useOverview(getToken: GetToken, team: string | null, onSessionEn
   return useWardenCall<OverviewResult>(ask, onSessionEnded);
 }
 
-/** A journey card's state, always said in words too: the Team's Level is current, one before it done. */
+/** A journey item's state, always said in words too: the Team's Level is current, one before it done. */
 export type JourneyState = "done" | "current" | "not-started";
 
 export const JOURNEY_STATE_WORDS: Record<JourneyState, string> = {
@@ -83,7 +83,7 @@ const counted = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 /**
- * The Audit-ready card's note: how many judged Controls have a review, counted as the Level counts them, with those
+ * The Audit-ready item's note: how many judged Controls have a review, counted as the Level counts them, with those
  * changed since review named, as the answer line counts them waiting; none to review when the Catalogues on judge no
  * Control, as the answer line says; or, with no Catalogue on, the step that starts it.
  */
@@ -102,11 +102,11 @@ function controlsReviewedNote(audit: AuditAnswer): string {
 /** Quick's next step while the Team has no Scan, whether Quick is current or passed without one. */
 const NO_SCAN_YET = { progress: 0, notes: ["Next: the first Scan"] };
 
-/** What the Standard card reads: the hook's and the Judge's counts, over the days the server counted them. */
+/** What the Standard item reads: the hook's and the Judge's counts, over the days the server counted them. */
 export type StandardCounts = Pick<OverviewBody, "agent_sessions" | "period_days">;
 
 /**
- * The Standard card's bar, whether its rule holds, and its note. Its two parts are the hook sending in the period and
+ * The Standard item's bar, whether its rule holds, and its note. Its two parts are the hook sending in the period and
  * the Judge having judged a session in it, so the bar is half per part. The note is the first step missing, the hook
  * before the Judge, or once both hold, the sessions judged, with those that need human review named.
  */
@@ -126,7 +126,7 @@ function standardCard({ agent_sessions: sessions, period_days: days }: StandardC
 }
 
 /**
- * The three journey cards, Quick, Standard, Audit-ready, for a Team at `level`: a Level after it not started (an
+ * The three journey items, Quick, Standard, Audit-ready, for a Team at `level`: a Level after it not started (an
  * empty bar); a Level before it done (a full bar) only when its own rule holds, as the Level can pass it without:
  * Audit-ready is reached on reviews alone. Quick's one part in the foundation is a Scan, so while current its bar
  * and next step follow `lastScanAt`, and before the Level it is done only with a Scan, otherwise not started with the
