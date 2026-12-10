@@ -1333,6 +1333,17 @@ html {
   padding-inline: 0;
 }
 
+/* With classic scroll bars (a Windows or Linux desktop's), the landing, several screens tall, always scrolls, and Sign
+   in mostly doesn't: Sign in had the scroll bar's room more, and its bar, centred from 1480px, sat half a scroll bar
+   right of the landing's (#1653). Sign in always shows its scroll bar, so its bar sits where the landing's does: a
+   classic one takes the same room as the landing's, and an overlay one (a phone's, a Mac's by default) or a hidden one
+   takes none on either page. Not `scrollbar-gutter: stable`, which keeps a classic bar's room even where scroll bars
+   are hidden (headless Chromium's), so Sign in would shift there instead. Sign in only: on the landing it would
+   shrink `vw`, which sizes its headline, and the signed-in app keeps the width it has. */
+html:has(.signed-out-frame) {
+  overflow-y: scroll;
+}
+
 /* The bar's mark is the way back to `/` (#1339): the mark's own look, a target with the focus ring, underlined on hover
    as the email form's h1 is. The bar is the landing bar's row its mark sits in, over the bar's bottom line, and the
    mark fills it, so the shield stays put going from the landing to Sign in (#1643): under 640px the landing's bar is
