@@ -1072,15 +1072,23 @@ html {
   accent-color: var(--accent);
 }
 
+/* The Role picker's side padding and border width. The Laptop profile label holds them too, as its unseen `::after`
+   (below) sizes its cell by them and isn't inside the select, so the two can't drift apart (#1594). */
+.role-picker,
+.profile-picker {
+  --picker-pad: 12px;
+  --picker-border: 1px;
+}
+
 /* The Role picker: a select dressed as a secondary Button; its states are the Button's, above. */
 .role-picker {
   min-width: 44px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 var(--picker-pad);
   font: inherit;
   color: var(--fg);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: var(--picker-border) solid var(--line);
   border-radius: var(--radius);
   cursor: pointer;
 }
@@ -1108,7 +1116,8 @@ html {
   content: attr(data-shown);
   height: 0;
   margin-top: -4px;
-  padding: 0 calc(12px + 1px + 16px) 0 calc(12px + 1px);
+  padding: 0 calc(var(--picker-pad) + var(--picker-border) + 16px) 0
+    calc(var(--picker-pad) + var(--picker-border));
   overflow: hidden;
   visibility: hidden;
   white-space: pre;
