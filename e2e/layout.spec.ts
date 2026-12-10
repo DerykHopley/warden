@@ -36,6 +36,7 @@ import {
   type Person,
   type Team,
 } from "./session.ts";
+import { tokenColour, tokenColours, tokenFont } from "./token.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 /**
@@ -227,19 +228,11 @@ for (const [width, scheme] of FINDINGS_RUNS) {
     ).toBeVisible();
     await expectNoSidewaysScroll(page);
     // The page follows the colour scheme: the body wears that scheme's --bg.
-    const colours = await page.evaluate(() => {
-      const probe = document.createElement("div");
-      probe.style.background = "var(--bg)";
-      document.body.append(probe);
-      const bg = getComputedStyle(probe).backgroundColor;
-      probe.remove();
-      return {
-        bg,
-        body: getComputedStyle(document.body).backgroundColor,
-        dark: matchMedia("(prefers-color-scheme: dark)").matches,
-      };
-    });
-    expect(colours.body).toBe(colours.bg);
+    const colours = await page.evaluate(() => ({
+      body: getComputedStyle(document.body).backgroundColor,
+      dark: matchMedia("(prefers-color-scheme: dark)").matches,
+    }));
+    expect(colours.body).toBe(await tokenColour(page, "--bg"));
     expect(colours.dark).toBe(scheme === "dark");
   });
 }
@@ -1141,26 +1134,6 @@ test("at 1024px, a Start here card, the Ask Warden button and the floating panel
   expect(header.size).toBeCloseTo(11.52, 1);
 });
 
-/** Each token's value as the page computes it: a colour token as `rgb(…)`, a font token as its family list. */
-const tokens = (page: Page, colours: string[], fonts: string[]) =>
-  page.evaluate(
-    ({ colours, fonts }) => {
-      const read = (name: string, property: "color" | "fontFamily") => {
-        const probe = document.createElement("span");
-        probe.style[property] = `var(${name})`;
-        document.body.append(probe);
-        const value = getComputedStyle(probe)[property];
-        probe.remove();
-        return [name, value] as const;
-      };
-      return Object.fromEntries([
-        ...colours.map((name) => read(name, "color")),
-        ...fonts.map((name) => read(name, "fontFamily")),
-      ]);
-    },
-    { colours, fonts },
-  );
-
 /** A card's own surface: its background, its top border's width and colour, its shadow and its corner. */
 const cardSurface = (card: Locator) =>
   card.evaluate((element) => {
@@ -1221,11 +1194,15 @@ for (const scheme of ["light", "dark"] as const) {
     page,
   }) => {
     await openAt(page, 1024, scheme);
-    const token = await tokens(
-      page,
-      ["--panel", "--panel-fg", "--panel-muted", "--panel-line", "--focus-line", "--gold"],
-      ["--font-head"],
-    );
+    const token = await tokenColours(page, [
+      "--panel",
+      "--panel-fg",
+      "--panel-muted",
+      "--panel-line",
+      "--focus-line",
+      "--gold",
+    ]);
+    const headFont = await tokenFont(page, "--font-head");
     const panelCard = {
       background: token["--panel"],
       borderWidth: "1px",
@@ -1266,7 +1243,7 @@ for (const scheme of ["light", "dark"] as const) {
       return { size: parseFloat(style.fontSize), family: style.fontFamily };
     });
     expect(rank.size).toBeGreaterThanOrEqual(32);
-    expect(rank.family).toBe(token["--font-head"]);
+    expect(rank.family).toBe(headFont);
 
     // Hovered, a card stays on the panel and its border lightens; its title isn't underlined.
     const second = cards.nth(1);
