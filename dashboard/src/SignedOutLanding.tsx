@@ -67,6 +67,40 @@ export const LANDING_VIDEO = {
 export const SIGN_IN_CHOICE = "/?sign-in=choose";
 
 /**
+ * What Warden catches, between the totals and the modules (#1528): the owner's approved words of 2026-12-10, each an
+ * example of a real Rule, trimmed to what Warden backs today (the ticket's decided comment): secrets by pattern, not
+ * passwords; `.env` reads; a Patch Finding names the fixing version, as Patch opens no Fix PR; Vouch judges the VDA ISA
+ * Controls its Rules cover. Each item is its bold lead, then the rest of its line. README.md's "What Warden catches"
+ * carries the same list.
+ */
+const CATCHES = [
+  {
+    lead: "An AI agent allowed to skip its safety checks",
+    rest: ", so it can run any command on a developer's laptop without asking.",
+  },
+  {
+    lead: "An API key or access token committed to your code",
+    rest: ", where anyone who can read the code can copy it.",
+  },
+  {
+    lead: "An AI agent that can read your .env files of secrets",
+    rest: ", and could send them anywhere.",
+  },
+  {
+    lead: "An AI agent that sent a secret off the machine, or ran a script downloaded from the internet",
+    rest: ", spotted in its session afterwards.",
+  },
+  {
+    lead: "A Dependency with a known security hole",
+    rest: ", flagged first when attackers are already using it, with the version that fixes it when one is known.",
+  },
+  {
+    lead: "Gaps before a TISAX audit",
+    rest: ": of the VDA ISA Controls Warden's checks cover, which you can already prove and which still need work.",
+  },
+] as const;
+
+/**
  * Each module's section under the totals, with the owner's approved copy (#1304, 2026-12-08), word for word, bar the
  * headings: each is the module's name and its tag, from its id (`moduleWithTag`, #1527). The nav links to each by its
  * id, with the name alone (`MODULE_WORDS`), as the bar has no room for the tags.
@@ -277,6 +311,17 @@ export function SignedOutLanding() {
             ))}
           </dl>
           <p className="landing-totals-line">{LANDING_TOTALS.line}</p>
+        </section>
+        <section className="landing-catches" aria-labelledby="landing-catches-heading">
+          <h2 id="landing-catches-heading">What Warden catches</h2>
+          <ul>
+            {CATCHES.map(({ lead, rest }) => (
+              <li key={lead}>
+                <strong>{lead}</strong>
+                {rest}
+              </li>
+            ))}
+          </ul>
         </section>
         {MODULES.map(({ id, summary, bullets }) => (
           <section key={id} id={id} className="landing-module" aria-labelledby={`${id}-heading`}>

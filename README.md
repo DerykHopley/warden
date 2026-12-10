@@ -27,6 +27,20 @@ used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 | `server` | the Hono app, run as TypeScript directly by Node 24 (no build step) |
 | `dashboard` | the React app, built with Vite |
 
+## What Warden catches
+
+- **An AI agent allowed to skip its safety checks**, so it can run any command on a developer's laptop without asking.
+- **An API key or access token committed to your code**, where anyone who can read the code can copy it.
+- **An AI agent that can read your .env files of secrets**, and could send them anywhere.
+- **An AI agent that sent a secret off the machine, or ran a script downloaded from the internet**, spotted in its
+  session afterwards.
+- **A Dependency with a known security hole**, flagged first when attackers are already using it, with the version
+  that fixes it when one is known.
+- **Gaps before a TISAX audit**: of the VDA ISA Controls Warden's checks cover, which you can already prove and which
+  still need work.
+
+Each line is one example of a Rule Warden checks today; [What Warden checks](docs/rules.md) lists every Rule.
+
 ## What Warden reads and keeps
 
 In plain words, for anyone deciding whether to trust Warden with their code.
