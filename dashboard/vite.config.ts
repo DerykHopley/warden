@@ -6,6 +6,10 @@ import { defineConfig } from "vitest/config";
 /** The browser tests' stand-in for @clerk/react: only the `e2e` mode builds it in. */
 const clerkStandIn = fileURLToPath(new URL("./e2e/clerk-stand-in.tsx", import.meta.url));
 
+/** The app's one page, and the preview card's (#1566), which only the `e2e` build adds. */
+const indexPage = fileURLToPath(new URL("./index.html", import.meta.url));
+const previewCardPage = fileURLToPath(new URL("./preview-card.html", import.meta.url));
+
 export default defineConfig(({ mode }) => {
   // Clerk's publishable key is public by design and goes into the built page. A build without it would load a
   // dashboard that can't sign anyone in, so it stops here instead. Tests stub Clerk and need no key; so does the
@@ -21,8 +25,14 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     resolve: standIn ? { alias: [{ find: /^@clerk\/react$/, replacement: clerkStandIn }] } : {},
-    // The stand-in's Clerk script, which it loads before it counts Clerk as loaded (#1520): in the `e2e` build alone.
-    ...(standIn ? { publicDir: "e2e/public" } : {}),
+    // The stand-in's Clerk script, which it loads before it counts Clerk as loaded (#1520), and the preview card's page
+    // (#1566), which e2e/preview-card.spec.ts checks and screenshots: in the `e2e` build alone.
+    ...(standIn
+      ? {
+          publicDir: "e2e/public",
+          build: { rolldownOptions: { input: [indexPage, previewCardPage] } },
+        }
+      : {}),
     server: {
       // In development Vite serves the dashboard and hands /api to the server.
       proxy: { "/api": `http://127.0.0.1:${process.env.PORT ?? "8080"}` },

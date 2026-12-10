@@ -131,6 +131,15 @@ const PANEL_TOOL_ICONS = {
 /** A panel tool icon's name. */
 export type PanelToolIconName = keyof typeof PANEL_TOOL_ICONS;
 
+/** The drawn tick before the landing's example Fix PR line (#1566), in its text's colour. */
+export function TickMark() {
+  return (
+    <StrokeIcon className="tick-mark">
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </StrokeIcon>
+  );
+}
+
 /** The icon a panel header's tool button shows in place of its name, which the button carries as its label. */
 export function PanelToolIcon({ name }: { name: PanelToolIconName }) {
   return <StrokeIcon className="panel-tool-icon">{PANEL_TOOL_ICONS[name]}</StrokeIcon>;

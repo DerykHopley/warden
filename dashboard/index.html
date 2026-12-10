@@ -5,6 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Warden</title>
+    <!-- The preview card a shared link shows (#1566): the landing's lede, and its 1200×630 image (public/, made by
+         e2e/preview-card.spec.ts). The server writes its own origin, as the request reached it, over @WARDEN_ORIGIN@
+         (server/src/page-origin.ts), so og:image and og:url are absolute with no host typed in here. -->
+    <meta
+      name="description"
+      content="Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and vulnerable Dependencies, then turns Findings into audit-ready evidence."
+    />
+    <meta property="og:title" content="Warden: Secure agents. Secure business." />
+    <meta
+      property="og:description"
+      content="Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and vulnerable Dependencies, then turns Findings into audit-ready evidence."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="@WARDEN_ORIGIN@/" />
+    <meta property="og:image" content="@WARDEN_ORIGIN@/preview-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="An example Agent session in Warden: the Judge flags a secret sent off the machine and a .env file read, and a Fix PR is opened."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- The page's --bg from src/styles.css, so a page load's first paint isn't white before the stylesheet applies
          (#1508). test/first-paint.test.ts keeps these in step with the tokens. -->
     <style>

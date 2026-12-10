@@ -17,7 +17,7 @@ import {
   type GuardLocalDownloadLimit,
 } from "./guard-local-download-routes.ts";
 import type { GuardLocalReleases } from "./guard-local-releases.ts";
-import { ownOrigin } from "./own-origin.ts";
+import { ownOrigin, PLAIN_ORIGIN } from "../../own-origin.ts";
 
 /** Where the image and a checkout keep the install script's template: `guard-local/install.sh` at the repo's root. */
 export const GUARD_LOCAL_INSTALL_TEMPLATE = fileURLToPath(
@@ -27,9 +27,6 @@ export const GUARD_LOCAL_INSTALL_TEMPLATE = fileURLToPath(
 /** The placeholders the template holds, each in its own single-quoted assignment, replaced in every answer. */
 const WARDEN_URL = "@WARDEN_URL@";
 const RELEASE_TAG = "@RELEASE_TAG@";
-
-/** A plain origin: a scheme, a host of letters, digits, dots and hyphens, and a port. Nothing a shell reads apart. */
-const PLAIN_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/;
 
 const NO_RELEASE = "No Guard Local release yet";
 const FAILED = "Guard Local's install script failed: GitHub didn't answer";

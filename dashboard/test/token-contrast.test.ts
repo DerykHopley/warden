@@ -21,6 +21,8 @@ const PAIRS: [string, string][] = [
   ...SEVERITIES.map((s): [string, string] => [`--sev-${s}`, `--tint-${s}`]),
   ["--panel-fg", "--panel"],
   ["--panel-muted", "--panel"],
+  // The landing session card's "Example" tag (#1566): the landing's tag look on the panel colours.
+  ["--panel-fg", "--panel-line"],
 ];
 
 /**
