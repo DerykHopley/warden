@@ -590,7 +590,7 @@ export function MePage({
   const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
   // A Member's or a Lead's laptop connected but not linked, from Your sessions' answer (#1535): their step 2's Connect
   // step says so too (#1551). An Admin's Connect step, under Your sessions, doesn't read it.
-  const [laptopConnected, setLaptopConnected] = useState(false);
+  const [connectedNotLinked, setConnectedNotLinked] = useState(false);
   useLandOnAnchor(
     shown !== null &&
       (!firstDayShown || pathStart !== null) &&
@@ -670,7 +670,7 @@ export function MePage({
                       team={me.team}
                       headingRef={connectRef}
                       inPath
-                      connected={laptopConnected}
+                      connectedNotLinked={connectedNotLinked}
                     />
                   )}
                 </>
@@ -724,7 +724,7 @@ export function MePage({
               admin={me.role === "admin"}
               hasOwnDevice={ownLaptop.hasDevice}
               onAnswered={onSessionsAnswered}
-              onConnectedNotLinked={setLaptopConnected}
+              onConnectedNotLinked={setConnectedNotLinked}
             />
           )}
           {(adminLinkStep || adminConnect !== null) && (
@@ -948,20 +948,20 @@ function ConnectStep({
   team,
   headingRef,
   inPath = false,
-  connected = false,
+  connectedNotLinked = false,
 }: {
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
   inPath?: boolean;
   /** A Device of the person's own with no link (#1551): the step opens by saying so, and keeps the commands. */
-  connected?: boolean;
+  connectedNotLinked?: boolean;
 }) {
   const ownId = useId();
   const headingId = inPath ? ownId : CONNECT_LAPTOP_ANCHOR;
   const Heading = inPath ? "h4" : "h3";
   return (
     <>
-      {connected && <p>{CONNECTED_NOT_LINKED_STEP}</p>}
+      {connectedNotLinked && <p>{CONNECTED_NOT_LINKED_STEP}</p>}
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
       <Heading id={headingId} ref={headingRef} tabIndex={-1}>
         Connect your laptop
@@ -1017,12 +1017,12 @@ const OUTCOME_WORDS: Record<SessionOutcome, string> = {
 };
 const NOT_JUDGED_YET = "Not judged yet";
 
-/** Your sessions' line for a person whose own laptop is connected, a Device of theirs, with no link (#1224, #1535). */
-const CONNECTED_NOT_LINKED =
-  "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.";
-/** The same line in a Member's or a Lead's step 2, without what it means for Your sessions (#1551). */
+/** A Member's or a Lead's step 2 line for a laptop of their own that's connected, with no link (#1551). */
 const CONNECTED_NOT_LINKED_STEP =
   "Your laptop is connected, but its user name isn't linked to you yet.";
+/** Your sessions' line for a person whose own laptop is connected, a Device of theirs, with no link (#1224, #1535):
+ * step 2's line, with what it means for Your sessions. */
+const CONNECTED_NOT_LINKED = `${CONNECTED_NOT_LINKED_STEP.slice(0, -1)}, so its sessions can't show here.`;
 
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
@@ -1096,7 +1096,7 @@ function YourSessions({
    * Called with whether the answer says the person has a Device of their own and no link, and again whenever that
    * changes: a Member's or a Lead's step 2 says so too (#1551). False until it answers, and when it's refused.
    */
-  onConnectedNotLinked: (connected: boolean) => void;
+  onConnectedNotLinked: (connectedNotLinked: boolean) => void;
 }) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
@@ -1107,6 +1107,7 @@ function YourSessions({
   useEffect(() => {
     if (answered) onAnswered();
   }, [answered, onAnswered]);
+  // The same test as `notLinkedWords`'s CONNECTED_NOT_LINKED branch below for a non-Admin: change them together.
   const connectedNotLinked = answer !== null && !answer.linked && answer.hasDevice;
   useEffect(() => {
     onConnectedNotLinked(connectedNotLinked);
