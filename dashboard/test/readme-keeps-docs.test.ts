@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { README_KEEPS_URL } from "../src/install-cards.ts";
+import { README_DOCS_URL, README_KEEPS_URL } from "../src/install-cards.ts";
 
 const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
 
@@ -24,6 +24,11 @@ const anchors = [...readme.matchAll(/^#{1,6} (.+)$/gm)].map(([, heading]) => anc
 describe("README_KEEPS_URL and README.md's What Warden reads and keeps", () => {
   it("names a fragment that is one of the README's headings", () => {
     expect(anchors).toContain(new URL(README_KEEPS_URL).hash.slice(1));
+  });
+
+  // The landing footer's Docs link (#1522) lands on the README's Docs section the same way.
+  it("names, in README_DOCS_URL, a fragment that is one of the README's headings", () => {
+    expect(anchors).toContain(new URL(README_DOCS_URL).hash.slice(1));
   });
 
   it("anchors a heading as GitHub does", () => {
