@@ -11,13 +11,14 @@ import {
   startsScans,
   type Asset,
   type Finding,
+  type FirstDayStartBody,
   type Level,
   type ListedRepoBody,
   type Product,
   type Role,
 } from "@warden/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { askAboutTeam } from "./api.ts";
+import { askAboutTeam, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { AssetRef } from "./AssetRef.tsx";
 import { useBoundedCall } from "./bounded-wait.ts";
@@ -53,7 +54,7 @@ import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { JOURNEY_ANCHOR } from "./overview.ts";
 import { findingsViewWords } from "./panel.ts";
 import { useClerkUsers } from "./person-name.ts";
-import { setFirstDayFact } from "./me.ts";
+import { fetchFirstDayStart, setFirstDayFact } from "./me.ts";
 import { askProducts, writeInTeam, type ProductsResult } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -90,12 +91,37 @@ const MODULE_CHOICES: Choice<FindingsView["module"]>[] = [
   ...Module.options.map((value) => ({ value, label: MODULE_WORDS[value] })),
 ];
 
+/** Whether a first-day start says to send `findingsSeen`: the Team has had a Scan, and the person hasn't seen it yet. */
+const findingsSeenDue = (start: FirstDayStartBody | null | undefined) =>
+  start?.scanRun === true && !start.findingsSeen;
+
+/**
+ * The person's own first-day start, read once per page load and Team while `reads` holds: for the Findings page while
+ * the shell reads none (the first day hidden, #1553). Null until it answers, and after a read that doesn't answer, or
+ * one about a Team the person has since switched away from.
+ */
+function useOwnFirstDayStart(getToken: GetToken, team: string | null, reads: boolean) {
+  const [own, setOwn] = useState<{ team: string | null; start: FirstDayStartBody } | null>(null);
+  const readFor = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!reads || readFor.current === team) return;
+    readFor.current = team;
+    void fetchFirstDayStart(getToken).then((answer) => {
+      if (answer.kind === "first-day-start") setOwn({ team, start: answer.body });
+    });
+  }, [reads, getToken, team]);
+  return own?.team === team ? own.start : null;
+}
+
 /**
  * Tells the server the person saw the Team's Findings (#1533), so a Member's and a Lead's first-day step 1 is done by
- * opening this page, not by the Team's Scan: while their first day shows, once the Team has had a Scan and they haven't
- * yet, once the Findings read has answered with the list (`listed`: a failed or refused read showed them nothing), once
- * per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one, the shell
- * reads the start again, so the path moves on.
+ * opening this page, not by the Team's Scan: once the Team has had a Scan and they haven't yet, once the Findings read
+ * has answered with the list (`listed`: a failed or refused read showed them nothing), once per page load and Team.
+ * While their first day shows, the shell's start says whether to; while it's hidden, the shell reads no start, so the
+ * page reads the person's own start itself once the list loads, and a visit with the path hidden still counts when
+ * they show it again (#1553). That one start read per Findings load while the path is hidden is the accepted cost; the
+ * send, and its Team check, go only when the start says one is due. A failed read or send changes nothing; the next
+ * page load sends again. After a saved one, the shell reads the start again, so the path moves on.
  */
 function useFindingsSeen({
   getToken,
@@ -108,11 +134,9 @@ function useFindingsSeen({
   listed: boolean;
 }) {
   const sentFor = useRef<string | null | undefined>(undefined);
-  const sends =
-    listed &&
-    readsFirstDayStart !== false &&
-    firstDayStart?.scanRun === true &&
-    !firstDayStart.findingsSeen;
+  const readsOwnStart = readsFirstDayStart === false;
+  const ownStart = useOwnFirstDayStart(getToken, me.team, readsOwnStart && listed);
+  const sends = listed && findingsSeenDue(readsOwnStart ? ownStart : firstDayStart);
   useEffect(() => {
     if (!sends || sentFor.current === me.team) return;
     sentFor.current = me.team;
