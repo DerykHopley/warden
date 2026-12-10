@@ -540,10 +540,11 @@ describe("ProductsPage's Product form", () => {
       refusesWith(400, "dependencies.0.version: a version has no spaces in it, such as 1.4.0"),
       "dependencies.0.version: a version has no spaces in it, such as 1.4.0",
     ],
+    // A name no listed Product has: a listed one's 409 shows under Name instead (#1542).
     [
       "a 409 shows the server's words",
-      refusesWith(409, 'Another Product in this Team is already called "Search"'),
-      'Another Product in this Team is already called "Search"',
+      refusesWith(409, 'Another Product in this Team is already called "Search engine"'),
+      'Another Product in this Team is already called "Search engine"',
     ],
     ["a 409 with no words says Warden refused it", refusesWith(409), "Warden refused this change."],
     // tryAgainIn's own tests hold its wording; this only shows the save limit's refusal reaches the form.
@@ -556,13 +557,13 @@ describe("ProductsPage's Product form", () => {
     await openEdit({ saveProduct: answer });
     const name = form().getByRole("textbox", { name: "Name" });
     await userEvent.clear(name);
-    await userEvent.type(name, "Search");
+    await userEvent.type(name, "Search engine");
     await userEvent.type(form().getByRole("textbox", { name: "Version, LiteLLM" }), "1 2");
     await userEvent.click(form().getByRole("button", { name: "Save" }));
 
     expect(await form().findByRole("alert")).toHaveTextContent(words);
     expect(form().getByRole("alert")).not.toHaveTextContent(/sign-in/);
-    expect(form().getByRole("textbox", { name: "Name" })).toHaveValue("Search");
+    expect(form().getByRole("textbox", { name: "Name" })).toHaveValue("Search engine");
     expect(form().getByRole("textbox", { name: "Version, LiteLLM" })).toHaveValue("1 2");
     expect(form().getByRole("textbox", { name: "Repo URL 2" })).toHaveValue(
       "https://github.com/acme/chat-infra",
@@ -1191,6 +1192,116 @@ describe("ProductsPage's Product form", () => {
 
     await form().findByRole("alert");
     expect(form().getByRole("button", { name: "Save" })).toHaveFocus();
+  });
+
+  // #1542: a 409 for a name another listed Product has, by the server's rule (trimmed, lower case), shows under Name,
+  // with a way to that Product; the refusal line above Save is for every other refusal.
+  describe("when the name is taken", () => {
+    const SHOP = {
+      id: "prod_shop",
+      name: "Shop",
+      repo_urls: ["https://github.com/acme/shop"],
+      dependencies: [
+        { framework: "ollama", version: "0.6.0", usage: "hosted", internet_facing: true },
+      ],
+    };
+    const TAKEN = 'Another Product in this Team is already called "Shop"';
+    const withShop = (routes: Routes = {}) => ({
+      products: () => productsAnswer([CHAT, SHOP]),
+      saveProduct: refusesWith(409, TAKEN),
+      ...routes,
+    });
+
+    /** Opens Add's form in a Team that has Shop, and saves the name `typed`, answered 409. */
+    async function saveTaken(typed: string, routes: Routes = {}) {
+      const props = await openAdd(withShop(routes));
+      await userEvent.type(form().getByRole("textbox", { name: "Name" }), typed);
+      await userEvent.click(form().getByRole("button", { name: "Save" }));
+      return props;
+    }
+
+    it("shows the sentence under Name, which it describes, with focus on Name and nothing in the refusal line", async () => {
+      await saveTaken(" shop ");
+
+      const sentence = await form().findByText("Another Product is already called Shop.");
+      const name = form().getByRole("textbox", { name: "Name" });
+      expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveAttribute("aria-describedby", sentence.id);
+      expect(name).toHaveAccessibleDescription("Another Product is already called Shop.");
+      expect(name).toHaveFocus();
+      expect(form().queryByRole("alert")).toBeNull();
+      expect(name).toHaveValue(" shop ");
+    });
+
+    it("Edit Shop drops the draft and opens Shop's Edit form with Shop's fields", async () => {
+      await saveTaken(" shop ");
+      await userEvent.click(await form().findByRole("button", { name: "Edit Shop" }));
+
+      expect(screen.queryByRole("form", { name: "Add a Product" })).toBeNull();
+      const edit = within(screen.getByRole("form", { name: "Edit Shop" }));
+      expect(edit.getByRole("textbox", { name: "Name" })).toHaveValue("Shop");
+      expect(edit.getByRole("textbox", { name: "Name" })).toHaveFocus();
+      expect(edit.getByRole("textbox", { name: "Name" })).not.toHaveAttribute("aria-invalid");
+      expect(edit.getByRole("textbox", { name: "Repo URL 1" })).toHaveValue(
+        "https://github.com/acme/shop",
+      );
+      expect(edit.getByRole("textbox", { name: "Version, Ollama" })).toHaveValue("0.6.0");
+      expect(edit.getByRole("combobox", { name: "Usage, Ollama" })).toHaveValue("hosted");
+      expect(edit.getByRole("checkbox", { name: "Internet-facing, Ollama" })).toBeChecked();
+      expect(edit.queryByText(/already called/)).toBeNull();
+    });
+
+    it("editing Shop and saving the name Shop again, answered 409, doesn't match Shop itself: the refusal line shows", async () => {
+      renderProducts("admin", withShop());
+      await screen.findByRole("heading", { level: 2, name: "Shop" });
+      await userEvent.click(product("Shop").getByRole("button", { name: "Edit Shop" }));
+      await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+      expect(await form().findByRole("alert")).toHaveTextContent(TAKEN);
+      expect(form().queryByText(/^Another Product is already called/)).toBeNull();
+      expect(form().getByRole("textbox", { name: "Name" })).not.toHaveAttribute("aria-invalid");
+      expect(form().queryByRole("button", { name: "Edit Shop" })).toBeNull();
+    });
+
+    it("a 409 with no listed match shows the refusal line and reads the list again", async () => {
+      const props = await saveTaken("Basket");
+      expect(await form().findByRole("alert")).toHaveTextContent(TAKEN);
+      expect(form().getByRole("textbox", { name: "Name" })).not.toHaveAttribute("aria-invalid");
+      await vi.waitFor(() => expect(listReads()).toHaveLength(2));
+      expect(props.refreshStart).not.toHaveBeenCalled();
+    });
+
+    it("typing in Name clears the sentence and aria-invalid", async () => {
+      await saveTaken("SHOP");
+      await form().findByText("Another Product is already called Shop.");
+      await userEvent.type(form().getByRole("textbox", { name: "Name" }), " 2");
+
+      expect(form().queryByText("Another Product is already called Shop.")).toBeNull();
+      expect(form().queryByRole("button", { name: "Edit Shop" })).toBeNull();
+      const name = form().getByRole("textbox", { name: "Name" });
+      expect(name).not.toHaveAttribute("aria-invalid");
+      expect(name).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("another field's change keeps the sentence", async () => {
+      await saveTaken("Shop");
+      await form().findByText("Another Product is already called Shop.");
+      await userEvent.click(form().getByRole("button", { name: "Add a Repo URL" }));
+
+      expect(form().getByText("Another Product is already called Shop.")).toBeInTheDocument();
+    });
+
+    it("a later refusal of the same name replaces the sentence with the refusal line", async () => {
+      const answers = [refusesWith(409, TAKEN), refusesWith(403, "Forbidden")];
+      await saveTaken("Shop", { saveProduct: () => answers.shift()!() });
+      await form().findByText("Another Product is already called Shop.");
+      await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+      expect(await form().findByRole("alert")).toHaveTextContent(
+        "Only a Lead or an Admin can change Products.",
+      );
+      expect(form().queryByText("Another Product is already called Shop.")).toBeNull();
+    });
   });
 
   it("with the frameworks failing, disables Add and Edit and offers Retry, which enables them once the frameworks answer", async () => {

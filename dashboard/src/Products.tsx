@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -22,6 +23,7 @@ import {
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { focusIsFree } from "./decision-form.tsx";
+import { FieldProblem, problemAttributes } from "./FieldProblem.tsx";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import {
@@ -96,7 +98,8 @@ type ProductDraft = {
 /**
  * The open form: the Team it was opened in, the Product it changes (null: a new one) and its name as Edit opened it
  * (the form's own name, kept if the list later loses the Product), the frameworks it was opened with (a later read of
- * the list may fail to name them), what's typed, and its refusal line.
+ * the list may fail to name them), what's typed, its refusal line, and the id and name of the listed Product a 409
+ * found with the name typed (`taken`), whose sentence shows under Name instead (#1542).
  */
 type OpenForm = {
   team: string | null;
@@ -105,7 +108,11 @@ type OpenForm = {
   frameworks: ReadonlyMap<string, string>;
   draft: ProductDraft;
   refusal: string | null;
+  taken: Pick<Product, "id" | "name"> | null;
 };
+
+/** A Product's name as the server compares names in a Team (`products_team_name_key`): trimmed, in lower case. */
+const nameKey = (name: string) => name.trim().toLowerCase();
 
 /** The open delete confirm: the Team it was opened in, the Product it deletes, and its refusal line. */
 type OpenConfirm = { team: string | null; id: string; refusal: string | null };
@@ -299,7 +306,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
     focusOn("form-name");
     const [id, name] = product === null ? [null, ""] : [product.id, product.name];
     setGone(false);
-    setOpen({ team, id, name, frameworks, draft, refusal: null });
+    setOpen({ team, id, name, frameworks, draft, refusal: null, taken: null });
   }
 
   function openConfirm(product: Product) {
@@ -401,7 +408,30 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
     setOpen(null);
   }
 
-  const refuse = (refusal: string) => setOpen((old) => (old === null ? old : { ...old, refusal }));
+  const refuse = (refusal: string) =>
+    setOpen((old) => (old === null ? old : { ...old, refusal, taken: null }));
+
+  /**
+   * A 409: when another listed Product has the name typed, by the server's rule, its sentence shows under Name, focus
+   * on Name. Otherwise (a list older than the server's, or a Team not opened) the refusal line shows the server's words,
+   * and the list is read again.
+   */
+  function refuseConflict(
+    result: Extract<SaveResult, { kind: "conflict" }>,
+    id: string | null,
+    draft: ProductDraft,
+  ) {
+    const match = view?.products.find(
+      (product) => product.id !== id && nameKey(product.name) === nameKey(draft.name),
+    );
+    if (match === undefined) {
+      list.refresh();
+      return showRefusal(result, refuse);
+    }
+    const taken = { id: match.id, name: match.name };
+    focusOn("form-name");
+    setOpen((old) => (old === null ? old : { ...old, refusal: null, taken }));
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -446,6 +476,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
         list.refresh();
         refreshStart?.();
         return;
+      case "conflict":
+        return refuseConflict(result, id, draft);
       default:
         return showRefusal(result, refuse);
     }
@@ -471,13 +503,30 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
     );
   }
 
-  const productForm = (current: OpenForm) => (
+  /**
+   * A listed Product's Edit, from its entry or from a taken name's "Edit <name>": drops any open form's draft and opens
+   * the Product's Edit form, with the Product as listed and the frameworks the list names.
+   */
+  function openEdit(id: string) {
+    const product = view?.products.find((listed) => listed.id === id);
+    if (product !== undefined && names !== null) openForm(product, names, draftOf(product));
+  }
+
+  const productForm = ({ taken, ...current }: OpenForm) => (
     <ProductForm
       label={current.id === null ? "Add a Product" : `Edit ${current.name}`}
       frameworks={current.frameworks}
       draft={current.draft}
-      onDraft={(draft) => setOpen((old) => (old === null ? old : { ...old, draft }))}
+      // The taken name's sentence clears once Name changes, as a field's sentence does.
+      onDraft={(draft) =>
+        setOpen((old) =>
+          old === null
+            ? old
+            : { ...old, draft, taken: draft.name === old.draft.name ? old.taken : null },
+        )
+      }
       refusal={current.refusal}
+      taken={taken === null ? null : { name: taken.name, onEdit: () => openEdit(taken.id) }}
       busy={saving}
       onSubmit={(event) => void save(event)}
       onCancel={cancel}
@@ -559,7 +608,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
                 changes={
                   changes
                     ? {
-                        onEdit: () => names !== null && openForm(product, names, draftOf(product)),
+                        onEdit: () => openEdit(product.id),
                         editDisabled: names === null || oneOpen,
                         onDelete: () => openConfirm(product),
                         deleteDisabled: oneOpen,
@@ -785,11 +834,16 @@ function ProductForm(props: {
   draft: ProductDraft;
   onDraft: (draft: ProductDraft) => void;
   refusal: string | null;
+  /** The listed Product a 409 found with the name typed: its sentence under Name, and its Edit. */
+  taken: { name: string; onEdit: () => void } | null;
   busy: boolean;
   onSubmit: (event: FormEvent) => void;
   onCancel: () => void;
 }) {
-  const { draft, frameworks, busy } = props;
+  const { draft, frameworks, busy, taken } = props;
+  const nameId = useId();
+  const nameProblem =
+    taken === null ? undefined : `Another Product is already called ${taken.name}.`;
   const set = (change: Partial<ProductDraft>) => props.onDraft({ ...draft, ...change });
   const setUrl = (key: number, url: string) =>
     set({ repoUrls: draft.repoUrls.map((row) => (row.key === key ? { key, url } : row)) });
@@ -850,17 +904,28 @@ function ProductForm(props: {
     >
       {/* While a save runs, every control waits, so nothing typed then is lost or sent half-way. */}
       <fieldset className="product-form-fields" disabled={busy}>
-        <label className="field">
-          <span className="field-label">Name</span>
+        {/* A label of its own, not round the field: the taken name's sentence and its Edit follow the field. */}
+        <div className="field">
+          <label className="field-label" htmlFor={nameId}>
+            Name
+          </label>
           <input
+            id={nameId}
             type="text"
             data-focus="form-name"
             required
             maxLength={PRODUCT_NAME_MAX}
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
+            {...problemAttributes(nameId, nameProblem)}
           />
-        </label>
+          <FieldProblem controlId={nameId} sentence={nameProblem} />
+          {taken !== null && (
+            <button type="button" className="text-button taken-edit" onClick={taken.onEdit}>
+              Edit {taken.name}
+            </button>
+          )}
+        </div>
         <fieldset className="field">
           <legend className="field-label">Repo URLs</legend>
           {draft.repoUrls.map((row, i) => (
