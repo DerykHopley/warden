@@ -1007,6 +1007,11 @@ html {
   margin: 0;
 }
 
+/* A taken name's "Edit <name>" (#1542), under its sentence: a text button as wide as its words, not the field's. */
+.taken-edit {
+  align-self: flex-start;
+}
+
 .dependency-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2768,8 +2773,10 @@ html {
   font-size: 0.875rem;
 }
 
-/* What's wrong with a field, under its control: set apart by weight, not colour, as a refused card's line is. */
-.laptop-profile-form .field-problem {
+/* What's wrong with a field, under its control: set apart by weight, not colour, as a refused card's line is. The
+   Product form's Name has one for a taken name (#1542). */
+.laptop-profile-form .field-problem,
+.product-form .field-problem {
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -4332,7 +4339,8 @@ button.path-step[aria-current="step"] {
   border-radius: var(--radius);
 }
 
-/* A quiet action that reads as a link: the first-day path's Previous, Next and show every page. */
+/* A quiet action that reads as a link: the first-day path's Previous, Next and show every page, and the Product form's
+   "Edit <name>" for a taken name. */
 button.text-button {
   padding: 0 8px;
   color: var(--accent);
