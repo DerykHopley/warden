@@ -1696,6 +1696,138 @@ html {
   }
 }
 
+/* The closing band (#1522, the owner's option B of 2026-12-10): the hero's main action again at the page's end, on the
+   dark panel's tokens and no other colour, centred, 48px under the last module. Its heading is the modules' 1.75rem,
+   2.25rem from 640px; its line in --panel-muted. Scan your repos is inverted for the panel (a --panel-fg fill, --panel
+   text), Sign in an outline in --panel-line; both are the landing's 45px buttons, wrapping on a phone. The focus ring
+   is --panel-fg here, as --accent is the panel's own dark in light. */
+.landing-band {
+  margin-top: 48px;
+  padding: 56px 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--panel-fg);
+  text-align: center;
+}
+
+.landing-band h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .landing-band h2 {
+    font-size: 2.25rem;
+  }
+}
+
+.landing-band-line {
+  max-width: 560px;
+  margin: 0 auto;
+  color: var(--panel-muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 28px 0 0;
+}
+
+.landing-band-scan {
+  background: var(--panel-fg);
+  border-color: var(--panel-fg);
+  color: var(--panel);
+}
+
+.landing-band-scan:hover {
+  background: color-mix(in srgb, var(--panel-fg) 85%, var(--panel));
+  border-color: color-mix(in srgb, var(--panel-fg) 85%, var(--panel));
+}
+
+.landing-band-sign-in {
+  background: transparent;
+  border-color: var(--panel-line);
+  color: var(--panel-fg);
+}
+
+.landing-band-sign-in:hover {
+  border-color: var(--panel-muted);
+}
+
+.landing-band a:focus-visible {
+  outline-color: var(--panel-fg);
+}
+
+/* The footer (#1522), under a --line rule: the shield and "Warden", "· in beta" in --muted, then the "About Warden"
+   nav, each link in --muted (hover --fg), 0.875rem, a 45px target (the fractional-y target, as the module links).
+   Under 960px the links wrap under the mark, their text in line with it (on a tablet the five don't fit beside it); from
+   960px they sit at the footer's end, the last one's text in line with the band's edge. */
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.landing-footer-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.landing-footer-beta {
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.landing-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  min-width: 0;
+  margin-left: -8px;
+}
+
+.landing-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.landing-footer nav a:hover {
+  color: var(--fg);
+}
+
+@media (min-width: 960px) {
+  .landing-footer nav {
+    flex: 1 1 0;
+    justify-content: flex-end;
+    margin: 0 -8px 0 0;
+  }
+}
+
 /* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
    each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
    A refused revoke's line sits under Revoke in the row message's quiet box. */

@@ -2,7 +2,13 @@
 // ticket's first comment). Not the signed-in person's landing page (`landingPage`, landing.ts), which `/` opens once
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
-import { README_KEEPS_URL } from "./install-cards.ts";
+import {
+  DATA_DOC_PAGE_URL,
+  NEW_ISSUE_URL,
+  README_DOCS_URL,
+  README_KEEPS_URL,
+  REPO_URL,
+} from "./install-cards.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
@@ -24,6 +30,10 @@ export const LANDING_TOTALS = {
 /** What Scan your repos lets Warden reach and keep, under it in the hero: the owner's words of 2026-12-10 (#1521). */
 const ACCESS_LINE =
   "Read-only access to the Repos you pick · keeps no copy of your code · Fix PRs only if you add a separate app.";
+
+/** The closing band's line under "Start with one Scan.": the owner's words of 2026-12-10 (#1522). */
+const BAND_LINE =
+  "Install Warden's read-only GitHub app, pick the Repos, and press Scan. Your Findings show up here.";
 
 /**
  * Sign in's address: the signed-out overview at `/`, its Discord button and email link. `sign-in` is one of the
@@ -69,6 +79,15 @@ const MODULES = [
       "Answers one question on the Overview: are we ready for the audit?",
     ],
   },
+] as const;
+
+/** The footer's nav, "About Warden" (#1522): what Warden reads and stores, its docs, its source, and a way to report a problem. */
+const ABOUT_LINKS = [
+  { name: "What Warden reads and keeps", href: README_KEEPS_URL },
+  { name: "What Warden stores", href: DATA_DOC_PAGE_URL },
+  { name: "Docs", href: README_DOCS_URL },
+  { name: "Source on GitHub", href: REPO_URL },
+  { name: "Report a problem", href: NEW_ISSUE_URL },
 ] as const;
 
 /**
@@ -250,7 +269,34 @@ export function SignedOutLanding() {
             </ul>
           </section>
         ))}
+        {/* The closing band (#1522, the owner's option B and words of 2026-12-10): the hero's main action again at the
+            page's end, which docs/design.md's one-main-action rule allows as the same action. */}
+        <section className="landing-band" aria-labelledby="landing-band-heading">
+          <h2 id="landing-band-heading">Start with one Scan.</h2>
+          <p className="landing-band-line">{BAND_LINE}</p>
+          <p className="landing-band-actions">
+            <a className="landing-button landing-band-scan" href={EMAIL_SIGN_IN}>
+              Scan your repos
+            </a>
+            <a className="landing-button landing-band-sign-in" href={SIGN_IN_CHOICE}>
+              Sign in
+            </a>
+          </p>
+        </section>
       </main>
+      <footer className="landing-footer">
+        <p className="landing-footer-mark">
+          <ShieldMark />
+          <span>Warden</span> <span className="landing-footer-beta">· in beta</span>
+        </p>
+        <nav aria-label="About Warden">
+          {ABOUT_LINKS.map(({ name, href }) => (
+            <a key={name} href={href}>
+              {name}
+            </a>
+          ))}
+        </nav>
+      </footer>
     </div>
   );
 }
