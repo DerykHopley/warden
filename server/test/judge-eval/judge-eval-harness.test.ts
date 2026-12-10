@@ -2,8 +2,7 @@
 // judged, saved as one line and scored. Every model here is a fake: the Team's own model is `fakeModelServer` on
 // 127.0.0.1, OpenRouter is `fakeOpenRouter` and Anthropic's API `fakePaid`, so no call leaves the machine and nothing
 // is paid for.
-import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
@@ -16,6 +15,7 @@ import { managedSettings } from "../../src/modules/guard/managed-settings.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { runCommand } from "../child-process.ts";
 import { poolAs } from "../databases.ts";
+import { tempFolder } from "../temp-folders.ts";
 import {
   closeFakeModelServers,
   completion,
@@ -255,7 +255,7 @@ afterAll(() => pool.end());
 afterEach(closeFakeModelServers);
 
 /** A new, empty results file's path. */
-const resultsPath = () => join(mkdtempSync(join(tmpdir(), "warden-eval-")), "results.jsonl");
+const resultsPath = () => join(tempFolder("warden-eval-"), "results.jsonl");
 
 /** The case a run is on, set as each case starts. */
 let current: EvalCase | undefined;
@@ -483,7 +483,7 @@ describe("runEval: which cases a run takes", () => {
 describe("runEval: what it checks before any model call", () => {
   it("stops at a results file in a folder that doesn't exist, naming WARDEN_EVAL_RESULTS and the path", async () => {
     const ollama = await fakeOllama();
-    const file = join(mkdtempSync(join(tmpdir(), "warden-eval-")), "missing", "results.jsonl");
+    const file = join(tempFolder("warden-eval-"), "missing", "results.jsonl");
 
     await expect(run(onOllama(ollama, file))).rejects.toThrow(
       `WARDEN_EVAL_RESULTS names ${file}, which can't be opened for appending`,

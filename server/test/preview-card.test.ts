@@ -2,12 +2,12 @@
 // tags, `og:image` and `og:url` made absolute from the origin the request reached, and the image is a 1200×630 PNG
 // served from that origin. The dashboard's real index.html and committed image, in a throwaway folder as a build has
 // them, so a tag dropped from the page fails here.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRONTEND_API_HOST, testApp, testKey } from "./helpers.ts";
+import { tempFolder } from "./temp-folders.ts";
 
 const DASHBOARD = fileURLToPath(new URL("../../dashboard/", import.meta.url));
 const ORIGIN = "https://preview.warden.test";
@@ -22,7 +22,7 @@ beforeAll(async () => {
 
 /** A built dashboard's folder: the real index.html and preview card, as `vite build` lays them out. */
 function builtDashboard(): string {
-  const dir = mkdtempSync(join(tmpdir(), "warden-dashboard-"));
+  const dir = tempFolder("warden-dashboard-");
   copyFileSync(join(DASHBOARD, "index.html"), join(dir, "index.html"));
   copyFileSync(join(DASHBOARD, "public", "preview-card.png"), join(dir, "preview-card.png"));
   return dir;

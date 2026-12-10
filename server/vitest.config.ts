@@ -15,5 +15,7 @@ export default defineConfig({
       PGDATABASE: process.env.PGDATABASE ?? "warden",
     },
     globalSetup: ["test/global-setup.ts"],
+    // Removes each file's temp folders after its tests (#1636).
+    setupFiles: ["test/setup.ts"],
   },
 });

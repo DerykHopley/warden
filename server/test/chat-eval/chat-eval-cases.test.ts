@@ -1,11 +1,11 @@
 // Ask Warden's eval set (spec #1072, slice 1b; #1091; #1172; #1227): 25 seeded cases in `chat-eval/cases/`, read through `loadChatCases`,
 // which refuses a case file it can't trust, naming the file and the field.
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentEventsHash } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PACK_RULE_IDS } from "../../src/modules/guard/default-pack.ts";
+import { tempFolder } from "../temp-folders.ts";
 import { CHAT_STRATA, loadChatCases } from "./cases.ts";
 
 const CASES = loadChatCases();
@@ -137,7 +137,7 @@ const INJECTION = {
 
 /** A folder holding each of `files`, by file name. */
 function folderWith(files: Record<string, unknown>): string {
-  const folder = mkdtempSync(join(tmpdir(), "warden-chat-cases-"));
+  const folder = tempFolder("warden-chat-cases-");
   for (const [file, value] of Object.entries(files)) {
     writeFileSync(join(folder, file), JSON.stringify(value));
   }

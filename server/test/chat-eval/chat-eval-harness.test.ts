@@ -2,8 +2,7 @@
 // snapshot: two demo Teams seeded, each case answered through ChatAnswers as the first, checked, graded and saved as
 // one line. Every model is a fake: a local model (answer and grader) is `fakeModelServer` on 127.0.0.1, and Anthropic,
 // OpenRouter and OpenRouter's models list are `fakePaid`, so no call leaves the machine and nothing is paid for.
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
@@ -15,6 +14,7 @@ import { demoFindingsIn } from "../../src/seed.ts";
 import { createWithTeam } from "../../src/with-team.ts";
 import { runCommand } from "../child-process.ts";
 import { poolAs } from "../databases.ts";
+import { tempFolder } from "../temp-folders.ts";
 import {
   closeFakeModelServers,
   completion,
@@ -95,7 +95,7 @@ afterAll(() => pool.end());
 afterEach(closeFakeModelServers);
 
 /** A new, empty results file's path. */
-const resultsPath = () => join(mkdtempSync(join(tmpdir(), "warden-chat-eval-")), "results.jsonl");
+const resultsPath = () => join(tempFolder("warden-chat-eval-"), "results.jsonl");
 
 /** The case a run is on, set as each case starts. */
 let current: ChatCase | undefined;

@@ -1,13 +1,14 @@
 // The Judge eval's regression check (spec #225, story 16; slice 10c): `findRegressions` over two saved results files,
 // and `eval:regressions`, which lists each case a rerun broke on each model, with the line that reruns them, from
 // hand-made files: no database and no model.
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { AGENT_READS_SECRETS, AGENT_SENDS_SECRETS } from "../../src/modules/guard/judge-rules.ts";
 import { runCommand } from "../child-process.ts";
+import { tempFolder } from "../temp-folders.ts";
 import {
   DEFAULT_LOCAL_URL,
   findRegressions,
@@ -332,7 +333,7 @@ describe("eval:regressions: the flips between two saved files", () => {
 /** A new folder pnpm is run from (INIT_CWD), with a `results/` folder in it holding `earlier.jsonl`, where case `b`
  * passed on the local model, and `later.jsonl`, where it fails. */
 function pnpmRoot(): { root: string; results: string } {
-  const root = mkdtempSync(join(tmpdir(), "warden-root-"));
+  const root = tempFolder("warden-root-");
   const results = join(root, "results");
   mkdirSync(results);
   resultsFile([passes("b")], join(results, "earlier.jsonl"));
@@ -369,7 +370,7 @@ describe("eval:regressions: the rerun line runs as printed", () => {
 
   it("names the folder's absolute path when the later file is given absolute, outside where pnpm runs", async () => {
     const { root } = pnpmRoot();
-    const elsewhere = mkdtempSync(join(tmpdir(), "warden-elsewhere-"));
+    const elsewhere = tempFolder("warden-elsewhere-");
     const later = resultsFile([fails("b")], join(elsewhere, "later.jsonl"));
 
     const line = await printedRerun([IN_RESULTS[0], later], { INIT_CWD: root });
