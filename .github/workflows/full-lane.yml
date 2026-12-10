@@ -77,3 +77,14 @@ jobs:
         # The real server on a throwaway database of the job's Postgres, serving the dashboard built in Vite's e2e mode,
         # where a stand-in replaces Clerk: no Clerk keys or network.
         run: pnpm --filter @warden/e2e exec playwright test --project=${{ matrix.browser }}
+      - name: Keep the failed tests' traces
+        # Playwright keeps a failed test's trace in e2e/test-results (its outputDir); without this the runner drops
+        # them, and a failure seen once can't be read later (#1600). The name differs from the fast lane's, as a
+        # release runs both lanes in one run.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: full-lane-test-results-${{ matrix.browser }}
+          path: e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7

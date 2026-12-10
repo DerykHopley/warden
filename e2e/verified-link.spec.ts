@@ -67,6 +67,10 @@ test("a typed link is unverified until a Guard Local login claims it and an Admi
     await signInOn(hers, baseURL!, LISE, LARCH);
     await hers.goto("/device");
     await hers.getByRole("textbox", { name: "Code from your laptop" }).fill(started.user_code);
+    // #1600: a WebKit run once sent an empty code; this says whether the fill never landed or was cleared after.
+    await expect(hers.getByRole("textbox", { name: "Code from your laptop" })).toHaveValue(
+      started.user_code,
+    );
     await hers.getByRole("button", { name: "Approve" }).click();
     await expect(hers.getByText(/^Approved\./)).toBeVisible();
   } finally {
