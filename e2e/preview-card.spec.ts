@@ -12,6 +12,9 @@ const IMAGE = fileURLToPath(new URL("../dashboard/public/preview-card.png", impo
 const WIDTH = 1200;
 const HEIGHT = 630;
 
+// The image is 1200×630 pixels in every browser project: WebKit's "Desktop Safari" device draws at 2× (#1596).
+test.use({ deviceScaleFactor: 1 });
+
 test(
   "the page's og:image loads from the browser tests' build as the 1200×630 PNG",
   SIGNS_IN_ITSELF,

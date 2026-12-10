@@ -158,7 +158,7 @@ describe("People's Devices (story 8, #896)", () => {
       renderPeople(role);
       const heading = await screen.findByRole("heading", { level: 2, name: "Devices" });
       const table = devicesTable();
-      const people = screen.getByRole("table", { name: "The Team's people" });
+      const people = screen.getByRole("table", { name: "In the Team" });
       expect(
         people.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
@@ -318,7 +318,7 @@ describe("People's Devices (story 8, #896)", () => {
 
   it("a Member's page shows no Devices section and never asks for the Devices", async () => {
     renderPeople("member");
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     await settle();
 
     expect(screen.queryByRole("heading", { name: "Devices" })).not.toBeInTheDocument();
@@ -327,7 +327,7 @@ describe("People's Devices (story 8, #896)", () => {
 
   it("a Team with no Devices shows no Devices section", async () => {
     renderPeople("admin", { devices: () => json(200, { devices: [] }) });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     await vi.waitFor(() => expect(deviceReads()).toHaveLength(1));
     await settle();
 
@@ -518,7 +518,7 @@ describe("People's Devices (story 8, #896)", () => {
     renderPeople("admin", { devices: () => answers.shift()!() });
 
     const failed = await screen.findByText("Couldn't load the Devices.");
-    const people = screen.getByRole("table", { name: "The Team's people" });
+    const people = screen.getByRole("table", { name: "In the Team" });
     expect(people.compareDocumentPosition(failed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("table", { name: "Devices" })).not.toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Retry loading the Devices" });
@@ -579,7 +579,7 @@ describe("People's Devices (story 8, #896)", () => {
       "Only a Lead or an Admin sees Devices.",
     );
     await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
-    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "In the Team" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Devices" })).not.toBeInTheDocument();
   });
 

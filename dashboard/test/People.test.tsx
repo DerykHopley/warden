@@ -72,6 +72,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+/** Picks `label` in a Role picker, and presses Change Role when the pick asks first: to or from Admin (#1537). */
+async function pickRole(select: HTMLElement, label: string) {
+  await userEvent.selectOptions(select, label);
+  const confirm = screen.queryByRole("group", { name: /^Make / });
+  if (confirm !== null) {
+    await userEvent.click(within(confirm).getByRole("button", { name: "Change Role" }));
+  }
+}
+
 const row = (name: string) => {
   const tr = screen.getByText(name).closest("tr");
   if (tr === null) throw new Error(`${name} isn't in a table row`);
@@ -110,6 +119,8 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     ...props,
     /** Renders the page again as `role`, as the app does once the header's Role changes. */
     showAs: (role: Role) => rerender(<PeoplePage {...props} me={{ ...me, role }} />),
+    /** Renders the page again in `team`, as the app does once the Team switcher changes it. */
+    showInTeam: (team: string) => rerender(<PeoplePage {...props} me={{ ...me, team }} />),
   };
 }
 
@@ -138,7 +149,7 @@ const ABOVE_TABLE = "refused-above-table";
  */
 async function expectTableKeptAfterFailedRefresh() {
   const failed = await screen.findByText(REFRESH_FAILED);
-  const table = screen.getByRole("table", { name: "The Team's people" });
+  const table = screen.getByRole("table", { name: "In the Team" });
   expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(table).getByText("grace@example.com")).toBeInTheDocument();
   const retry = screen.getByRole("button", { name: RETRY_PEOPLE });
@@ -196,7 +207,7 @@ describe("PeoplePage", () => {
       members: () =>
         json(200, { ...members(), notOpened: [{ userId: "user_4" }, { userId: "user_5" }] }),
     });
-    const table = await screen.findByRole("table", { name: "The Team's people" });
+    const table = await screen.findByRole("table", { name: "In the Team" });
 
     const notOpened = screen.getByRole("list", { name: "Hasn't opened Warden yet" });
     expect(
@@ -252,7 +263,7 @@ describe("PeoplePage", () => {
 
   it("shows no not-opened list when everyone in the Clerk Organization has opened Warden (#634)", async () => {
     renderPeople("admin", { members: () => json(200, { ...members(), notOpened: [] }) });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     expect(
       screen.queryByRole("list", { name: "Hasn't opened Warden yet" }),
     ).not.toBeInTheDocument();
@@ -319,7 +330,7 @@ describe("PeoplePage", () => {
       await screen.findByRole("table");
       expect(row("Ada Lovelace").queryByRole("combobox")).not.toBeInTheDocument();
 
-      await userEvent.selectOptions(row("grace@example.com").getByRole("combobox"), "Admin");
+      await pickRole(row("grace@example.com").getByRole("combobox"), "Admin");
 
       expect(await row("Ada Lovelace").findByRole("combobox")).toHaveValue("admin");
       expect(row("grace@example.com").getByRole("combobox")).toHaveValue("admin");
@@ -362,7 +373,7 @@ describe("PeoplePage", () => {
     const { select } = await openGracePicker({
       changeRole: failsWith(502, "Clerk didn't take the change; nothing changed"),
     });
-    await userEvent.selectOptions(select, "Admin");
+    await pickRole(select, "Admin");
 
     expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
       "Clerk couldn't be reached, so nothing changed. Try again.",
@@ -390,7 +401,7 @@ describe("PeoplePage", () => {
     ];
     const { select } = await openGracePicker({ changeRole: () => answers.shift()! });
 
-    await userEvent.selectOptions(select, "Admin");
+    await pickRole(select, "Admin");
     expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
       "A Team needs at least one Admin.",
     );
@@ -413,7 +424,7 @@ describe("PeoplePage", () => {
     });
     await screen.findByRole("table");
     const select = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
-    await userEvent.selectOptions(select, "Lead");
+    await pickRole(select, "Lead");
 
     await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
     expect(callsTo("/api/team/members")).toHaveLength(2);
@@ -423,6 +434,239 @@ describe("PeoplePage", () => {
     // Ada is now the only Admin: her Role shows as its word, the refusal still under it (#970).
     expect(row("Ada Lovelace").queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByRole("cell", { name: /^Admin/ })).toBeInTheDocument();
+  });
+
+  it.each<Role>(["member", "lead", "admin"])(
+    "on a %s's page, heads the table with the h2 'In the Team', which names it (#1537)",
+    async (role) => {
+      renderPeople(role);
+      const table = await screen.findByRole("table", { name: "In the Team" });
+
+      const heading = screen.getByRole("heading", { level: 2, name: "In the Team" });
+      expect(
+        heading.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(table).toHaveAttribute("aria-labelledby", heading.id);
+      expect(table).not.toHaveAttribute("aria-label");
+    },
+  );
+
+  it("puts the refused laptop links' and Laptop profiles' lines under the h2 'In the Team', above its table (#1537)", async () => {
+    renderPeople("admin", { pseudonymLinks: noAnswer, laptopProfiles: noAnswer });
+    const links = await screen.findByText("Couldn't load the laptop links.");
+    const profiles = await screen.findByText("Couldn't load the Laptop profiles.");
+
+    const heading = screen.getByRole("heading", { level: 2, name: "In the Team" });
+    const table = screen.getByRole("table", { name: "In the Team" });
+    for (const line of [links, profiles]) {
+      expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(line.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  describe("a Role change to or from Admin asks first (#1537)", () => {
+    const roleCalls = () => callsTo("/api/team/members/user_2/role");
+
+    /** Grace, a Lead (or `graceRole`), in an Admin's table; her picker, and the confirm once it opens. */
+    async function openLeadPicker(routes: Routes = {}, graceRole: Role = "lead") {
+      const opened = await openGracePicker({
+        members: () => json(200, members({ user_2: graceRole })),
+        changeRole: () => json(200, { userId: "user_2", role: "admin", joinedAt }),
+        ...routes,
+      });
+      return { ...opened, confirm: () => screen.queryByRole("group", { name: /^Make / }) };
+    }
+
+    it("picking Admin for a Lead asks 'Make <name> an Admin?' with Change Role and Cancel, and sends nothing until Change Role", async () => {
+      const { select, confirm } = await openLeadPicker();
+
+      await userEvent.selectOptions(select, "Admin");
+
+      const group = confirm();
+      expect(group).not.toBeNull();
+      expect(within(group!).getByText("Make grace@example.com an Admin?")).toBeInTheDocument();
+      // Under the picker, in Grace's row.
+      expect(row("grace@example.com").getByRole("group")).toBe(group);
+      expect(
+        select.compareDocumentPosition(group!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const changeRole = within(group!).getByRole("button", { name: "Change Role" });
+      const cancel = within(group!).getByRole("button", { name: "Cancel" });
+      expect(changeRole).toHaveClass("primary");
+      expect(cancel).toHaveClass("secondary");
+      expect(group).toHaveClass("delete-confirm");
+      // It opens on Cancel, the safe choice, as Delete's and the hook's confirms do.
+      expect(document.activeElement).toBe(cancel);
+      // The picker shows the pick while it asks.
+      expect(select).toHaveValue("admin");
+      expect(roleCalls()).toHaveLength(0);
+
+      await userEvent.click(changeRole);
+
+      await vi.waitFor(() => expect(roleCalls()).toHaveLength(1));
+      expect(JSON.parse(String(roleCalls()[0]?.[1]?.body))).toEqual({ role: "admin" });
+      expect(confirm()).toBeNull();
+      await vi.waitFor(() => expect(select).not.toHaveAttribute("aria-busy", "true"));
+      expect(select).toHaveValue("admin");
+      expect(roleCalls()).toHaveLength(1);
+    });
+
+    it("Change Role leaves focus on the picker, busy until the answer, then the row shows the refusal line as today", async () => {
+      const answer = deferred<Response>();
+      const { select, confirm } = await openLeadPicker({ changeRole: () => answer.promise });
+      await userEvent.selectOptions(select, "Admin");
+
+      await userEvent.click(within(confirm()!).getByRole("button", { name: "Change Role" }));
+
+      expect(document.activeElement).toBe(select);
+      expect(select).toHaveAttribute("aria-busy", "true");
+      expect(select).toHaveValue("admin");
+      answer.resolve(json(502, { error: "Clerk didn't take the change; nothing changed" }));
+      expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+        "Clerk couldn't be reached, so nothing changed. Try again.",
+      );
+      expect(select).toHaveValue("lead");
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        "Cancel",
+        () =>
+          userEvent.click(
+            within(screen.getByRole("group")).getByRole("button", { name: "Cancel" }),
+          ),
+      ],
+      ["Esc", () => userEvent.keyboard("{Escape}")],
+    ])(
+      "%s puts the picker back on Lead, sends nothing, and leaves focus on the picker",
+      async (_, dismiss) => {
+        const { select, confirm } = await openLeadPicker();
+        await userEvent.selectOptions(select, "Admin");
+        expect(confirm()).not.toBeNull();
+
+        await dismiss();
+
+        expect(confirm()).toBeNull();
+        expect(select).toHaveValue("lead");
+        expect(document.activeElement).toBe(select);
+        expect(roleCalls()).toHaveLength(0);
+      },
+    );
+
+    it("picking Lead for an Admin asks 'Make <name> a Lead?' first", async () => {
+      const { select, confirm } = await openLeadPicker(
+        { changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }) },
+        "admin",
+      );
+
+      await userEvent.selectOptions(select, "Lead");
+
+      expect(within(confirm()!).getByText("Make grace@example.com a Lead?")).toBeInTheDocument();
+      expect(roleCalls()).toHaveLength(0);
+      await userEvent.click(within(confirm()!).getByRole("button", { name: "Change Role" }));
+      await vi.waitFor(() => expect(roleCalls()).toHaveLength(1));
+      expect(JSON.parse(String(roleCalls()[0]?.[1]?.body))).toEqual({ role: "lead" });
+    });
+
+    it("picking Member for an Admin asks 'Make <name> a Member?' first", async () => {
+      const { select, confirm } = await openLeadPicker({}, "admin");
+
+      await userEvent.selectOptions(select, "Member");
+
+      expect(within(confirm()!).getByText("Make grace@example.com a Member?")).toBeInTheDocument();
+      expect(roleCalls()).toHaveLength(0);
+    });
+
+    it("picking Member for a Lead sends at once, with no confirm", async () => {
+      const { select, confirm } = await openLeadPicker({
+        changeRole: () => json(200, { userId: "user_2", role: "member", joinedAt }),
+      });
+
+      await userEvent.selectOptions(select, "Member");
+
+      expect(confirm()).toBeNull();
+      await vi.waitFor(() => expect(roleCalls()).toHaveLength(1));
+      expect(JSON.parse(String(roleCalls()[0]?.[1]?.body))).toEqual({ role: "member" });
+    });
+
+    it("a Role change of the person signed in closes the confirm, sending nothing", async () => {
+      const { props, select, confirm } = await openLeadPicker();
+      await userEvent.selectOptions(select, "Admin");
+      expect(confirm()).not.toBeNull();
+
+      act(() => props.showAs("lead"));
+      // A Lead's page has no pickers; back as Admin, the row asks nothing.
+      act(() => props.showAs("admin"));
+
+      expect(confirm()).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Role for grace@example.com" })).toHaveValue(
+        "lead",
+      );
+      expect(roleCalls()).toHaveLength(0);
+    });
+
+    it("names a person with no Clerk name by their user id, as code, as the table does", async () => {
+      const { confirm } = await openLeadPicker();
+      const userThree = screen.getByRole("combobox", { name: "Role for user_3" });
+
+      await userEvent.selectOptions(userThree, "Admin");
+
+      const group = confirm();
+      expect(group).toHaveAccessibleName("Make user_3 an Admin?");
+      expect(within(group!).getByText("user_3").tagName).toBe("CODE");
+    });
+
+    it("closed by the signed-in person's Role change, hands focus from Cancel to the row's Role word, not <body>", async () => {
+      const { props, select, confirm } = await openLeadPicker();
+      await userEvent.selectOptions(select, "Admin");
+      expect(document.activeElement).toBe(
+        within(confirm()!).getByRole("button", { name: "Cancel" }),
+      );
+
+      act(() => props.showAs("lead"));
+
+      expect(confirm()).toBeNull();
+      const roleWord = row("grace@example.com").getByText("Lead", { selector: ".role-word" });
+      expect(document.activeElement).toBe(roleWord);
+    });
+
+    it("closed by a fresh read that changes the person's Role, hands focus from Cancel to the picker, not <body>", async () => {
+      // user_3's refused change asks for the people again; that read lands while Grace's confirm is open.
+      const fresh = deferred<Response>();
+      let reads = 0;
+      const { select, confirm } = await openLeadPicker({
+        members: () => (reads++ === 0 ? json(200, members({ user_2: "lead" })) : fresh.promise),
+        changeRole: () =>
+          json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      });
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "Role for user_3" }),
+        "Lead",
+      );
+      await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
+      await userEvent.selectOptions(select, "Admin");
+      expect(document.activeElement).toBe(
+        within(confirm()!).getByRole("button", { name: "Cancel" }),
+      );
+
+      await act(async () => fresh.resolve(json(200, members({ user_2: "member" }))));
+
+      await vi.waitFor(() => expect(select).toHaveValue("member"));
+      expect(confirm()).toBeNull();
+      expect(document.activeElement).toBe(select);
+      expect(roleCalls()).toHaveLength(0);
+    });
+
+    it("a Team change closes the confirm, sending nothing", async () => {
+      const { props, select, confirm } = await openLeadPicker();
+      await userEvent.selectOptions(select, "Admin");
+      expect(confirm()).not.toBeNull();
+
+      act(() => props.showInTeam("org_b"));
+
+      expect(confirm()).toBeNull();
+      expect(roleCalls()).toHaveLength(0);
+    });
   });
 
   describe("focus when a row's Role picker goes (#993)", () => {
@@ -440,7 +684,8 @@ describe("PeoplePage", () => {
       await screen.findByRole("table");
       const select = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
       select.focus();
-      await userEvent.selectOptions(select, "Lead");
+      // Change Role hands focus back to the picker, busy while the change runs (#1537).
+      await pickRole(select, "Lead");
 
       await vi.waitFor(() => expect(select).not.toBeInTheDocument());
       const roleText = row("Ada Lovelace").getByText("Admin");
@@ -455,7 +700,7 @@ describe("PeoplePage", () => {
         changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
       });
       const adaPicker = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
-      await userEvent.selectOptions(select, "Lead");
+      await pickRole(select, "Lead");
 
       await vi.waitFor(() => expect(adaPicker).not.toBeInTheDocument());
       expect(document.activeElement).toBe(select);
@@ -571,7 +816,7 @@ describe("PeoplePage", () => {
     await userEvent.selectOptions(select, "Lead");
 
     const said = await screen.findByText("Choose a Team first, from the switcher above.");
-    const table = screen.getByRole("table", { name: "The Team's people" });
+    const table = screen.getByRole("table", { name: "In the Team" });
     expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(said.parentElement).toHaveClass(ABOVE_TABLE);
     expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
@@ -588,7 +833,7 @@ describe("PeoplePage", () => {
       members: () => answers.shift()!(),
       changeRole: () => changes.shift()!(),
     });
-    await userEvent.selectOptions(select, "Admin");
+    await pickRole(select, "Admin");
     await expectTableKeptAfterFailedRefresh();
 
     const user3 = screen.getByRole("combobox", { name: "Role for user_3" });
@@ -622,7 +867,7 @@ describe("PeoplePage", () => {
     });
     expect(screen.getByText("user_3")).toBeInTheDocument();
 
-    await userEvent.selectOptions(select, "Admin");
+    await pickRole(select, "Admin");
 
     await vi.waitFor(() => expect(screen.queryByText("user_3")).not.toBeInTheDocument());
     expect(callsTo("/api/team/members")).toHaveLength(2);
@@ -664,7 +909,7 @@ describe("PeoplePage", () => {
     act(() => screen.getByRole("button", { name: "Retry" }).focus());
     await userEvent.keyboard("{Enter}");
 
-    const table = await screen.findByRole("table", { name: "The Team's people" });
+    const table = await screen.findByRole("table", { name: "In the Team" });
     expect(table.contains(document.activeElement)).toBe(true);
   });
 
@@ -969,7 +1214,7 @@ describe("The invitation form", () => {
       members: () => answers.shift()!(),
       invite: ALREADY_MEMBER,
     });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     expect(
       screen.queryByRole("list", { name: "Hasn't opened Warden yet" }),
     ).not.toBeInTheDocument();
@@ -990,7 +1235,7 @@ describe("The invitation form", () => {
       members: () => answers.shift()!(),
       invite: ALREADY_MEMBER,
     });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     // Lin joins the Clerk Organization after the page read its names.
     clerk.memberships.push(aMembership("user_4", "Lin", "Chen", "lin@example.com"));
     await userEvent.type(email, EMAIL);
@@ -1007,7 +1252,7 @@ describe("The invitation form", () => {
       members: () => answers.shift()!(),
       invite: ALREADY_MEMBER,
     });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     await userEvent.type(email, EMAIL);
     await userEvent.click(send);
 
@@ -1024,7 +1269,7 @@ describe("The invitation form", () => {
     expect(retry).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(retry);
     expect(screen.queryByText("Loading the Team's people…")).not.toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "In the Team" })).toBeInTheDocument();
 
     third.resolve(json(200, { ...members(), notOpened: [{ userId: "user_4" }] }));
     const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
@@ -1036,7 +1281,7 @@ describe("The invitation form", () => {
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
     // grace@example.com is user_2's address in Clerk, and user_2 has a Role: no "once they open Warden".
     const { form, email, send } = await openInvitationForm({ invite: ALREADY_MEMBER });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     await userEvent.type(email, "Grace@Example.com");
     await userEvent.click(send);
 
@@ -1146,7 +1391,7 @@ describe("Invited, not joined yet (story 2)", () => {
 
     const heading = screen.getByRole("heading", HEADING);
     const form = screen.getByRole("form", { name: "Invite someone" });
-    const people = await screen.findByRole("table", { name: "The Team's people" });
+    const people = await screen.findByRole("table", { name: "In the Team" });
     expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(heading.compareDocumentPosition(people) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -1544,7 +1789,7 @@ describe("Laptop links (story 9)", () => {
     await userEvent.click(clearOf(GRACE));
 
     const failed = await screen.findByText("Couldn't load the laptop links.");
-    const table = screen.getByRole("table", { name: "The Team's people" });
+    const table = screen.getByRole("table", { name: "In the Team" });
     expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row(GRACE).getByRole("alert")).toHaveTextContent(
       "This person has no laptop link any more.",
@@ -1680,7 +1925,7 @@ describe("Laptop links (story 9)", () => {
     renderPeople("admin", { pseudonymLinks: () => answers.shift()!() });
 
     const failed = await screen.findByText("Couldn't load the laptop links.");
-    const table = screen.getByRole("table", { name: "The Team's people" });
+    const table = screen.getByRole("table", { name: "In the Team" });
     expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("combobox", { name: `Role for ${GRACE}` })).toBeInTheDocument();
 
@@ -1722,7 +1967,7 @@ describe("Laptop links (story 9)", () => {
       renderPeople("admin", { pseudonymLinks: refusal });
 
       const said = await screen.findByText(line);
-      const table = screen.getByRole("table", { name: "The Team's people" });
+      const table = screen.getByRole("table", { name: "In the Team" });
       expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(
         screen.queryAllByRole("button", { name: "Retry loading the laptop links" }),
@@ -1738,7 +1983,7 @@ describe("Laptop links (story 9)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin sees laptop links.");
     // The notice renders from the refused read; the Role is asked for in the effect after that render, so wait (#683).
     await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
-    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "In the Team" })).toBeInTheDocument();
   });
 });
 
@@ -2235,7 +2480,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     renderPeople("admin", { laptopProfiles: () => answers.shift()!() });
 
     const failed = await screen.findByText("Couldn't load the Laptop profiles.");
-    const table = screen.getByRole("table", { name: "The Team's people" });
+    const table = screen.getByRole("table", { name: "In the Team" });
     expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: /Laptop profile/ })).not.toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Retry loading the Laptop profiles" });
@@ -2247,7 +2492,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load the Laptop profiles.")).not.toBeInTheDocument();
     await vi.waitFor(() =>
-      expect(screen.getByRole("table", { name: "The Team's people" })).toHaveFocus(),
+      expect(screen.getByRole("table", { name: "In the Team" })).toHaveFocus(),
     );
   });
 
@@ -2260,7 +2505,7 @@ describe("Laptop profiles (story 2, #818)", () => {
       "Only an Admin sees Laptop profiles.",
     );
     await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
-    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "In the Team" })).toBeInTheDocument();
   });
 
   it("when the profiles read is refused with no_team, says to choose a Team above the table, and asks nothing about the Role", async () => {
@@ -2271,7 +2516,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     expect(await screen.findByText("Choose a Team first, from the switcher above.")).toBeVisible();
     expect(screen.queryByText("Only an Admin sees Laptop profiles.")).not.toBeInTheDocument();
     expect(props.refreshMe).not.toHaveBeenCalled();
-    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "In the Team" })).toBeInTheDocument();
   });
 
   it.each<[string, () => Response, RegExp]>([
@@ -2294,7 +2539,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     "when the laptop links read and the profiles read are both refused for %s, the line shows once",
     async (_, refusal, words) => {
       renderPeople("admin", { pseudonymLinks: refusal, laptopProfiles: refusal });
-      await screen.findByRole("table", { name: "The Team's people" });
+      await screen.findByRole("table", { name: "In the Team" });
       await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
       await vi.waitFor(() => expect(screen.getAllByText(words)).not.toHaveLength(0));
       await settle();
@@ -2497,7 +2742,7 @@ describe("People's writes confirm the Team first (#603)", () => {
         json(200, { links: [{ userId: "user_2", linkedAt, verified: false }], claims: [] }),
       clearPseudonymLink: () => noContent(),
     });
-    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("table", { name: "In the Team" });
     await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" });
     await screen.findByRole("button", { name: "Clear link for grace@example.com" });
     refusing = true;
@@ -2613,10 +2858,7 @@ describe("People in the app", () => {
     });
     expect(await header().findByText("Admin")).toBeInTheDocument();
 
-    await userEvent.selectOptions(
-      await screen.findByRole("combobox", { name: "Role for Ada Lovelace" }),
-      "Lead",
-    );
+    await pickRole(await screen.findByRole("combobox", { name: "Role for Ada Lovelace" }), "Lead");
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
     // The app's first ask, the Team checks before the people, invitations, laptop links, Laptop profiles and Devices

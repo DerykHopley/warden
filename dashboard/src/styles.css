@@ -712,8 +712,9 @@ html {
 
 /* Under a 640px column (a phone, or beside a wide Ask Warden panel: 390px at 1100px with it stored 680px wide, its
    shown width capped to keep that column, #1492, #1503) the `.people` tables fit the column: the Findings table's
-   narrow padding, any long word wraps, and the Role picker and the link buttons in a cell shrink to it rather than
-   pushing the table under the panel. */
+   narrow padding, and the Role picker and the link buttons in a cell shrink to it rather than pushing the table under
+   the panel. Only the first cell's long email or user id wraps anywhere (the rule above): a header, a Role word or a
+   button breaks between words only, never inside one (#1537). */
 @container app-column (max-width: 639px) {
   .people .joined {
     display: none;
@@ -722,7 +723,6 @@ html {
   .people th,
   .people td {
     padding: 12px 10px;
-    overflow-wrap: anywhere;
   }
 
   /* A percentage width, not only max-width: Chrome sizes a select's least width from its widest option otherwise. It
@@ -960,6 +960,16 @@ html {
 
 .delete-confirm .card-line {
   margin: 0;
+}
+
+/* A Role change to or from Admin asks first (#1537): the same confirm, under the Role picker in its cell. Its question
+   names the person, so a long email or user id wraps anywhere, as the first cell's does, rather than widening the cell. */
+.role-confirm {
+  margin: 8px 0 0;
+}
+
+.role-confirm .delete-question {
+  overflow-wrap: anywhere;
 }
 
 @container app-column (max-width: 639px) {
@@ -2230,6 +2240,7 @@ html {
 }
 
 .pending-invitations h2,
+.in-the-team,
 .not-opened h2,
 .devices h2 {
   margin: 0 0 12px;
