@@ -321,10 +321,26 @@ function chartColumns(left, count, least) {
   return [cw, num(left + cw * count)];
 }
 
+/** The least width, in px, of a chart `width` wide: BASE_W's smallest scale (BASE_MIN_PX), so no text is smaller. */
+const minPx = (width) => Math.round((width * BASE_MIN_PX) / BASE_W);
+
+/**
+ * Each run's first row in `rows` and its number of rows, in order: a run tried on more than one model is one run, its
+ * rows side by side.
+ */
+function runSpans(rows) {
+  const spans = [];
+  rows.forEach((row, k) => {
+    if (k > 0 && rows[k - 1].run === row.run) spans.at(-1).count += 1;
+    else spans.push({ start: k, count: 1 });
+  });
+  return spans;
+}
+
 /** A chart wider than BASE_W keeps the same smallest scale as one at BASE_W, scrolling in its box. */
 const svgOpen = (className, width, height, label) =>
   `<svg class="chart-svg ${className}" viewBox="0 0 ${width} ${num(height)}"` +
-  `${width > BASE_W ? ` style="min-width:${Math.round((width * BASE_MIN_PX) / BASE_W)}px"` : ""}` +
+  `${width > BASE_W ? ` style="min-width:${minPx(width)}px"` : ""}` +
   ` role="img" aria-label="${escapeHtml(label)}">`;
 
 /** Chart data's checker for `file`: `need(path, value, ok)` fails the build, naming the file and the field, unless ok. */
@@ -372,12 +388,43 @@ function judgeData(file, data) {
 }
 
 /**
- * The dot plot: each run and model's dev precision (a circle) and held-out precision (a diamond) on a 0.5 to 1.0 axis,
- * against the dashed precision target. A precision below 0.5 sits at the axis's left end; its hover gives the value.
+ * The dot plot's two layouts. Wide: each run's name beside its first model, the model without its provider path.
+ * Narrow, shown under 640px (#1434): each run's name on a line of its own above its models (`head` tall), the models
+ * by their last word, so the marks fit a 390px screen beside their labels rather than scroll out of sight.
  */
-function dotPlot({ precision_target: target, rows }) {
-  const [W, L, R, top, rh] = [860, 250, 40, 34, 30];
-  const H = top + rows.length * rh + 30;
+const DOTS = {
+  wide: {
+    svg: "dots",
+    W: 860,
+    L: 250,
+    R: 40,
+    rh: 30,
+    head: 0,
+    runClass: "lab",
+    name: (model) => model.split("/").at(-1),
+  },
+  narrow: {
+    svg: "dots-narrow",
+    W: 420,
+    L: 80,
+    R: 24,
+    rh: 28,
+    head: 24,
+    runClass: "lab dot-run",
+    name: modelWord,
+  },
+};
+
+/**
+ * The dot plot in `layout` (DOTS): each run and model's dev precision (a circle) and held-out precision (a diamond) on
+ * a 0.5 to 1.0 axis, against the dashed precision target. A precision below 0.5 sits at the axis's left end; its hover
+ * gives the value.
+ */
+function dotPlot({ precision_target: target, rows }, layout) {
+  const { svg, W, L, R, rh, head, runClass, name } = DOTS[layout];
+  const top = 34;
+  const starts = new Set(runSpans(rows).map(({ start }) => start));
+  const H = top + starts.size * head + rows.length * rh + 30;
   const x = (v) => num(L + ((Math.max(v, 0.5) - 0.5) / 0.5) * (W - L - R));
   const parts = [0.5, 0.6, 0.7, 0.8, 0.9, 1].map(
     (t) =>
@@ -389,16 +436,23 @@ function dotPlot({ precision_target: target, rows }) {
       `stroke="var(--fg)" stroke-dasharray="4 3"/>` +
       `<text class="lab" x="${num(x(target) + 6)}" y="${top - 14}">target ${target}</text>`,
   );
+  // The top of the next row: a run's name line, when the layout has one, then each of its models' rows.
+  let next = top;
   rows.forEach((row, i) => {
-    const y = top + i * rh + rh / 2;
-    const model = row.model.split("/").at(-1);
-    if (i === 0 || rows[i - 1].run !== row.run) {
-      const room = L - 24 - model.length * CHAR;
+    const model = name(row.model);
+    if (starts.has(i)) {
+      // On a line of its own, the run's name has the plot's width; beside its first model, what the model leaves.
+      const [y, room] = head
+        ? [next + 16, W - R]
+        : [next + rh / 2 + 4, L - 24 - model.length * CHAR];
       parts.push(
-        `<line x1="0" x2="${W - R}" y1="${y - rh / 2}" y2="${y - rh / 2}" stroke="var(--line)"/>` +
-          `<text class="lab" x="0" y="${y + 4}" font-weight="600">${escapeHtml(fit(row.run, room, "end"))}</text>`,
+        `<line x1="0" x2="${W - R}" y1="${next}" y2="${next}" stroke="var(--line)"/>` +
+          `<text class="${runClass}" x="0" y="${y}" font-weight="600">${escapeHtml(fit(row.run, room, "end"))}</text>`,
       );
+      next += head;
     }
+    const y = next + rh / 2;
+    next += rh;
     const [dev, held] = [row.dev.precision, row.held_out.precision];
     const hover = [
       `${row.run} · ${row.model}`,
@@ -427,7 +481,7 @@ function dotPlot({ precision_target: target, rows }) {
     );
   });
   const label = `Dev and held-out precision for each run and model, against the ${target} target`;
-  return `${svgOpen("dots", W, H, label)}${parts.join("\n")}</svg>`;
+  return `${svgOpen(svg, W, H, label)}${parts.join("\n")}</svg>`;
 }
 
 /**
@@ -441,13 +495,14 @@ function heatmap({ rules, rows }, metric) {
   const [cw, W] = chartColumns(L, rows.length, 72);
   const H = top + rules.length * rh + 4;
   const parts = [];
+  const spans = runSpans(rows);
   rows.forEach((row, k) => {
     parts.push(
       `<text x="${num(L + k * cw + cw / 2)}" y="${top - 8}" text-anchor="middle">${escapeHtml(modelWord(row.model))}</text>`,
     );
-    if (k > 0 && rows[k - 1].run === row.run) return;
-    const span = rows.slice(k).findIndex((other) => other.run !== row.run);
-    const width = (span < 0 ? rows.length - k : span) * cw;
+    const span = spans.find(({ start }) => start === k);
+    if (!span) return;
+    const width = span.count * cw;
     parts.push(
       `<text class="lab" x="${num(L + k * cw + 2)}" y="16" font-weight="600">${escapeHtml(fit(row.run, width - 4, "end"))}</text>` +
         `<line x1="${num(L + k * cw)}" x2="${num(L + k * cw)}" y1="4" y2="${H}" stroke="var(--line)"/>`,
@@ -463,7 +518,8 @@ function heatmap({ rules, rows }, metric) {
       const raw = metric === "precision" ? precision : recall;
       // Rounded as the label shows it, so a 0.996 is a 1 on --chip, never "1.00" on a shade.
       const v = raw === null ? null : Number(raw.toFixed(2));
-      // 0.5 and below is the deepest shade, 64%: the most --s1 under which --fg text keeps 4.5:1 in both themes.
+      // 0.5 and below is the deepest shade, 64%: --fg text on it keeps 4.5:1 in both themes. The build test computes
+      // each ratio from the tokens and prints it.
       const shade = v === null ? 0 : Math.min(64, Math.round(8 + (1 - v) * 2 * 56));
       const fill =
         v === null || v >= 1
@@ -494,7 +550,8 @@ function judgeCharts(html, source, file, raw) {
   const dots = `<div class="chart chart-dots">
 <p class="chart-caption">Dev and held-out precision per run and model, against the ${data.precision_target} target. Hover a row for its counts.</p>
 <p class="chart-legend"><span><i class="key key-dev"></i>dev precision</span><span><i class="key key-held"></i>held-out precision</span></p>
-<div class="chart-scroll">${dotPlot(data)}</div>
+<div class="chart-scroll chart-dots-wide">${dotPlot(data, "wide")}</div>
+<div class="chart-scroll chart-dots-narrow">${dotPlot(data, "narrow")}</div>
 </div>`;
   const rules = `<div class="chart chart-rules">
 <p class="chart-caption">Per-Rule precision or recall on every case (the all split), per run and model. Hover a cell for its counts.</p>
@@ -555,12 +612,19 @@ function caseGrid({ columns: runs, cases }) {
   const [L, top, rh] = [230, 50, 22];
   const [cw, W] = chartColumns(L, runs.length, 70);
   const H = top + drawn.length * rh + strata.length * 22 + 6;
-  const parts = runs.map(({ run, model }, k) => {
-    const cx = num(L + k * cw + cw / 2);
-    return (
+  const parts = runs.map(
+    ({ run, model }, k) =>
       `<g class="case-col"><title>${escapeHtml(`${run} · ${model}`)}</title>` +
-      `<text class="lab" x="${cx}" y="${top - 28}" text-anchor="middle">${escapeHtml(fit(run, cw - 4, "start"))}</text>` +
-      `<text x="${cx}" y="${top - 12}" text-anchor="middle">${escapeHtml(modelWord(model))}</text></g>`
+      `<text x="${num(L + k * cw + cw / 2)}" y="${top - 12}" text-anchor="middle">${escapeHtml(modelWord(model))}</text></g>`,
+  );
+  // A run tried on more than one model is one run: one label, centred over its columns, cut to their joint width, so
+  // two columns of one run never both read as the same cut name (#1434).
+  runSpans(runs).forEach(({ start: k, count }) => {
+    const { run } = runs[k];
+    parts.push(
+      `<g class="case-run"><title>${escapeHtml(run)}</title>` +
+        `<text class="lab" x="${num(L + (k + count / 2) * cw)}" y="${top - 28}" text-anchor="middle">` +
+        `${escapeHtml(fit(run, count * cw - 4, "start"))}</text></g>`,
     );
   });
   let y = top;
@@ -694,6 +758,15 @@ pre { background: var(--chip); padding: 1rem; overflow-x: auto; border-radius: v
 .chart-svg { display: block; width: 100%; min-width: 640px; height: auto; }
 .chart-svg text { fill: var(--muted); font-size: 14px; font-family: var(--font-body); }
 .chart-svg .lab { fill: var(--fg); }
+/* The dot plot under 640px (docs/design.md, Layout): its narrow layout, so its marks fit a phone's screen (issue 1434). A
+   run's name sits on the axis's grid lines, so a halo of the box's colour keeps it clear of them. */
+.chart-dots-narrow { display: none; }
+.chart-svg.dots-narrow { min-width: ${minPx(DOTS.narrow.W)}px; }
+.chart-svg .dot-run { stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
+@media (max-width: 639px) {
+  .chart-dots-wide { display: none; }
+  .chart-dots-narrow { display: block; }
+}
 /* The heatmap's Precision/Recall switch: two radio inputs and their labels, with no script. */
 .chart-switch { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
 .chart-switch + label {
