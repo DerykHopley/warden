@@ -5,6 +5,7 @@
 // records each `sso` call on `window.__WARDEN_E2E_SSO_CALLS__`; signing in is the stand-in's session set before the
 // next load, at the address the sign-in would come back to.
 import type { Page } from "@playwright/test";
+import { LEAN_DEGREES } from "../dashboard/src/card-lean.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
@@ -373,6 +374,147 @@ test(
     expect(await scrollBehavior()).toBe("auto");
   },
 );
+
+// #1510: from 1100px, with a mouse, the example Findings card leans a few degrees toward the pointer over the hero and
+// eases back to its resting tilt on leave. With reduced motion, under 1100px and with no hover, it stays still.
+const exampleCard = (page: Page) => page.getByRole("region", { name: "Example Findings" });
+const hero = (page: Page) => page.locator(".landing-hero");
+
+/**
+ * The card's computed transform; the resting tilt from 1100px (`perspective(1200px) rotateY(-10deg) rotateX(4deg)`) as
+ * this browser computes it, read off a probe; and the lean the page has set on the card (`--lean-x`, `--lean-y`, in
+ * degrees; empty at rest).
+ */
+const cardTilt = (page: Page) =>
+  exampleCard(page).evaluate((card: HTMLElement) => {
+    const probe = document.createElement("div");
+    probe.style.transform = "perspective(1200px) rotateY(-10deg) rotateX(4deg)";
+    document.body.append(probe);
+    const tilted = getComputedStyle(probe).transform;
+    probe.remove();
+    return {
+      transform: getComputedStyle(card).transform,
+      tilted,
+      leanX: card.style.getPropertyValue("--lean-x"),
+      leanY: card.style.getPropertyValue("--lean-y"),
+    };
+  });
+
+/** Two animation frames: long enough for a pointer move's lean to be set and its transition to start. */
+const twoFrames = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+/** Moves the mouse from the window's top left corner, outside the hero, to the card's top right, in steps. */
+async function mouseOverCard(page: Page) {
+  await page.mouse.move(2, 2);
+  const box = (await exampleCard(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.1, { steps: 8 });
+}
+
+test(
+  "from 1100px with a mouse, the example Findings card leans toward the pointer over the hero, a few degrees at most, and eases back on leave",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    // At 1100px itself, where the card sits nearest the window's right edge.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+    const resting = await cardTilt(page);
+    expect(resting.transform).toBe(resting.tilted);
+
+    // Over the card's top right: its face turns right and up, toward the pointer.
+    await mouseOverCard(page);
+    await expect.poll(async () => (await cardTilt(page)).transform).not.toBe(resting.tilted);
+    const toward = await cardTilt(page);
+    expect(parseFloat(toward.leanY), JSON.stringify(toward)).toBeGreaterThan(0);
+    expect(parseFloat(toward.leanX), JSON.stringify(toward)).toBeGreaterThan(0);
+    await expectNoSidewaysScroll(page);
+
+    // At the hero's far bottom left it turns left and down, and stops at a few degrees.
+    const area = (await hero(page).boundingBox())!;
+    await page.mouse.move(area.x + 2, area.y + area.height - 2, { steps: 8 });
+    await expect.poll(async () => parseFloat((await cardTilt(page)).leanY)).toBeLessThan(0);
+    const far = await cardTilt(page);
+    expect(parseFloat(far.leanX), JSON.stringify(far)).toBeLessThan(0);
+    for (const lean of [far.leanX, far.leanY]) {
+      expect(Math.abs(parseFloat(lean)), JSON.stringify(far)).toBeLessThanOrEqual(LEAN_DEGREES);
+    }
+    await expectNoSidewaysScroll(page);
+
+    // Out of the hero, into the bar: back to the resting tilt.
+    await page.mouse.move(2, 2, { steps: 8 });
+    await expect.poll(async () => (await cardTilt(page)).transform).toBe(resting.tilted);
+    expect(await cardTilt(page)).toMatchObject({ leanX: "", leanY: "" });
+  },
+);
+
+test(
+  "with reduced motion, the example Findings card keeps its resting tilt under the mouse",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+    await mouseOverCard(page);
+    await twoFrames(page);
+    const still = await cardTilt(page);
+    expect(still.transform, JSON.stringify(still)).toBe(still.tilted);
+
+    // The same move leans it once motion is allowed again: the move reached the hero.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await mouseOverCard(page);
+    await expect.poll(async () => (await cardTilt(page)).transform).not.toBe(still.tilted);
+  },
+);
+
+test(
+  "at 1024px and under, the example Findings card stays flat under the mouse",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      await mouseOverCard(page);
+      await twoFrames(page);
+      const still = await cardTilt(page);
+      expect(still.transform, `at ${width}px: ${JSON.stringify(still)}`).toBe("none");
+      expect(still, `at ${width}px`).toMatchObject({ leanX: "", leanY: "" });
+    }
+
+    // Widened past 1100px, the same move leans it: the move reached the hero.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await mouseOverCard(page);
+    await expect.poll(async () => (await cardTilt(page)).leanY).not.toBe("");
+  },
+);
+
+test.describe("on a screen with no hover (a touch screen)", () => {
+  // Chromium and Firefox both match neither `(hover: hover)` nor `(pointer: fine)` in a touch context.
+  test.use({ hasTouch: true });
+
+  test(
+    "the example Findings card keeps its resting tilt under a pointer",
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(false);
+      await mouseOverCard(page);
+      await twoFrames(page);
+      const still = await cardTilt(page);
+      expect(still.transform, JSON.stringify(still)).toBe(still.tilted);
+      expect(still).toMatchObject({ leanX: "", leanY: "" });
+    },
+  );
+});
 
 test(
   "Sign up and Scan your repos open Clerk's sign-in-or-up",

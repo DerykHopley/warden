@@ -1556,6 +1556,18 @@ html {
   }
 }
 
+/* The card leans toward the mouse (#1510; docs/design.md, Motion): the page sets --lean-x and --lean-y (degrees, at
+   most LEAN_DEGREES each way, card-lean.ts) while a mouse moves over the hero, and clears them when it leaves; the
+   transform eases to each new lean and back to rest. Read only under card-lean.ts's LEANS_WHEN, so with reduced motion,
+   under 1100px or with no hover the card stays at rest whatever is set. */
+@media (min-width: 1100px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .landing-example {
+    transform: perspective(1200px) rotateY(calc(-10deg + var(--lean-y, 0deg)))
+      rotateX(calc(4deg + var(--lean-x, 0deg)));
+    transition: transform 300ms ease-out;
+  }
+}
+
 /* The totals strip: ruled cells (above) between the strip's own top and bottom rules, four a row from 640px of the
    window (the page sits outside the app column), each name a Small label in --muted over its figure. */
 .landing-totals dl {

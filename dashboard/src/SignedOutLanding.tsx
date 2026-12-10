@@ -2,6 +2,8 @@
 // ticket's first comment). Not the signed-in person's landing page (`landingPage`, landing.ts), which `/` opens once
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
+import { useRef } from "react";
+import { useCardLean } from "./card-lean.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
@@ -128,6 +130,10 @@ function AccountLinks({ shown }: { shown: "landing-account-narrow" | "landing-ac
 export function SignedOutLanding() {
   // The page shows after Clerk loads, so the browser's own jump to `/#patch` (a shared link, a reload) found nothing.
   useLandOnAnchor(true, findModuleSection);
+  // From 1100px the example Findings card leans toward a mouse over the hero (#1510).
+  const hero = useRef<HTMLElement>(null);
+  const card = useRef<HTMLElement>(null);
+  useCardLean(hero, card);
   return (
     <div className="landing">
       <header className="landing-bar">
@@ -146,7 +152,7 @@ export function SignedOutLanding() {
         <AccountLinks shown="landing-account-wide" />
       </header>
       <main>
-        <section className="landing-hero">
+        <section className="landing-hero" ref={hero}>
           <div>
             <p className="landing-pill">
               <b>New</b> Patch now opens Fix PRs
@@ -167,7 +173,7 @@ export function SignedOutLanding() {
               </a>
             </p>
           </div>
-          <section className="landing-example" aria-label="Example Findings">
+          <section className="landing-example" aria-label="Example Findings" ref={card}>
             <h2>Findings</h2>
             <p className="landing-example-sub">3 open · Level: Standard</p>
             <ul>
