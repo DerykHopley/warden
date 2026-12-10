@@ -17,13 +17,14 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-/** Builds the dashboard in `mode` and returns every built file's text. */
+/** Builds the dashboard in `mode` and returns its built JavaScript and HTML as text: the static files (the video, the
+ * images) hold no code, and reading them as text would only cost time. */
 async function built(mode: string): Promise<string> {
   const outDir = mkdtempSync(join(tmpdir(), `warden-dashboard-${mode}-`));
   outDirs.push(outDir);
   await build({ root, mode, logLevel: "silent", build: { outDir, emptyOutDir: true } });
-  const files = readdirSync(outDir, { recursive: true, withFileTypes: true }).filter((entry) =>
-    entry.isFile(),
+  const files = readdirSync(outDir, { recursive: true, withFileTypes: true }).filter(
+    (entry) => entry.isFile() && /\.(js|html)$/.test(entry.name),
   );
   return files.map((file) => readFileSync(join(file.parentPath, file.name), "utf8")).join("\n");
 }

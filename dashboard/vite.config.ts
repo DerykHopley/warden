@@ -12,16 +12,25 @@ const indexPage = fileURLToPath(new URL("./index.html", import.meta.url));
 const previewCardPage = fileURLToPath(new URL("./preview-card.html", import.meta.url));
 
 /**
- * The preview card's image, which the page's og:image names. The `e2e` build's public folder is e2e/public, not
- * public/, so this adds the image to that build as well, at the same address.
+ * The public files the browser tests check: the preview card's image, which the page's og:image names (#1566), and the
+ * landing's video and its poster (#1568). The `e2e` build's public folder is e2e/public, not public/, so this adds them
+ * to that build as well, at the same addresses.
  */
-function previewCardImage(): Plugin {
-  const image = fileURLToPath(new URL("./public/preview-card.png", import.meta.url));
+const PUBLIC_FILES_FOR_E2E = [
+  "preview-card.png",
+  "warden-in-20-seconds.mp4",
+  "warden-in-20-seconds.webp",
+];
+
+function publicFilesForE2e(): Plugin {
   return {
-    name: "warden-preview-card-image",
+    name: "warden-public-files-for-e2e",
     apply: "build",
     generateBundle() {
-      this.emitFile({ type: "asset", fileName: "preview-card.png", source: readFileSync(image) });
+      for (const fileName of PUBLIC_FILES_FOR_E2E) {
+        const file = fileURLToPath(new URL(`./public/${fileName}`, import.meta.url));
+        this.emitFile({ type: "asset", fileName, source: readFileSync(file) });
+      }
     },
   };
 }
@@ -39,7 +48,7 @@ export default defineConfig(({ mode }) => {
     );
   }
   return {
-    plugins: [react(), ...(standIn ? [previewCardImage()] : [])],
+    plugins: [react(), ...(standIn ? [publicFilesForE2e()] : [])],
     resolve: standIn ? { alias: [{ find: /^@clerk\/react$/, replacement: clerkStandIn }] } : {},
     // The stand-in's Clerk script, which it loads before it counts Clerk as loaded (#1520), and the preview card's page
     // (#1566), which e2e/preview-card.spec.ts checks and screenshots: in the `e2e` build alone.

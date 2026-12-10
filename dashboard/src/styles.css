@@ -1317,7 +1317,7 @@ html {
 /* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
    mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
    second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
-   example Agent session (#1566); then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
+   example Agent session (#1566); then the video band (#1568) and the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
    their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side.
    Every link is a 44px target with the focus ring. */
 .landing {
@@ -1894,6 +1894,113 @@ html {
   line-height: 1.45;
 }
 
+/* The video band under the hero (#1568), See how it works' target: "Warden in 20 seconds" (--font-head, the modules'
+   1.75rem) and its line in --muted, then the video, 16:9 across the page's column up to 1100px, centred, with --radius
+   corners and a 1px --line border; under it "What the video shows" (a disclosure, its summary a 45px target with the
+   focus ring) and the music credit in --muted, 0.875rem, its licence link a 45px target. Only the video is capped and
+   centred: the heading, line, disclosure and credit keep the page column's left edge, as the hero and modules do. As a
+   module, a jump lands its top at the window's, its scroll margin taking back the 5px (--ring-reach) the page keeps
+   clear for a ring. */
+.landing-video {
+  padding: 24px 0 56px;
+  scroll-margin-top: calc(-1 * var(--ring-reach));
+}
+
+.landing-video h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.landing-video-line {
+  margin: 0 0 24px;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-video video {
+  display: block;
+  width: 100%;
+  max-width: 1100px;
+  height: auto;
+  margin: 0 auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.landing-video-shows {
+  margin: 12px 0 0;
+}
+
+.landing-video-shows summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 45px;
+  font-weight: 500;
+  border-radius: var(--radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+/* The disclosure's marker, drawn by hand: an inline-flex summary loses the browser's own in some browsers. */
+.landing-video-shows summary::-webkit-details-marker {
+  display: none;
+}
+
+.landing-video-shows summary::before {
+  content: "▸";
+  color: var(--muted);
+}
+
+.landing-video-shows[open] summary::before {
+  content: "▾";
+}
+
+.landing-video-shows ol {
+  max-width: 720px;
+  margin: 4px 0 8px;
+  padding-left: 1.5em;
+  line-height: 1.6;
+}
+
+.landing-video-shows li + li {
+  margin-top: 4px;
+}
+
+.landing-video-shows li::marker {
+  color: var(--muted);
+}
+
+.landing-video-credit {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+/* The licence link stays in the credit's line: its 45px box (the credit's 21px line and 12px above and below) takes
+   back that padding with its margins, so the line it sits on is no taller than the others when the credit wraps. */
+.landing-video-credit a {
+  display: inline-block;
+  padding: 12px 0;
+  margin: -12px 0;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+
+.landing-video video:focus-visible,
+.landing-video-shows summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* The totals strip: ruled cells (above) between the strip's own top and bottom rules, four a row from 640px of the
    window (the page sits outside the app column), each name a Small label in --muted over its figure. */
 .landing-totals dl {
@@ -1930,7 +2037,7 @@ html {
   text-align: center;
 }
 
-/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links and See how it works jump to: rows
+/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links jump to: rows
    between line rules, as the totals strip, the heading (--font-head) and its one-line summary (--muted) over three
    bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
    heading is never under it; the section's top padding keeps the heading off the window's edge, so a jump lands the
