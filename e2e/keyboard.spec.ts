@@ -177,18 +177,25 @@ test(
   },
 );
 
-test("in the open panel, a click on a message and then Tab reaches the Message input (#1233)", async ({
-  page,
-}) => {
+/**
+ * Opens the first Finding's panel in a short window, so the detail card and the chat overflow the panel's body: the
+ * case where it holds controls and scrolls, so isn't a Tab stop of its own. Returns the panel, with one question asked.
+ */
+async function openOverflowingChat(page: Page) {
   await open(page, 1400);
-  // A short window, so the detail card and the chat overflow the panel's body: the case where it holds controls and
-  // scrolls, so isn't a Tab stop of its own.
   await page.setViewportSize({ width: 1400, height: 500 });
   await page.locator(".finding-card").first().click();
   const panel = page.getByRole("complementary", { name: "Ask Warden" });
   await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
   await ask(page, "What is this?");
   expect(await panelBodyOverflows(page)).toBe(true);
+  return panel;
+}
+
+test("in the open panel, a click on a message and then Tab reaches the Message input (#1233)", async ({
+  page,
+}) => {
+  const panel = await openOverflowingChat(page);
 
   await panel.locator('.chat-message[data-from="person"]').last().click();
   await page.keyboard.press("Tab");
@@ -201,21 +208,25 @@ test.describe("with touch", () => {
   test("in the open panel, a tap on a message leaves the body out of the Tab order (#1239)", async ({
     page,
   }) => {
-    await open(page, 1400);
-    // As the click case above: a short window, so the body holds controls and overflows.
-    await page.setViewportSize({ width: 1400, height: 500 });
-    await page.locator(".finding-card").first().click();
-    const panel = page.getByRole("complementary", { name: "Ask Warden" });
-    await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
-    await ask(page, "What is this?");
-    expect(await panelBodyOverflows(page)).toBe(true);
+    const panel = await openOverflowingChat(page);
 
     // Firefox sends a tap's mouseup straight after its mousedown: the press must still end with it.
     await panel.locator('.chat-message[data-from="person"]').last().tap();
+    // Tab starts from Close Ask Warden, the control just before the body, so a stop on the body would be the next one.
     await panel.getByRole("button", { name: "Close Ask Warden" }).focus();
     await page.keyboard.press("Tab");
     await expect(panel.locator(".panel-body")).not.toBeFocused();
     await expect(panel.getByRole("button", { name: "Clear the focus" })).toBeFocused();
+  });
+
+  test("in the open panel, a tap on a message and then Tab reaches the Message input, as a click does", async ({
+    page,
+  }) => {
+    const panel = await openOverflowingChat(page);
+
+    await panel.locator('.chat-message[data-from="person"]').last().tap();
+    await page.keyboard.press("Tab");
+    await expect(panel.getByRole("textbox", { name: "Message" })).toBeFocused();
   });
 });
 
