@@ -66,6 +66,9 @@ function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member")
 const firstDay = async () => within(await screen.findByRole("region", { name: "Your first day" }));
 /** The Connect step's heading: an h4 inside a Member's step 2 (#1378), an h3 in an Admin's card under Your sessions. */
 const connectHeading = () => screen.queryByRole("heading", { name: "Connect your laptop" });
+/** The Connect step's heading once it shows, in `scope`: a Member's step 2 waits for Your sessions' answer (#1556). */
+const findConnectHeading = (scope: Pick<typeof screen, "findByRole"> = screen) =>
+  scope.findByRole("heading", { name: "Connect your laptop" });
 /** The first-day path's step card: the one region inside Your first day, named by its step's title. */
 const stepCard = async () => within((await firstDay()).getAllByRole("region")[0]!);
 const userNameField = () => screen.queryByRole("textbox", { name: "Your laptop user name" });
@@ -130,8 +133,7 @@ describe("the Connect step", () => {
 
     expect(await section.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
     expect(section.getByText(UNVERIFIED)).toBeInTheDocument();
-    // The Connect step waits for Your sessions' answer (#1556).
-    expect(await screen.findByRole("heading", { name: "Connect your laptop" })).toBeInTheDocument();
+    expect(await findConnectHeading(section)).toBeInTheDocument();
     expect(userNameField()).not.toBeInTheDocument();
   });
 
@@ -464,22 +466,21 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
     expect(before(card.getByText(CONNECTED_LINE), heading)).toBe(true);
   });
 
-  it.each<[string, () => Response | Promise<Response>]>([
-    ["a 5xx", () => json(500, { error: "boom" })],
-    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-  ])(
-    "shows step 2's Connect step without the connected line when the sessions read is refused (%s)",
-    async (_, refused) => {
-      renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE), mySessions: refused });
-      const card = await stepCard();
+  // A 5xx and no answer at all both reach Your sessions as not answering (`callWarden`, `parsed`), so one case covers
+  // a refused read.
+  it("shows step 2's Connect step without the connected line when the sessions read is refused", async () => {
+    renderMe({
+      myLaptopProfile: () => json(200, HAS_PROFILE),
+      mySessions: () => json(500, { error: "boom" }),
+    });
+    const card = await stepCard();
 
-      expect(
-        await card.findByRole("heading", { level: 4, name: "Connect your laptop" }),
-      ).toBeInTheDocument();
-      expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
-      expect(card.queryByText(CONNECTED_LINE)).not.toBeInTheDocument();
-    },
-  );
+    expect(
+      await card.findByRole("heading", { level: 4, name: "Connect your laptop" }),
+    ).toBeInTheDocument();
+    expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
+    expect(card.queryByText(CONNECTED_LINE)).not.toBeInTheDocument();
+  });
 });
 
 // An Admin's Connect step (#1214): under Your sessions, in the card of its own, whenever they have a Laptop profile, so

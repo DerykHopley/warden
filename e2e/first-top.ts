@@ -12,7 +12,11 @@ const READ_WAIT = "READ_WAIT_MS, 1 s";
  * element matching that selector is on the page too. Shown is visible: a heading inside a `hidden` block doesn't count
  * yet. Read it back with `expectAtFirstTop`, or `firstTop` for a wait of the test's own.
  */
-export function recordFirstTop(page: Page, heading: string, after?: string, tag = "h2") {
+export function recordFirstTop(
+  page: Page,
+  heading: string,
+  { after, tag = "h2" }: { after?: string; tag?: string } = {},
+) {
   return page.addInitScript(
     ({ heading, after, tag }) => {
       const shown = window as Window & { firstTop?: number };

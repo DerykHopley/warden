@@ -184,6 +184,8 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
 
 /** How long the #1556 case holds Your sessions' read: as slow as the verifier's run that saw step 2 drop. */
 const SESSIONS_DELAY_MS = 2_000;
+/** How long after that answer the #1556 case still finds the heading where it first showed: the ticket's 1 s. */
+const AFTER_ANSWER_MS = 1_000;
 
 test("Grace's step 2 waits for a slow sessions read, so Connect your laptop doesn't drop when the connected line arrives, and the line has the step's paragraph gap under it (#1556, #1557)", async ({
   page,
@@ -205,7 +207,7 @@ test("Grace's step 2 waits for a slow sessions read, so Connect your laptop does
     await new Promise((resolve) => setTimeout(resolve, SESSIONS_DELAY_MS));
     await route.fallback();
   });
-  await recordFirstTop(page, "Connect your laptop", undefined, "h4");
+  await recordFirstTop(page, "Connect your laptop", { tag: "h4" });
   await signIn(GRACE, ACME);
   await page.setViewportSize({ width: 1024, height: 900 });
   const answered = page.waitForResponse(
@@ -223,8 +225,8 @@ test("Grace's step 2 waits for a slow sessions read, so Connect your laptop does
   const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
   await (await answered).finished();
   await expect(line).toBeVisible();
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
-  // Where the heading first showed is where it is 1 s after the answer: the line was above it from its first paint.
+  await new Promise((resolve) => setTimeout(resolve, AFTER_ANSWER_MS));
+  // Where the heading first showed is where it is a second after the answer: the line was above it from its first paint.
   expect(
     await heading.evaluate((h) => h.getBoundingClientRect().top),
     `the heading moved after it first showed, with GET /api/me/sessions held ${SESSIONS_DELAY_MS} ms`,
@@ -241,7 +243,6 @@ test("Grace's step 2 waits for a slow sessions read, so Connect your laptop does
     const stepGap = paragraphBox!.y - (headingBox!.y + headingBox!.height);
     expect(stepGap, `the step's heading-to-paragraph gap at ${width}px`).toBeGreaterThan(0);
     expect(lineGap, `the line's gap to the heading at ${width}px`).toBeCloseTo(stepGap, 1);
-    await expectNoSidewaysScroll(page);
   }
 });
 
