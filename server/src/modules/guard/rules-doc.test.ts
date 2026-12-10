@@ -1,5 +1,5 @@
 // What Warden checks (`docs/rules.md`, #1529) kept true to the code: a row for every Rule the Default Pack, the Judge's
-// Rules and the Device Rules hold, and Patch's, each with the title the app shows and the Fix PR answer `fixRefusal`
+// Rules and the Device Rules hold, and Patch's, each with the title the app shows and the Fix PR answer `hasFixedEdit`
 // gives, and no Rule id the code no longer has. A failure names the id.
 import { readFileSync } from "node:fs";
 import type { RuleId } from "@warden/contracts";
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { PATCH_RULE } from "../patch/scan.ts";
 import { DEFAULT_PACK, PERMISSION_SKIP } from "./default-pack.ts";
 import { DEVICE_RULES } from "./device-rules.ts";
-import { fixRefusal } from "./fix-edits.ts";
+import { hasFixedEdit } from "./fix-edits.ts";
 import { JUDGE_RUN_RULES } from "./judge-rules.ts";
 
 const DOC_URL = new URL("../../../../docs/rules.md", import.meta.url);
@@ -22,24 +22,21 @@ const TITLED: readonly { ruleId: RuleId; title: string }[] = [
 /** Every Rule the doc lists: Patch's Findings take their title from the CVE, so it has none here. */
 const RULE_IDS: readonly RuleId[] = [...TITLED.map((rule) => rule.ruleId), PATCH_RULE];
 
-/** The files a Fix PR edits: the root Claude Code settings file and the MCP config. */
-const FIX_PR_FILES = [".claude/settings.json", ".mcp.json"];
-
-/** Whether some Finding under the Rule can get a Fix PR, as `fixRefusal` answers it. */
-const fixable = (ruleId: RuleId) =>
-  FIX_PR_FILES.some((path) => fixRefusal(ruleId, { kind: "file", path }) === undefined);
+/** A Rule id in a code span, such as `guard/agent-can-read-env`: Guard's and Patch's, as no Vouch Rule exists. */
+const RULE_ID = /`((?:guard|patch)\/[^`\s]+)`/;
 
 type Row = { title: string; example: string; fixPr: string };
 
 /** The doc's table rows that start with a Rule id in a code span, by id. A cell's `\|` is a pipe inside it. */
 function rows(doc: string): Map<string, Row> {
   const byId = new Map<string, Row>();
+  const firstCell = new RegExp(`^${RULE_ID.source}$`);
   for (const line of doc.split("\n")) {
     const cells = line
       .split(/(?<!\\)\|/)
       .slice(1, -1)
       .map((cell) => cell.trim());
-    const id = /^`((?:guard|patch|vouch)\/[^`]+)`$/.exec(cells[0] ?? "")?.[1];
+    const id = firstCell.exec(cells[0] ?? "")?.[1];
     if (id === undefined) continue;
     byId.set(id, { title: cells[1] ?? "", example: cells[2] ?? "", fixPr: cells[3] ?? "" });
   }
@@ -47,12 +44,15 @@ function rows(doc: string): Map<string, Row> {
 }
 
 /** The Rules the doc has no row for. */
-const missingRules = (doc: string) => RULE_IDS.filter((id) => !rows(doc).has(id));
+const missingRules = (doc: string) => {
+  const listed = rows(doc);
+  return RULE_IDS.filter((id) => !listed.has(id));
+};
 
 /** The Rule ids the doc names, in a row or in a sentence, that no Rule has. */
 const unknownRules = (doc: string) => [
   ...new Set(
-    [...doc.matchAll(/`((?:guard|patch|vouch)\/[^`\s]+)`/g)]
+    [...doc.matchAll(new RegExp(RULE_ID.source, "g"))]
       .map(([, id]) => id!)
       .filter((id) => !RULE_IDS.includes(id)),
   ),
@@ -98,7 +98,9 @@ describe("docs/rules.md, What Warden checks", () => {
     const wrong = RULE_IDS.filter((id) => {
       const row = doc.get(id);
       return (
-        row === undefined || row.example === "" || !row.fixPr.startsWith(fixable(id) ? "Yes" : "No")
+        row === undefined ||
+        row.example === "" ||
+        !row.fixPr.startsWith(hasFixedEdit(id) ? "Yes" : "No")
       );
     });
 

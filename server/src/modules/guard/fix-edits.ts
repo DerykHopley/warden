@@ -121,6 +121,9 @@ const FIXES = new Map<RuleId, RuleFix>([
   [MCP_SERVER_UNPINNED, { isFile: isMcpConfigPath, edit: pinServers }],
 ]);
 
+/** Whether a Rule has a fixed edit, so some Finding under it can get a Fix PR (What Warden checks, #1529). */
+export const hasFixedEdit = (ruleId: RuleId): boolean => FIXES.has(ruleId);
+
 /**
  * Why the Finding at `location` under `ruleId` gets no Fix PR whatever its file holds, or undefined when it may get
  * one: not a file Location, a path under `.github/workflows/`, a Rule with no fixed edit, or a path that isn't the

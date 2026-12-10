@@ -8,10 +8,10 @@ Each table gives, for every Rule:
 
 - **Rule:** its id.
 - **Title:** the title its Findings show in the app.
-- **Example:** one thing that trips it, taken from that Rule's own tests.
+- **Example:** one thing that trips it, taken from that Rule's tests or eval cases.
 - **Fix PR:** whether Warden can open a Fix PR for it: a pull request that fixes the Finding, which a person merges.
   A Fix PR needs the Team's write grant ([Connecting GitHub](connecting-github.md)). "No" means you fix it by hand;
-  each Guard Finding's evidence ends with what to do.
+  each Repo Scan and Device Finding's evidence ends with what to do.
 
 A test (`rules-doc.test.ts`, beside the Default Pack) fails when a Rule in the code is missing here, when this page
 names a Rule the code no longer has, or when a title or a Fix PR answer here differs from the code's.
@@ -28,7 +28,7 @@ sessions, Devices and Products), and each runs once its part of Warden is set up
 ## The Default Pack: what a Repo Scan checks
 
 Grouped by topic, as What Warden checked groups them on the Findings page. A Repo Scan reads each Repo's default
-branch; it runs rules, not an AI model.
+branch; it runs Rules, not an AI model.
 
 ### Secrets
 
