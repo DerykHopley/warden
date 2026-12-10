@@ -581,13 +581,16 @@ export function MePage({
     shown.firstDay.dismissed &&
     (shown.link === null || !shown.link.verified) &&
     (shown.link !== null || !shown.hasLaptopProfile);
-  // Opened at `#connect-laptop`, its target comes into view once everything above it has shown: the page's read, the
-  // path's start while the first day shows, an Admin's Your modules' read while it shows (the Overview under a done
-  // path, the start and the Overview once the first day is hidden), and Your sessions. Not the laptop read: it changes
-  // only the words of a step that's already there. The target is a Member's or a Lead's
-  // step 2 card while their path shows (#1378), and an Admin's Connect step under Your sessions (#1214).
-  const [sessionsAnswered, setSessionsAnswered] = useState(false);
-  const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
+  // Your sessions' first answer, kept with the Team it was read in (#1592): after a Team switch it's unanswered until
+  // the new Team's read answers, so that Team's step 2 waits for its own answer, as the first Team's did.
+  const [sessionsAnsweredIn, setSessionsAnsweredIn] = useState<{ team: string | null } | null>(
+    null,
+  );
+  const sessionsAnswered = sessionsAnsweredIn !== null && sessionsAnsweredIn.team === me.team;
+  const onSessionsAnswered = useCallback(
+    (team: string | null) => setSessionsAnsweredIn({ team }),
+    [],
+  );
   // A Member's or a Lead's laptop connected but not linked, from Your sessions' answer (#1535): their step 2's Connect
   // step says so too (#1551). An Admin's Connect step, under Your sessions, doesn't read it.
   const [connectedNotLinked, setConnectedNotLinked] = useState(false);
@@ -595,11 +598,18 @@ export function MePage({
   // line is there from the step's first paint (#1556); past it, the step shows without the line, which comes in under
   // its heading once the answer lands (#1587). A new Team gets a wait of its own.
   const { waiting: connectWaiting } = useBoundedWait(shown !== null && !sessionsAnswered, me.team);
+  // Opened at `#connect-laptop`, its target comes into view once everything above it has shown: the page's read, the
+  // path's start while the first day shows, an Admin's Your modules' read while it shows (the Overview under a done
+  // path, the start and the Overview once the first day is hidden), and the Connect step: Your sessions' answer, or
+  // the wait for it running out, whichever comes first (#1591). A later answer doesn't land again, so the page never
+  // moves under the reader. Not the laptop read: it changes only the words of a step that's already there. The target
+  // is a Member's or a Lead's step 2 card while their path shows (#1378), and an Admin's Connect step under Your
+  // sessions (#1214).
   useLandOnAnchor(
     shown !== null &&
       (!firstDayShown || pathStart !== null) &&
       (!modulesShown || start !== null) &&
-      sessionsAnswered,
+      !connectWaiting,
     findConnectHeading,
   );
 
@@ -1098,8 +1108,11 @@ function YourSessions({
    * Member's or a Lead's comes from the sessions answer's `hasDevice` instead (#1535).
    */
   hasOwnDevice: boolean;
-  /** Called once the read answers, whatever it answers: Me lands on an anchor under the list only then (#1214). */
-  onAnswered: () => void;
+  /**
+   * Called once the read answers, whatever it answers, with the Team it was read in: step 2's Connect step, and Me's
+   * landing on it, wait for that Team's answer (#1214, #1588, #1592).
+   */
+  onAnswered: (team: string | null) => void;
   /**
    * Called with whether the answer says the person has a Device of their own and no link, and again whenever that
    * changes: a Member's or a Lead's step 2 says so too (#1551). False until it answers, and when it's refused.
@@ -1113,8 +1126,8 @@ function YourSessions({
     call.result !== "loading" && call.result.kind === "my-sessions" ? call.result : null;
   const answered = call.result !== "loading";
   useEffect(() => {
-    if (answered) onAnswered();
-  }, [answered, onAnswered]);
+    if (answered) onAnswered(team);
+  }, [answered, onAnswered, team]);
   // The same test as `notLinkedWords`'s CONNECTED_NOT_LINKED branch below for a non-Admin: change them together.
   const connectedNotLinked = answer !== null && !answer.linked && answer.hasDevice;
   useEffect(() => {

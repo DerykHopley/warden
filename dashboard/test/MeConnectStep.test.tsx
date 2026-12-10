@@ -392,9 +392,12 @@ describe("Your sessions, not linked, for a Member or a Lead whose laptop is conn
 // the paragraph and the commands, so it doesn't read as if nothing were connected; under the heading, a later sessions
 // answer that brings or takes the line never moves the heading (#1587). The commands stay, as a second login with a
 // user name is how a person links; the heading stays, as Guard's step and `#connect-laptop` lead to it.
-describe("step 2's Connect step for a Member or a Lead whose laptop is connected (#1551)", () => {
-  const CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
+const CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
+/** Whether `a` comes before `b` in the page. */
+const before = (a: Node, b: Node) =>
+  (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
+describe("step 2's Connect step for a Member or a Lead whose laptop is connected (#1551)", () => {
   /** Renders Me as `role` with a Laptop profile, the first day shown, and the sessions answer's `hasDevice`. */
   function renderStep2(role: Role, hasDevice: boolean) {
     renderMe(
@@ -406,9 +409,6 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
       role,
     );
   }
-  /** Whether `a` comes before `b` in the page. */
-  const before = (a: Node, b: Node) =>
-    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
   it.each<[string, Role]>([
     ["a Member", "member"],
@@ -510,6 +510,49 @@ describe("step 2's Connect step for a Member or a Lead whose laptop is connected
       // The same heading, not one mounted anew, with the line under it.
       expect(card.getByRole("heading", { level: 4, name: "Connect your laptop" })).toBe(heading);
       expect(before(heading, card.getByText(CONNECTED_LINE))).toBe(true);
+    });
+
+    // #1591: opened at `#connect-laptop`, the page lands on step 2 once its Connect step shows, here when the wait runs
+    // out, not when the late answer comes: landing then would move the page under the reader.
+    describe("opened at /me#connect-laptop (#1591)", () => {
+      // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
+      const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+      beforeEach(() => {
+        scrolled.mockReset();
+        Element.prototype.scrollIntoView = scrolled;
+        window.history.replaceState(null, "", "/me#connect-laptop");
+      });
+      afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+        window.history.replaceState(null, "", "/");
+      });
+
+      it("brings step 2's card into view once the Connect step shows, READ_WAIT_MS in, and not again when the read answers after", async () => {
+        const sessions = deferred<Response>();
+        renderMe({
+          myLaptopProfile: () => json(200, HAS_PROFILE),
+          mySessions: () => sessions.promise,
+        });
+        await answersRead();
+        const path = within(screen.getByRole("region", { name: "Your first day" }));
+        const card = path.getAllByRole("region")[0]!;
+
+        await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - 1));
+        expect(scrolled).not.toHaveBeenCalled();
+
+        await act(() => vi.advanceTimersByTimeAsync(1));
+        expect(
+          within(card).getByRole("heading", { level: 4, name: "Connect your laptop" }),
+        ).toBeInTheDocument();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        expect(scrolled.mock.contexts[0]).toBe(card);
+        expect(card).toHaveAttribute("id", "connect-laptop");
+
+        sessions.resolve(json(200, { ...NOT_LINKED, hasDevice: true }));
+        await answersRead();
+        expect(within(card).getByText(CONNECTED_LINE)).toBeInTheDocument();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+      });
     });
   });
 
@@ -731,5 +774,52 @@ describe("a Team switch", () => {
     switchTo("org_c");
     await vi.waitFor(() => expect(screen.queryByText(/--team org_a$/)).not.toBeInTheDocument());
     expect(await loginCommand()).toHaveTextContent("guard-local login --team org_c");
+  });
+
+  // #1592: Your sessions' answer belongs to a Team, so the new Team's step 2 waits for its own, as the first did (#1588).
+  describe("with the new Team's sessions read held (#1592)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("shows no Connect step in the new Team's step 2 before READ_WAIT_MS, then the heading with the connected line under it once that Team's read answers", async () => {
+      const at = { team: "org_a" };
+      const orgB = deferred<Response>();
+      const switchTo = renderMe(
+        {
+          myLaptopProfile: () => json(200, HAS_PROFILE),
+          mySessions: () => (at.team === "org_b" ? orgB.promise : json(200, NOT_LINKED)),
+        },
+        at,
+      );
+      await answersRead();
+      // Read at once: the find queries poll on timeouts, which are fake here.
+      const card = () =>
+        within(
+          within(screen.getByRole("region", { name: "Your first day" })).getAllByRole("region")[0]!,
+        );
+      expect(card().getByText("guard-local login --team org_a")).toBeInTheDocument();
+
+      switchTo("org_b");
+      await answersRead();
+      expect(card().getByText("Step 2 of 2 · optional")).toBeInTheDocument();
+      expect(
+        card().queryByRole("heading", { name: "Connect your laptop" }),
+      ).not.toBeInTheDocument();
+      expect(card().queryByText(/guard-local login/)).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(READ_WAIT_MS - 1));
+      expect(
+        card().queryByRole("heading", { name: "Connect your laptop" }),
+      ).not.toBeInTheDocument();
+
+      orgB.resolve(json(200, { ...NOT_LINKED, hasDevice: true }));
+      await answersRead();
+      // The line is there in the same render as the heading, so nothing under it is shown before it arrives.
+      const heading = card().getByRole("heading", { level: 4, name: "Connect your laptop" });
+      expect(before(heading, card().getByText(CONNECTED_LINE))).toBe(true);
+      expect(card().getByText("guard-local login --team org_b")).toBeInTheDocument();
+    });
   });
 });

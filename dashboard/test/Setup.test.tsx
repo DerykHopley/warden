@@ -838,6 +838,100 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
     await write().findByText("Fix PRs aren't set up on this Warden.");
     expect(howTo()).not.toHaveAttribute("open");
   });
+
+  // The write app's 503 reads the Team's write grants, as the read app's reads its linked installations (#1577): with a
+  // grant it says this Warden lost the write app's settings; while the grants read is refused it claims neither (#1585).
+  describe("with the write app answering 503, by what's known of the Team's write grants (#1585)", () => {
+    const NOT_SET_UP = "Fix PRs aren't set up on this Warden.";
+    const LOST =
+      "This Warden has lost its write app settings, so write access can't be granted to another account. Whoever runs this Warden adds them again, with the steps below.";
+    const ASKING = "Asking Warden's server about the write app…";
+    const GRANTED_AT = "2026-11-26T09:14:00.000Z";
+    const GRANT_LINE = `Write access granted: installation 42, ${dayAndTimeWords(GRANTED_AT)}`;
+    const oneGrant = () =>
+      json(200, {
+        installations: [
+          { installation_id: 42, granted_by: "user_admin_secret_id", granted_at: GRANTED_AT },
+        ],
+      });
+    const notAnswering = (): Response => {
+      throw new TypeError("Failed to fetch");
+    };
+    /** The write app's call has answered: its asking line has gone (it shows while either read still waits). */
+    const writeAppAnswered = () => vi.waitFor(() => expect(write().queryByText(ASKING)).toBeNull());
+
+    it.each<[string, () => Response, string]>([
+      ["no answer", notAnswering, "Warden's server isn't answering"],
+      ["a 429", () => json(429, { error: "too many" }, { "Retry-After": "30" }), tryAgainIn(30)],
+      ["a 500", () => json(500, { error: "Internal error" }), "Warden's server isn't answering"],
+      ["the Team not opened", () => json(409, { error: "not opened" }), TEAM_NOT_OPENED],
+    ])(
+      "with the grants read refused (%s), shows an Admin the grants' refusal, neither 503 line, and the how-to closed",
+      async (_case, answer, refusal) => {
+        renderSetup("admin", { writeApp: notSetUp, writeGrant: answer });
+
+        expect(await write().findByText(refusal)).toBeInTheDocument();
+        await writeAppAnswered();
+        expect(write().queryByText(NOT_SET_UP)).toBeNull();
+        expect(write().queryByText(LOST)).toBeNull();
+        expect(howTo()).not.toHaveAttribute("open");
+      },
+    );
+
+    it("with one write grant, shows the grant line and the lost-settings line, the how-to closed, which they can open", async () => {
+      renderSetup("admin", { writeApp: notSetUp, writeGrant: oneGrant });
+
+      const line = await write().findByText(LOST);
+      expect(line).toHaveClass("muted");
+      expect(write().getByText(GRANT_LINE)).toBeInTheDocument();
+      expect(write().queryByText(NOT_SET_UP)).toBeNull();
+      expect(howTo()).not.toHaveAttribute("open");
+
+      await userEvent.click(summary());
+      expect(howTo()).toHaveAttribute("open");
+    });
+
+    it("shows the asking line, the how-to closed, while the grants are still read after the 503", async () => {
+      const grants = deferred<Response>();
+      renderSetup("admin", { writeApp: notSetUp, writeGrant: () => grants.promise });
+      // The read app's answer comes in as the write app's does, so the write app's 503 is in by now.
+      await ANSWERED_BY.githubApp();
+      expect(callsTo("/api/github/write-grant")).toHaveLength(1);
+      expect(write().getByText(ASKING)).toBeInTheDocument();
+      expect(howTo()).not.toHaveAttribute("open");
+
+      await act(async () => grants.resolve(oneGrant()));
+
+      expect(await write().findByText(LOST)).toBeInTheDocument();
+      expect(howTo()).not.toHaveAttribute("open");
+    });
+
+    it("after a Retry of the refused grants read that answers one grant, shows the lost-settings line, the how-to still closed", async () => {
+      let answer: () => Response = notAnswering;
+      renderSetup("admin", { writeApp: notSetUp, writeGrant: () => answer() });
+      await write().findByText("Warden's server isn't answering");
+      await writeAppAnswered();
+
+      answer = oneGrant;
+      await userEvent.click(write().getByRole("button", { name: "Retry" }));
+
+      expect(await write().findByText(LOST)).toBeInTheDocument();
+      expect(write().getByText(GRANT_LINE)).toBeInTheDocument();
+      expect(write().queryByText(NOT_SET_UP)).toBeNull();
+      expect(howTo()).not.toHaveAttribute("open");
+    });
+
+    it("asks for the Team's write grants once per Setup load: the list and the 503's line share the read", async () => {
+      renderSetup("admin", { writeApp: notSetUp, writeGrant: oneGrant });
+
+      await write().findByText(LOST);
+      await act(async () => {});
+      const gets = callsTo("/api/github/write-grant").filter(
+        ([, init]) => (init?.method ?? "GET") === "GET",
+      );
+      expect(gets).toHaveLength(1);
+    });
+  });
 });
 
 describe("SetupPage: Scan now (story 2)", () => {
