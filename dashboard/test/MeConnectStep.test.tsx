@@ -215,7 +215,10 @@ describe("a typed link from someone given a profile while Me is open", () => {
     );
 
     reread.resolve(json(200, HAS_PROFILE));
-    expect(await screen.findByRole("heading", { name: "Connect your laptop" })).toHaveFocus();
+    // The heading shows in one commit; Me moves focus to it in an effect after that commit, which can run after
+    // findByRole has returned. So the focus is waited for, not read once (#1597).
+    const heading = await findConnectHeading();
+    await vi.waitFor(() => expect(heading).toHaveFocus());
     expect(userNameField()).not.toBeInTheDocument();
   });
 
