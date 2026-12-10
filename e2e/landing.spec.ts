@@ -7,7 +7,7 @@
 import type { Page } from "@playwright/test";
 import { README_KEEPS_URL } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { expectSmallLabel, labelColours } from "./label-look.ts";
+import { expectSmallLabel, labelColours, tokenColour } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
 
 const HEADLINE = "Secure agents. Secure business.";
@@ -25,6 +25,34 @@ const MODULES = [
   { id: "patch", heading: "Patch: what you ship" },
   { id: "vouch", heading: "Vouch: proof for the audit" },
 ];
+
+/** The closing band after the modules (#1522), in the owner's approved words of 2026-12-10. */
+const BAND_HEADING = "Start with one Scan.";
+const BAND_LINE =
+  "Install Warden's read-only GitHub app, pick the Repos, and press Scan. Your Findings show up here.";
+const band = (page: Page) => page.getByRole("region", { name: BAND_HEADING, exact: true });
+
+/** The footer's nav (#1522): each link's name and address, in order. */
+const ABOUT_LINKS = [
+  ["What Warden reads and keeps", README_KEEPS_URL],
+  ["What Warden stores", "https://github.com/DerykHopley/warden/blob/main/docs/data.md"],
+  ["Docs", "https://github.com/DerykHopley/warden/blob/main/README.md#docs"],
+  ["Source on GitHub", "https://github.com/DerykHopley/warden"],
+  ["Report a problem", "https://github.com/DerykHopley/warden/issues/new"],
+] as const;
+const aboutLinks = (page: Page) =>
+  page
+    .getByRole("contentinfo")
+    .getByRole("navigation", { name: "About Warden", exact: true })
+    .getByRole("link");
+
+/** The hero's Scan your repos: the first on the page, as the closing band repeats it (#1522). */
+const heroScan = (page: Page) =>
+  page.getByRole("link", { name: "Scan your repos", exact: true }).first();
+
+/** Sign in in the bar, whichever of its two copies shows (#1291); the closing band has its own (#1522). */
+const barSignIn = (page: Page) =>
+  page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true });
 
 /**
  * Where the section and its heading sit after a jump to its anchor: the section's top against the window's, whether
@@ -75,9 +103,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.goto("/");
         await expect(headline(page)).toBeVisible();
 
-        const signIn = page.getByRole("link", { name: "Sign in", exact: true });
+        const signIn = barSignIn(page);
         const signUp = page.getByRole("link", { name: "Sign up", exact: true });
-        const scan = page.getByRole("link", { name: "Scan your repos" });
+        const scan = heroScan(page);
         const how = page.getByRole("link", { name: "See how it works" });
         for (const link of [signIn, signUp, scan, how]) await expect(link).toBeVisible();
 
@@ -97,6 +125,37 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(page.getByRole("region", { name: heading })).toBeAttached();
         }
 
+        // The closing band and the footer (#1522) at the page's end, in view in turn, inside the window's width.
+        const at = `at ${width}px in ${colorScheme}`;
+        await band(page).scrollIntoViewIfNeeded();
+        await expect(band(page), at).toBeVisible();
+        const footer = page.getByRole("contentinfo");
+        await footer.scrollIntoViewIfNeeded();
+        await expect(footer, at).toBeVisible();
+        for (const part of [band(page), footer]) {
+          const box = (await part.boundingBox())!;
+          expect(box.x, at).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, at).toBeLessThanOrEqual(width);
+        }
+        // Under 960px the footer's links wrap under the mark; from 960px the nav sits beside it.
+        const mark = (await footer.getByText("Warden", { exact: true }).boundingBox())!;
+        const links = await aboutLinks(page).all();
+        for (const link of links) {
+          const box = (await link.boundingBox())!;
+          if (width < 960) {
+            expect(
+              box.y,
+              `${await link.textContent()} under the mark ${at}`,
+            ).toBeGreaterThanOrEqual(mark.y + mark.height);
+          }
+          expect(box.x + box.width, at).toBeLessThanOrEqual(width);
+        }
+        if (width >= 960) {
+          const first = (await links[0]!.boundingBox())!;
+          expect(first.y, `the nav beside the mark ${at}`).toBeLessThan(mark.y + mark.height);
+          expect(first.x, `the nav right of the mark ${at}`).toBeGreaterThan(mark.x + mark.width);
+        }
+
         await expectNoSidewaysScroll(page);
         const targets = [signIn, signUp, scan, how, ...(await modules.all())];
         await expectTargets(targets);
@@ -105,6 +164,23 @@ for (const colorScheme of ["light", "dark"] as const) {
     },
   );
 }
+
+// #1522's verify: on a tablet the five links don't fit beside the mark, so they sit under it in one block rather than
+// splitting into two right-aligned rows with the mark between them.
+test("at 768px the footer's links sit under the mark", SIGNS_IN_ITSELF, async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/");
+  const footer = page.getByRole("contentinfo");
+  await footer.scrollIntoViewIfNeeded();
+  const mark = (await footer.getByText("Warden", { exact: true }).boundingBox())!;
+  for (const link of await aboutLinks(page).all()) {
+    const box = (await link.boundingBox())!;
+    expect(box.y, `${await link.textContent()} under the mark`).toBeGreaterThanOrEqual(
+      mark.y + mark.height,
+    );
+  }
+  await expectNoSidewaysScroll(page);
+});
 
 // #1521: under Scan your repos, what access Warden takes and what it keeps, in the owner's words of 2026-12-10, with a
 // link to the README's section, as the first-day path's keeps line has.
@@ -123,14 +199,17 @@ test(
         { exact: true },
       );
       await expect(line, at).toBeVisible();
-      const keeps = page.getByRole("link", { name: "What Warden reads and keeps", exact: true });
+      // The hero's, in the page's main part; the footer has its own (#1522).
+      const keeps = page
+        .getByRole("main")
+        .getByRole("link", { name: "What Warden reads and keeps", exact: true });
       await expect(keeps, at).toBeVisible();
       await expect(keeps, at).toHaveAttribute("href", README_KEEPS_URL);
 
       // Under both buttons: its top below each button's bottom.
       const lineTop = (await line.boundingBox())!.y;
       for (const name of ["Scan your repos", "See how it works"]) {
-        const button = (await page.getByRole("link", { name, exact: true }).boundingBox())!;
+        const button = (await page.getByRole("link", { name, exact: true }).first().boundingBox())!;
         expect(lineTop, `the line under ${name} ${at}`).toBeGreaterThanOrEqual(
           button.y + button.height,
         );
@@ -171,6 +250,184 @@ test(
       const middle = pill.y + pill.height / 2;
       expect(middle, `the tag on the heading's line ${at}`).toBeGreaterThan(h2.y);
       expect(middle, `the tag on the heading's line ${at}`).toBeLessThan(h2.y + h2.height);
+    }
+  },
+);
+
+// #1522: the page ends on a closing band that repeats the hero's main action, on the dark panel's tokens (the owner's
+// option B, 2026-12-10), then a footer with what Warden reads and stores, its docs, its source and a way to report a
+// problem.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    `signed out in ${colorScheme}, after the Vouch module a closing band on --panel says Start with one Scan., with Scan your repos and Sign in`,
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+
+      const region = band(page);
+      await expect(
+        region.getByRole("heading", { level: 2, name: BAND_HEADING, exact: true }),
+      ).toBeVisible();
+      const line = region.getByText(BAND_LINE, { exact: true });
+      await expect(line).toBeVisible();
+      const links = region.getByRole("link");
+      await expect(links).toHaveText(["Scan your repos", "Sign in"]);
+      // EMAIL_SIGN_IN and SIGN_IN_CHOICE, the hero's and the bar's addresses.
+      await expect(links.nth(0)).toHaveAttribute("href", "/?sign-in=email");
+      await expect(links.nth(1)).toHaveAttribute("href", "/?sign-in=choose");
+
+      // After the Vouch module, in the page's order and on screen.
+      const vouch = page.getByRole("region", { name: MODULES[2]!.heading });
+      expect(
+        await vouch.evaluate(
+          (section, band) =>
+            (section.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+          await region.elementHandle(),
+        ),
+        "the band follows the Vouch module",
+      ).toBe(true);
+      const vouchBox = (await vouch.boundingBox())!;
+      expect((await region.boundingBox())!.y).toBeGreaterThanOrEqual(vouchBox.y + vouchBox.height);
+
+      // The dark panel's tokens, as this scheme computes them; the main action inverted, Sign in a --panel-line outline.
+      const [panel, panelFg, panelMuted, panelLine] = await Promise.all(
+        ["--panel", "--panel-fg", "--panel-muted", "--panel-line"].map((name) =>
+          tokenColour(page, name),
+        ),
+      );
+      const look = (locator: typeof region) =>
+        locator.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            background: style.backgroundColor,
+            colour: style.color,
+            border: style.borderTopColor,
+          };
+        });
+      const at = `in ${colorScheme}`;
+      const box = await look(region);
+      expect(box.background, at).toBe(panel);
+      expect(box.colour, at).toBe(panelFg);
+      expect(
+        (await look(region.getByRole("heading", { level: 2 }))).colour,
+        `the heading ${at}`,
+      ).toBe(panelFg);
+      expect((await look(line)).colour, `the line ${at}`).toBe(panelMuted);
+      expect(await look(links.nth(0)), `Scan your repos ${at}`).toMatchObject({
+        background: panelFg,
+        colour: panel,
+      });
+      expect(await look(links.nth(1)), `Sign in ${at}`).toEqual({
+        background: "rgba(0, 0, 0, 0)",
+        colour: panelFg,
+        border: panelLine,
+      });
+    },
+  );
+}
+
+test(
+  "the footer holds Warden, in beta, and a nav named About Warden with its five links, each to its page",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.getByText("Warden", { exact: true })).toBeVisible();
+    await expect(footer.getByText("in beta")).toBeVisible();
+    const links = aboutLinks(page);
+    await expect(links).toHaveText(ABOUT_LINKS.map(([name]) => name));
+    for (const [index, [name, href]] of ABOUT_LINKS.entries()) {
+      await expect(links.nth(index), name).toHaveAttribute("href", href);
+    }
+  },
+);
+
+test(
+  "the closing band's buttons and the footer's links are 44px targets, and the band's buttons show a --panel-fg focus ring",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+
+      const buttons = await band(page).getByRole("link").all();
+      expect(buttons).toHaveLength(2);
+      const links = await aboutLinks(page).all();
+      expect(links).toHaveLength(5);
+      await expectTargets([...buttons, ...links]);
+      await expectRings(page, [...buttons, ...links]);
+
+      // On the dark band the ring is --panel-fg, which the panel shows in either scheme; --accent is dark in light.
+      const panelFg = await tokenColour(page, "--panel-fg");
+      for (const button of buttons) {
+        await button.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(button).toBeFocused();
+        expect(
+          await button.evaluate((el) => getComputedStyle(el).outlineColor),
+          `${await button.textContent()}'s ring at ${width}px`,
+        ).toBe(panelFg);
+      }
+    }
+  },
+);
+
+test(
+  "Tab from the hero's last link, and from the last module's end, reaches the band's Scan your repos and Sign in, then the footer's links in order",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    /** Where the focus is: the footer, or the section by its heading, and the focused element's text. */
+    const focused = () =>
+      page.evaluate(() => {
+        const el = document.activeElement!;
+        const where = el.closest("footer")
+          ? "footer"
+          : (el.closest("section")?.querySelector("h2")?.textContent ?? "?");
+        return `${where}: ${el.textContent?.trim()}`;
+      });
+    const after = [
+      `${BAND_HEADING}: Scan your repos`,
+      `${BAND_HEADING}: Sign in`,
+      ...ABOUT_LINKS.map(([name]) => `footer: ${name}`),
+    ];
+
+    for (const width of [390, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      const at = `at ${width}px`;
+
+      // From the hero's last link, the totals and the modules hold no stop: the band's Scan your repos is next.
+      await page
+        .getByRole("main")
+        .getByRole("link", { name: "What Warden reads and keeps", exact: true })
+        .focus();
+      await page.keyboard.press("Tab");
+      expect(await focused(), at).toBe(after[0]);
+
+      // From the last module's end: its last bullet, made focusable for the test alone.
+      await page
+        .getByRole("region", { name: MODULES[2]!.heading })
+        .getByRole("listitem")
+        .last()
+        .evaluate((item) => {
+          item.setAttribute("tabindex", "-1");
+          (item as HTMLElement).focus();
+        });
+      const reached: string[] = [];
+      while (reached.length < after.length) {
+        await page.keyboard.press("Tab");
+        reached.push(await focused());
+      }
+      expect(reached, at).toEqual(after);
     }
   },
 );
@@ -405,10 +662,14 @@ test(
     const landsOn = async (id: string, how: string) => {
       const { heading } = MODULES.find((module) => module.id === id)!;
       await expect(page.getByRole("heading", { level: 2, name: heading })).toBeInViewport();
+      // At 390px each section reaches the window's top, the last one too: the closing band and the footer under Vouch
+      // leave room to scroll it there (#1522).
       const where = await landing(page, id);
-      expect(where.sectionTop === 0 || where.atBottom, `${how}: ${JSON.stringify(where)}`).toBe(
-        true,
-      );
+      const what = `${how}: ${JSON.stringify(where)}`;
+      // `===`, as a rounded -0.4 is -0.
+      expect(where.sectionTop === 0, what).toBe(true);
+      expect(where.headingClearsBar, what).toBe(true);
+      expect(where.headingInWindow, what).toBe(true);
       // A real load each time: a `goto` to an address that differs from the last only by its anchor is a jump instead.
       expect(await sameDocument(page), `${how} loaded the page`).toBe(false);
     };
@@ -452,7 +713,8 @@ test(
   async ({ page }) => {
     for (const name of ["Sign up", "Scan your repos"]) {
       await page.goto("/");
-      await page.getByRole("link", { name, exact: true }).click();
+      // The hero's Scan your repos, the first on the page (#1522).
+      await page.getByRole("link", { name, exact: true }).first().click();
       await expect(page).toHaveURL(/\/\?sign-in=email$/);
       await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
       await expect(headline(page)).toHaveCount(0);
@@ -486,7 +748,7 @@ test(
   SIGNS_IN_ITSELF,
   async ({ page, signIn }) => {
     await page.goto("/");
-    await page.getByRole("link", { name: "Sign in", exact: true }).click();
+    await barSignIn(page).click();
     await expect(page).toHaveURL(/\/\?sign-in=choose$/);
     await expect(headline(page)).toHaveCount(0);
     await page.getByRole("button", { name: "Sign in with Discord" }).click();
@@ -602,7 +864,7 @@ test.describe("before Clerk loads (#1520)", () => {
       await page.clock.install();
       await blockClerk(page);
       await page.goto("/", BEFORE_CLERK);
-      await page.getByRole("link", { name: "Sign in", exact: true }).click();
+      await barSignIn(page).click();
       await expect(page).toHaveURL(/\/\?sign-in=choose$/);
       await expect(page.getByText("Loading…")).toBeVisible();
       await expect(headline(page)).toHaveCount(0);

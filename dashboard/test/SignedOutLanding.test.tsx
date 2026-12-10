@@ -2,7 +2,13 @@
 // rendered alone; App.test.tsx covers where the app shows it, and e2e/landing.spec.ts what it does in a browser.
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { README_KEEPS_URL } from "../src/install-cards.ts";
+import {
+  DATA_DOC_PAGE_URL,
+  NEW_ISSUE_URL,
+  README_DOCS_URL,
+  README_KEEPS_URL,
+  REPO_URL,
+} from "../src/install-cards.ts";
 import { EMAIL_SIGN_IN } from "../src/SignedOutOverview.tsx";
 import {
   LANDING_TOTALS,
@@ -32,7 +38,8 @@ describe("the landing page", () => {
     expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
   });
 
-  // Every copy of Sign in and Sign up (AccountLinks, #1291); e2e/landing.spec.ts checks which one shows.
+  // Every copy of Sign in and Sign up: the bar's two (AccountLinks, #1291) and the closing band's Sign in (#1522);
+  // e2e/landing.spec.ts checks which of the bar's shows.
   it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
     render(<SignedOutLanding />);
     for (const [name, href] of [
@@ -42,11 +49,11 @@ describe("the landing page", () => {
       const copies = screen.getAllByRole("link", { name });
       for (const link of copies) expect(link).toHaveAttribute("href", href);
     }
-    expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveAttribute(
-      "href",
-      EMAIL_SIGN_IN,
-    );
-    expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveClass("primary");
+    // The hero's and the closing band's (#1522); the hero's is the screen's --accent action.
+    const scans = screen.getAllByRole("link", { name: "Scan your repos" });
+    expect(scans).toHaveLength(2);
+    for (const link of scans) expect(link).toHaveAttribute("href", EMAIL_SIGN_IN);
+    expect(scans[0]).toHaveClass("primary");
   });
 
   it("has one --accent action, Scan your repos: Sign in and Sign up are chip buttons", () => {
@@ -72,7 +79,8 @@ describe("the landing page", () => {
       ["Patch", "#patch"],
       ["Vouch", "#vouch"],
     ]);
-    expect(screen.queryByRole("link", { name: "Docs" })).toBeNull();
+    // The bar's nav names the modules alone; Docs is the footer's (#1522).
+    expect(nav.queryByRole("link", { name: "Docs" })).toBeNull();
     for (const link of nav.getAllByRole("link")) {
       const section = container.querySelector(link.getAttribute("href")!);
       expect(section?.tagName).toBe("SECTION");
@@ -80,9 +88,10 @@ describe("the landing page", () => {
     }
   });
 
-  // #1304 kept the nav and See how it works on the page; #1521's access line adds the one link that leaves it, to the
-  // README's What Warden reads and keeps, as the first-day path's keeps line does.
-  it("points See how it works at the Guard section, and only What Warden reads and keeps at github.com (#1304, #1521)", () => {
+  // #1304 kept the nav and See how it works on the page; #1521's access line adds the one link in the page's main part
+  // that leaves it, to the README's What Warden reads and keeps, as the first-day path's keeps line does. The footer's
+  // links (#1522) are the others.
+  it("points See how it works at the Guard section, and only What Warden reads and keeps and the footer's links at github.com (#1304, #1521, #1522)", () => {
     const { container } = render(<SignedOutLanding />);
     expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
       "href",
@@ -94,7 +103,20 @@ describe("the landing page", () => {
       links
         .filter((link) => /github\.com/.test(link.getAttribute("href") ?? ""))
         .map((link) => [link.textContent, link.getAttribute("href")]),
-    ).toEqual([["What Warden reads and keeps", README_KEEPS_URL]]);
+    ).toEqual([
+      ["What Warden reads and keeps", README_KEEPS_URL],
+      ["What Warden reads and keeps", README_KEEPS_URL],
+      ["What Warden stores", DATA_DOC_PAGE_URL],
+      ["Docs", README_DOCS_URL],
+      ["Source on GitHub", REPO_URL],
+      ["Report a problem", NEW_ISSUE_URL],
+    ]);
+    expect(
+      within(screen.getByRole("main"))
+        .getAllByRole("link")
+        .filter((link) => /github\.com/.test(link.getAttribute("href") ?? ""))
+        .map((link) => link.textContent),
+    ).toEqual(["What Warden reads and keeps"]);
   });
 
   it.each([
@@ -141,12 +163,12 @@ describe("the landing page", () => {
     },
   );
 
-  it("puts the three module sections after the totals strip, in nav order (#1304)", () => {
+  it("puts the three module sections after the totals strip, in nav order, then the closing band (#1304, #1522)", () => {
     const { container } = render(<SignedOutLanding />);
     const order = [...container.querySelectorAll("main > section")].map(
       (section) => section.id || section.getAttribute("aria-label") || section.className,
     );
-    expect(order.slice(-4)).toEqual(["Warden so far", "guard", "patch", "vouch"]);
+    expect(order.slice(-5)).toEqual(["Warden so far", "guard", "patch", "vouch", "landing-band"]);
   });
 
   it("shows three example Findings, one per severity, each with its word and a Default Pack Rule's id", () => {
