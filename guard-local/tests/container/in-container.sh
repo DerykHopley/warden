@@ -48,9 +48,16 @@ systemctl --user is-system-running --wait >/dev/null || true
 systemctl --user show --property=Version >/dev/null
 
 # The keyring, before the cargo tests: `guard-local login` keeps its token there and `service uninstall` deletes it,
-# so it's unlocked first, and the keyring files it writes under the real home are there before any test lists it.
-# --unlock creates the login keyring with this throwaway password, so storing needs no prompt (there's no display).
-echo -n "container-test" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+# so it's set up first, and the keyring files it writes under the real home are there before any test lists it.
+# The login keyring has no password (gnome-keyring's unencrypted, textual format), written before any daemon starts,
+# so every daemon D-Bus starts finds it unlocked, a restarted one included (#1620), and nothing asks for a prompt
+# (there's no display). The container is thrown away, and holds only the tests' made-up tokens.
+keyrings=$HOME/.local/share/keyrings
+mkdir -p "$keyrings"
+chmod 700 "$keyrings"
+printf '[keyring]\ndisplay-name=login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' >"$keyrings/login.keyring"
+chmod 600 "$keyrings/login.keyring"
+printf 'login' >"$keyrings/default"
 expected="guard-local-keyring-check-$RANDOM"
 echo -n "$expected" | secret-tool store --label="Guard Local container check" service guard-local-test account tester
 actual=$(secret-tool lookup service guard-local-test account tester)
@@ -59,6 +66,29 @@ if [[ "$actual" != "$expected" ]]; then
   exit 1
 fi
 echo "keyring: secret-tool store then lookup round-tripped under the container's D-Bus session"
+
+# gnome-keyring 48 can abort under many short-lived Secret Service connections, as the service's keyring reads make
+# (GNOME/gnome-keyring#206, #1620): D-Bus starts a new daemon on the next call, which must find the keyring unlocked
+# too, or every read the tests wait on asks for a prompt there's no display for. So the daemon is killed the way it
+# aborts, and the entry looked up again from the new one.
+daemons=$(pgrep --exact gnome-keyring-d || true)
+if [[ -z $daemons ]]; then
+  echo "in-container.sh: no gnome-keyring-daemon is running after the round-trip" >&2
+  exit 1
+fi
+# shellcheck disable=SC2086 # one PID per word
+kill -TRAP $daemons
+for _ in $(seq 1 50); do
+  pgrep --exact gnome-keyring-d >/dev/null || break
+  sleep 0.1
+done
+actual=$(secret-tool lookup service guard-local-test account tester || true)
+if [[ "$actual" != "$expected" ]]; then
+  echo "in-container.sh: the keyring didn't come back unlocked after its daemon stopped: stored '$expected'," \
+    "looked up '$actual'" >&2
+  exit 1
+fi
+echo "keyring: a restarted gnome-keyring-daemon still finds the entry, with no prompt"
 
 # The container-only cargo tests.
 "$tests" --ignored --test-threads=1 --skip as_root
