@@ -2,8 +2,12 @@
 // absolute, and Warden has no fixed public address in its config, so index.html holds @WARDEN_ORIGIN@ and each answer
 // that serves the page writes the origin the request reached over it, as Guard Local's install script is filled in.
 // The origin comes from the request's Host, so only a plain origin is written, HTML-escaped as well; any other leaves
-// the addresses root-relative. Everything else about the answer stays as `serveStatic` made it: its status and
-// headers, with Content-Length set to the filled page's length.
+// the addresses root-relative.
+//
+// The page is always answered whole, as a 200: a Range request (some link-preview crawlers send one) would otherwise
+// get a part of the template, its placeholder unfilled, so the byte-range headers go. A HEAD gets the filled page's
+// length, the same as its GET. Every other header stays as `serveStatic` made it.
+import { readFile } from "node:fs/promises";
 import type { Context, MiddlewareHandler } from "hono";
 import { ownOrigin, PLAIN_ORIGIN } from "./own-origin.ts";
 
@@ -31,19 +35,30 @@ function pageOrigin(c: Context): string {
   return PLAIN_ORIGIN.test(origin) ? escapeHtml(origin) : "";
 }
 
+/** The file `serveStatic` found for each request, noted by its `onFound`. */
+const servedFiles = new WeakMap<Context, string>();
+
+/** `serveStatic`'s `onFound`: notes the file it serves, so `fillOwnOrigin` can read the whole page whatever was asked. */
+export function noteServedFile(path: string, c: Context): void {
+  servedFiles.set(c, path);
+}
+
 /** Writes the request's origin over the placeholder in each HTML page served after it: the dashboard's index.html. */
 export function fillOwnOrigin(): MiddlewareHandler {
   return async (c, next) => {
     await next();
+    const file = servedFiles.get(c);
     const res = c.res;
-    if (c.req.method !== "GET" || res.status !== 200) return;
-    if (!res.headers.get("Content-Type")?.startsWith("text/html")) return;
-    const page = await res.text();
-    const filled = page.split(OWN_ORIGIN_PLACEHOLDER).join(pageOrigin(c));
+    if (file === undefined || !res.headers.get("Content-Type")?.startsWith("text/html")) return;
+    // The whole file, not the answer's body, which a Range made a part of the file and a HEAD left empty.
+    await res.body?.cancel();
+    const filled = (await readFile(file, "utf8")).split(OWN_ORIGIN_PLACEHOLDER).join(pageOrigin(c));
     const headers = new Headers(res.headers);
+    headers.delete("Content-Range");
+    headers.delete("Accept-Ranges");
     headers.set("Content-Length", String(Buffer.byteLength(filled)));
     // Cleared first: Hono's setter copies the old answer's headers over a new one, its old length too.
     c.res = undefined;
-    c.res = new Response(filled, { status: res.status, statusText: res.statusText, headers });
+    c.res = new Response(c.req.method === "HEAD" ? null : filled, { status: 200, headers });
   };
 }

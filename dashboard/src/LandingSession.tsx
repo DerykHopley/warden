@@ -14,8 +14,9 @@ import { EXAMPLE_SESSION } from "./landing-session.ts";
 import { TickMark } from "./marks.tsx";
 
 /**
- * Where the moment is: `waiting` until the card first comes into view (its arriving parts hidden, under no-preference
- * alone), then `playing`, which runs the moment once and rests on its final frame.
+ * Where the moment is: `waiting` until the card first comes into view (its arriving parts not drawn yet, under
+ * no-preference alone, though a screen reader still reads them), then `playing`, which runs the moment once and rests
+ * on its final frame.
  */
 type Moment = "waiting" | "playing";
 

@@ -89,6 +89,39 @@ describe("the preview card for shared links", () => {
     expect(page).not.toContain("@WARDEN_ORIGIN@");
   });
 
+  // Some link-preview crawlers ask for the page's first bytes only. A part of the file would be the template, its
+  // placeholder unfilled, so the filled page is the answer to any Range: whole, as a 200, with no byte-range headers.
+  it.each([
+    ["/", "bytes=0-524287"],
+    ["/", "bytes=0-99"],
+    ["/", "bytes=999999-"],
+    ["/findings", "bytes=0-524287"],
+  ])("%s with Range %s still answers the whole page, filled in, as a 200", async (path, range) => {
+    const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
+    const res = await app.request(`${ORIGIN}${path}`, { headers: { Range: range } });
+    expect(res.status).toBe(200);
+    const page = await res.text();
+    expect(metaTags(page).get("og:image")).toBe(`${ORIGIN}/preview-card.png`);
+    expect(page).not.toContain("@WARDEN_ORIGIN@");
+    expect(page).toContain("</html>");
+    expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength(page)));
+    expect(res.headers.get("content-range")).toBeNull();
+    expect(res.headers.get("accept-ranges")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toMatch(/default-src 'self'/);
+  });
+
+  it.each(["/", "/findings"])(
+    "a HEAD of %s gives the same Content-Length as its GET",
+    async (path) => {
+      const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
+      const get = await app.request(`${ORIGIN}${path}`);
+      const head = await app.request(`${ORIGIN}${path}`, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-length")).toBe(get.headers.get("content-length"));
+      expect(await head.text()).toBe("");
+    },
+  );
+
   it("serves the image as a 1200×630 PNG", async () => {
     const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
     const res = await app.request(`${ORIGIN}/preview-card.png`);

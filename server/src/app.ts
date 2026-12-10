@@ -64,7 +64,7 @@ import {
   type RoleChanged,
   type TeamMemberRow,
 } from "./members.ts";
-import { fillOwnOrigin } from "./page-origin.ts";
+import { fillOwnOrigin, noteServedFile } from "./page-origin.ts";
 import { idParam, pathId } from "./path-id.ts";
 import { refusedBody } from "./refused-body.ts";
 import {
@@ -965,10 +965,14 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   if (deps.dashboardDir !== undefined) {
     // The page's preview-card tags carry the request's origin (#1566), on `/` and on every route the page answers.
     app.use(fillOwnOrigin());
-    app.use(serveStatic({ root: deps.dashboardDir }));
+    app.use(serveStatic({ root: deps.dashboardDir, onFound: noteServedFile }));
     // Any other page is a dashboard route, which the dashboard's index.html handles. A missing asset or any path
     // with a file extension is a missing file: it stays a 404, not the page.
-    const indexHtml = serveStatic({ root: deps.dashboardDir, path: "index.html" });
+    const indexHtml = serveStatic({
+      root: deps.dashboardDir,
+      path: "index.html",
+      onFound: noteServedFile,
+    });
     app.get(async (c, next) => {
       if (c.req.path.startsWith("/assets/") || /\.[^/]+$/.test(c.req.path)) return next();
       return indexHtml(c, next);

@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { loadEnv } from "vite";
+import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 /** The browser tests' stand-in for @clerk/react: only the `e2e` mode builds it in. */
@@ -9,6 +10,21 @@ const clerkStandIn = fileURLToPath(new URL("./e2e/clerk-stand-in.tsx", import.me
 /** The app's one page, and the preview card's (#1566), which only the `e2e` build adds. */
 const indexPage = fileURLToPath(new URL("./index.html", import.meta.url));
 const previewCardPage = fileURLToPath(new URL("./preview-card.html", import.meta.url));
+
+/**
+ * The preview card's image, which the page's og:image names. The `e2e` build's public folder is e2e/public, not
+ * public/, so this adds the image to that build as well, at the same address.
+ */
+function previewCardImage(): Plugin {
+  const image = fileURLToPath(new URL("./public/preview-card.png", import.meta.url));
+  return {
+    name: "warden-preview-card-image",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "preview-card.png", source: readFileSync(image) });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   // Clerk's publishable key is public by design and goes into the built page. A build without it would load a
@@ -23,7 +39,7 @@ export default defineConfig(({ mode }) => {
     );
   }
   return {
-    plugins: [react()],
+    plugins: [react(), ...(standIn ? [previewCardImage()] : [])],
     resolve: standIn ? { alias: [{ find: /^@clerk\/react$/, replacement: clerkStandIn }] } : {},
     // The stand-in's Clerk script, which it loads before it counts Clerk as loaded (#1520), and the preview card's page
     // (#1566), which e2e/preview-card.spec.ts checks and screenshots: in the `e2e` build alone.

@@ -13,6 +13,24 @@ const WIDTH = 1200;
 const HEIGHT = 630;
 
 test(
+  "the page's og:image loads from the browser tests' build as the 1200×630 PNG",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.goto("/");
+    const address = await page.locator('meta[property="og:image"]').getAttribute("content");
+    expect(address).toMatch(/^http:\/\/[^/]+\/preview-card\.png$/);
+    const res = await page.request.get(address!);
+    expect(res.status()).toBe(200);
+    expect(res.headers()["content-type"]).toBe("image/png");
+    const bytes = await res.body();
+    expect({ width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }).toEqual({
+      width: WIDTH,
+      height: HEIGHT,
+    });
+  },
+);
+
+test(
   "the preview card lays out the mark, the headline, its line and the session's final frame at 1200×630",
   SIGNS_IN_ITSELF,
   async ({ page }) => {

@@ -1538,8 +1538,8 @@ html {
   box-shadow: 0 24px 48px -24px color-mix(in srgb, var(--panel) 75%, transparent);
 }
 
-/* The h2 "Agent session" and, at the row's end, the Example tag (#1521): the "New" pill's look on the panel's
-   colours, --panel-line for --chip and --panel-fg for --fg. */
+/* The h2 "Agent session" and, at the row's end, the Example tag (#1521): a round tag on the panel's colours, outlined
+   in --panel-line (borders and rules on the panel, never a fill) with --panel-fg text. */
 .landing-session-head {
   display: flex;
   flex-wrap: wrap;
@@ -1558,9 +1558,9 @@ html {
 }
 
 .landing-session-tag {
-  padding: 2px 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--panel-line);
   border-radius: 999px;
-  background: var(--panel-line);
   color: var(--panel-fg);
   font-family: var(--font-body);
   font-weight: 500;
@@ -1602,8 +1602,12 @@ html {
 }
 
 /* A flagged step's 2px underline in its Rule's Severity colour, drawn as a background so it can grow left to right,
-   and cloned onto each line the step wraps to. */
+   and cloned onto each line the step wraps to. The panel stays dark in both schemes, and the light scheme's --sev-high
+   and --sev-med are dark too (for text on --bg), about 2.6:1 on it: so here both schemes take the dark scheme's values,
+   over 3:1 on --panel (token-contrast.test.ts holds them to those values and that floor). */
 .landing-session-flag {
+  --sev-high: #e9a25a;
+  --sev-med: #cfa964;
   padding-bottom: 2px;
   background-image: linear-gradient(var(--landing-flag), var(--landing-flag));
   background-repeat: no-repeat;
@@ -1726,15 +1730,20 @@ html {
 /* The moment, played once when the card first comes into view and again on Play again, in about 5 seconds: the steps
    arrive one by one, a caret blinks after the last, the Judge's line comes in, the flagged steps are underlined left to
    right, the two Findings land, then the fix box. Each arrival is a short exponential ease-out (opacity, an 8px rise,
-   a slight blur clearing) from hidden, so a part not yet arrived is hidden, not only see-through. Under reduced motion
-   none of this applies: the card shows its final frame at once, and Play again is hidden. */
+   a slight blur clearing). A part not yet arrived is see-through and drawn at no size (`scale: 0`, held until its
+   arrival starts by landing-held), so nothing of it shows, while it keeps its place in the layout and in the
+   accessibility tree: a screen reader reads the whole card whatever the moment is doing. Under reduced motion none of
+   this applies: the card shows its final frame at once, and Play again is hidden. */
 @media (prefers-reduced-motion: no-preference) {
   .landing-session[data-moment="waiting"] .landing-session-arrive {
-    visibility: hidden;
+    opacity: 0;
+    scale: 0;
   }
 
   .landing-session[data-moment="playing"] .landing-session-arrive {
-    animation: landing-arrive 0.6s cubic-bezier(0.16, 1, 0.3, 1) var(--landing-at) both;
+    animation:
+      landing-arrive 0.6s cubic-bezier(0.16, 1, 0.3, 1) var(--landing-at) both,
+      landing-held 0s var(--landing-at) both;
   }
 
   .landing-session[data-moment="playing"] .landing-session-flag {
@@ -1798,10 +1807,16 @@ html {
 
 @keyframes landing-arrive {
   from {
-    visibility: hidden;
     opacity: 0;
     transform: translateY(8px);
     filter: blur(3px);
+  }
+}
+
+/* Until its arrival starts, a part is drawn at no size; from then on, at its own. */
+@keyframes landing-held {
+  from {
+    scale: 0;
   }
 }
 

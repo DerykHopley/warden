@@ -350,6 +350,33 @@ test(
   },
 );
 
+test(
+  "with motion allowed a screen reader gets the whole session card before and while the moment plays",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.goto("/");
+    await expect(headline(page)).toBeVisible();
+    const whole = [
+      "pnpm test",
+      "flagged two Rules.",
+      "The agent sent a secret off the machine",
+      "guard/agent-reads-secrets",
+      "Cause in acme/shop-web: the agent can read .env files",
+      "Fix PR #42 opened: deny .env reads",
+    ];
+    await expect(sessionCard(page)).not.toBeInViewport();
+    const before = await sessionCard(page).ariaSnapshot();
+    for (const text of whole) expect(before, `before the card enters view`).toContain(text);
+
+    await sessionCard(page).scrollIntoViewIfNeeded();
+    const playing = await sessionCard(page).ariaSnapshot();
+    expect(await fixBox(page).isVisible(), "the fix box not yet arrived").toBe(false);
+    for (const text of whole) expect(playing, `as the moment plays`).toContain(text);
+  },
+);
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(
     `signed out in ${colorScheme}, the session card is on --panel with --panel-fg text`,
