@@ -21,7 +21,7 @@ function anchorOf(heading: string): string {
 /** Each heading's anchor in the README, at any level. */
 const anchors = [...readme.matchAll(/^#{1,6} (.+)$/gm)].map(([, heading]) => anchorOf(heading!));
 
-describe("README_KEEPS_URL and README.md's What Warden reads and keeps", () => {
+describe("The README links' fragments are README.md headings", () => {
   it("names a fragment that is one of the README's headings", () => {
     expect(anchors).toContain(new URL(README_KEEPS_URL).hash.slice(1));
   });

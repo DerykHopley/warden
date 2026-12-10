@@ -7,7 +7,7 @@
 import type { Page } from "@playwright/test";
 import { README_KEEPS_URL } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { expectSmallLabel, labelColours } from "./label-look.ts";
+import { expectSmallLabel, labelColours, tokenColour } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
 
 const HEADLINE = "Secure agents. Secure business.";
@@ -32,10 +32,7 @@ const BAND_LINE =
   "Install Warden's read-only GitHub app, pick the Repos, and press Scan. Your Findings show up here.";
 const band = (page: Page) => page.getByRole("region", { name: BAND_HEADING, exact: true });
 
-/**
- * The footer's nav (#1522): each link's name and address, in order. Sign in's and Scan your repos' addresses are
- * `SIGN_IN_CHOICE` and `EMAIL_SIGN_IN` (SignedOutLanding.tsx), written out as the other tests here write them.
- */
+/** The footer's nav (#1522): each link's name and address, in order. */
 const ABOUT_LINKS = [
   ["What Warden reads and keeps", README_KEEPS_URL],
   ["What Warden stores", "https://github.com/DerykHopley/warden/blob/main/docs/data.md"],
@@ -56,17 +53,6 @@ const heroScan = (page: Page) =>
 /** Sign in in the bar, whichever of its two copies shows (#1291); the closing band has its own (#1522). */
 const barSignIn = (page: Page) =>
   page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true });
-
-/** A colour token as the page computes it, as `rgb(…)`: the scheme the page is in decides its value. */
-const token = (page: Page, name: string) =>
-  page.evaluate((name) => {
-    const probe = document.createElement("span");
-    probe.style.color = `var(${name})`;
-    document.body.append(probe);
-    const value = getComputedStyle(probe).color;
-    probe.remove();
-    return value;
-  }, name);
 
 /**
  * Where the section and its heading sit after a jump to its anchor: the section's top against the window's, whether
@@ -291,7 +277,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       // The dark panel's tokens, as this scheme computes them; the main action inverted, Sign in a --panel-line outline.
       const [panel, panelFg, panelMuted, panelLine] = await Promise.all(
-        ["--panel", "--panel-fg", "--panel-muted", "--panel-line"].map((name) => token(page, name)),
+        ["--panel", "--panel-fg", "--panel-muted", "--panel-line"].map((name) =>
+          tokenColour(page, name),
+        ),
       );
       const look = (locator: typeof region) =>
         locator.evaluate((el) => {
@@ -360,7 +348,7 @@ test(
       await expectRings(page, [...buttons, ...links]);
 
       // On the dark band the ring is --panel-fg, which the panel shows in either scheme; --accent is dark in light.
-      const panelFg = await token(page, "--panel-fg");
+      const panelFg = await tokenColour(page, "--panel-fg");
       for (const button of buttons) {
         await button.focus();
         await page.keyboard.press("Shift+Tab");

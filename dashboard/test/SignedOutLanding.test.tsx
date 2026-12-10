@@ -38,7 +38,8 @@ describe("the landing page", () => {
     expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
   });
 
-  // Every copy of Sign in and Sign up (AccountLinks, #1291); e2e/landing.spec.ts checks which one shows.
+  // Every copy of Sign in and Sign up: the bar's two (AccountLinks, #1291) and the closing band's Sign in (#1522);
+  // e2e/landing.spec.ts checks which of the bar's shows.
   it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
     render(<SignedOutLanding />);
     for (const [name, href] of [
