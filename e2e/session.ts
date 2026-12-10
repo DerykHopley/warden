@@ -162,7 +162,7 @@ export const GRETE: Person = {
  * A sixth Team for spec #341's Control card (e2e/control-card.spec.ts): one Repo Asset, `FIR_REPO`, and a Guard Scan
  * of it under both of 1.3.3's Rules with one Open `guard/unapproved-ai-tool` Finding, so 1.3.3 is Partly evidenced.
  * Its review and its Finding's False positive can't be undone, so no other spec reads Fir's Controls or Findings;
- * e2e/me.spec.ts reads its Lead's Me.
+ * e2e/me.spec.ts reads its Lead's Me, and its Member Joan's (#1553).
  */
 export const FIR = {
   id: "org_e2e_fir",

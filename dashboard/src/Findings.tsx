@@ -53,7 +53,7 @@ import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { JOURNEY_ANCHOR } from "./overview.ts";
 import { findingsViewWords } from "./panel.ts";
 import { useClerkUsers } from "./person-name.ts";
-import { setFirstDayFact } from "./me.ts";
+import { fetchFirstDayStart, setFirstDayFact } from "./me.ts";
 import { askProducts, writeInTeam, type ProductsResult } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -92,10 +92,12 @@ const MODULE_CHOICES: Choice<FindingsView["module"]>[] = [
 
 /**
  * Tells the server the person saw the Team's Findings (#1533), so a Member's and a Lead's first-day step 1 is done by
- * opening this page, not by the Team's Scan: while their first day shows, once the Team has had a Scan and they haven't
- * yet, once the Findings read has answered with the list (`listed`: a failed or refused read showed them nothing), once
- * per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one, the shell
- * reads the start again, so the path moves on.
+ * opening this page, not by the Team's Scan: once the Team has had a Scan and they haven't yet, once the Findings read
+ * has answered with the list (`listed`: a failed or refused read showed them nothing), once per page load and Team.
+ * While their first day shows, the shell's start says whether to; while it's hidden, the shell reads no start, so the
+ * page reads the person's own facts itself, and a visit with the path hidden still counts when they show it again
+ * (#1553). A failed read or send changes nothing; the next page load sends again. After a saved one, the shell reads
+ * the start again, so the path moves on.
  */
 function useFindingsSeen({
   getToken,
@@ -108,20 +110,24 @@ function useFindingsSeen({
   listed: boolean;
 }) {
   const sentFor = useRef<string | null | undefined>(undefined);
+  const readsOwnStart = readsFirstDayStart === false;
   const sends =
-    listed &&
-    readsFirstDayStart !== false &&
-    firstDayStart?.scanRun === true &&
-    !firstDayStart.findingsSeen;
+    listed && (readsOwnStart || (firstDayStart?.scanRun === true && !firstDayStart.findingsSeen));
   useEffect(() => {
     if (!sends || sentFor.current === me.team) return;
     sentFor.current = me.team;
-    void writeInTeam(getToken, me.team, (confirmed) =>
-      setFirstDayFact(confirmed, "findingsSeen"),
-    ).then((result) => {
+    void writeInTeam(getToken, me.team, async (confirmed) => {
+      if (readsOwnStart) {
+        const start = await fetchFirstDayStart(confirmed);
+        if (start.kind !== "first-day-start" || !start.body.scanRun || start.body.findingsSeen) {
+          return { kind: "not-sent" } as const;
+        }
+      }
+      return setFirstDayFact(confirmed, "findingsSeen");
+    }).then((result) => {
       if (result.kind === "saved") refreshStart?.();
     });
-  }, [sends, getToken, me.team, refreshStart]);
+  }, [sends, readsOwnStart, getToken, me.team, refreshStart]);
 }
 
 export function FindingsPage({
