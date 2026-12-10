@@ -504,7 +504,8 @@ const paidKey = (paid: Parameters<typeof anthropicKeyOf>[0]) =>
  * both Anthropic keys paid answer calls for (#1174) is booked by its `answer_cost_by_key`, and the rest of it under its
  * grader's key, or as unsplit when it has no verdict. A failed Anthropic grader call that names its key
  * (`grader_anthropic_key`, #1129) is booked under that key (#1151): a failed regrade's cost, a switched case's rest, and
- * a line's whole cost when its answer was on the same key; an answer on another key still leaves it unsplit.
+ * a line's whole cost when its answer was on the same key. One that also holds its own cost (`grader_cost_usd`, #1371)
+ * is split: that cost under its key, the rest under the answer's. Without it, an answer on another key leaves it unsplit.
  */
 function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const spent = new Map<string, number>();
@@ -530,6 +531,11 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
     } else if (line.error !== null && line.checks !== null && line.grader === undefined) {
       const regraded = line.answer !== null && answered?.has(line.answer);
       if (regraded) add(failedGraderKey ?? REGRADE, line.cost_usd);
+      // The failed grader call's own cost (#1371): that part is its key's, the rest the answer's.
+      else if (failedGraderKey !== undefined && line.grader_cost_usd !== undefined) {
+        add(paidKey(line), line.cost_usd - line.grader_cost_usd);
+        add(failedGraderKey, line.grader_cost_usd);
+      }
       // One key paid for both its answer and its failed grader call, so the one amount is that key's.
       else if (failedGraderKey !== undefined && failedGraderKey === paidKey(line))
         add(failedGraderKey, line.cost_usd);
@@ -1119,7 +1125,8 @@ function summary(views: readonly RunView[]): string {
       "line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit; a failed " +
       "regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade). " +
       "When a failed Anthropic grader call's line names its key, that call's cost shows under that key: a failed " +
-      "regrade's, and a line's whole amount when its answer was on the same key.",
+      "regrade's, and a line's whole amount when its answer was on the same key. A line that also holds that call's " +
+      "own cost shows it under that key and the rest under its answer's key.",
     table(
       [
         "Run",

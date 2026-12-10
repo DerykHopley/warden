@@ -1162,7 +1162,8 @@ type Grading = {
 /**
  * `answer` graded against `record` by `grading`'s grader, and `checks` passed again with its verdict: the line's pass,
  * its grader field and its error (a failed or invalid grader call's). The grader field is the verdict, or, when the call
- * failed, which Anthropic key it was on (`grader_anthropic_key`, #1129) for an `anthropic` grader, else empty. A refused
+ * failed, which Anthropic key it was on (`grader_anthropic_key`, #1129) and its cost (`grader_cost_usd`, #1371) for an
+ * `anthropic` grader, else empty. A refused
  * answer (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's
  * own fault.
  */
@@ -1173,7 +1174,7 @@ async function gradeCase(
   checks: CaseOutcome["checks"],
 ): Promise<{
   pass: boolean | null;
-  graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key">;
+  graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key" | "grader_cost_usd">;
   error: string | null;
 }> {
   let graded: Graded | undefined;
@@ -1193,7 +1194,8 @@ async function gradeCase(
     error,
     record,
   });
-  let graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key"> = {};
+  let graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key" | "grader_cost_usd"> =
+    {};
   if (graded !== undefined)
     graderField = {
       grader: { ...graderOf(model, graded, cleared, tally.grader), ...paidBy(model, keys) },
@@ -1201,7 +1203,9 @@ async function gradeCase(
   else if (error !== null) {
     // The key the failed call was last made on: the backup when it switched to it before failing.
     const { anthropic_key: key } = paidBy(model, keys);
-    if (key !== undefined) graderField = { grader_anthropic_key: key };
+    // With its own cost (#1371), so the report can book it apart from an answer on another key.
+    if (key !== undefined)
+      graderField = { grader_anthropic_key: key, grader_cost_usd: tally.grader };
   }
   return { pass, graderField, error };
 }

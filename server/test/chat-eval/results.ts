@@ -104,6 +104,11 @@ const ResultLineFields = z.strictObject({
    */
   grader_anthropic_key: AnthropicKeyField,
   /**
+   * What that failed grader call cost (#1371), part of `cost_usd`, saved with `grader_anthropic_key`: a line with a
+   * verdict holds it in `grader.cost_usd` instead. Absent where `grader_anthropic_key` is, and on a line from before #1371.
+   */
+  grader_cost_usd: Cost.optional(),
+  /**
    * What the answer call's usage stated; null when it stated none. A regrade's line (#1102) repeats its saved answer's,
    * so a total of tokens reads each (model, case)'s current line, not every line.
    */
@@ -125,13 +130,18 @@ const ResultLineFields = z.strictObject({
 });
 
 /**
- * One case's answer on one model, its checks and, from #1082, the grader's verdict. Its answer's cost by key is at most
- * its cost (#1174 review); the parts are summed apart from the cost, so they may pass it by a float's rounding.
+ * One case's answer on one model, its checks and, from #1082, the grader's verdict. Its answer's cost by key (#1174
+ * review) and its failed grader call's cost (#1371) are each at most its cost; the parts are summed apart from the cost,
+ * so they may pass it by a float's rounding.
  */
 export const ChatEvalResultLine = ResultLineFields.refine(
   ({ answer_cost_by_key: byKey, cost_usd }) =>
     byKey === undefined || byKey.first + byKey.backup <= cost_usd + 1e-9,
   { path: ["answer_cost_by_key"], message: "holds more than the line's cost_usd" },
+).refine(
+  ({ grader_cost_usd: graderCost, cost_usd }) =>
+    graderCost === undefined || graderCost <= cost_usd + 1e-9,
+  { path: ["grader_cost_usd"], message: "is more than the line's cost_usd" },
 );
 
 export type ChatEvalResultLine = z.infer<typeof ChatEvalResultLine>;
