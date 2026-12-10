@@ -1,11 +1,14 @@
 // Story 10, end to end: an Admin opening Warden lands on the Overview, with Quick current after the seeded Scans and the
 // trend over the demo seed; from there she reaches Findings, whose Level line links back to the journey. Then spec
 // #341's stories 8 and 9 on Elm, a Team of their own: "Are we ready for the audit?" answered from VDA ISA 2027.1's
-// Controls as an Admin reviews them through the API, and the journey's Audit-ready card with them; and the section's
-// layout at three widths. The licence link's target and ring are setup.spec.ts's, and the credit's colour a unit
+// Controls as an Admin reviews them through the API, and the journey's Audit-ready item with them; and the section's
+// layout at three widths. #1540: the audit answer leads, the journey is a quiet --surface strip after it, and the Level
+// line lands on it. The licence link's target and ring are setup.spec.ts's, and the credit's colour a unit
 // test's: neither is read again here.
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll } from "./a11y.ts";
+import { tokenColour } from "./label-look.ts";
+import { isOnTop } from "./on-top.ts";
 import { ADA, ELM, expect, ISA_PATH, MARY, sendAsAdmin, switchCatalogue, test } from "./session.ts";
 
 test("Ada lands on Overview, sees Quick current and the trend, and goes to Findings and back by the Level line", async ({
@@ -34,11 +37,119 @@ test("Ada lands on Overview, sees Quick current and the trend, and goes to Findi
   await expect(page).toHaveURL(/\/findings$/);
   await expect(page.locator(".level-line")).toHaveText("Level: Quick · see the journey");
 
+  // #1540: the journey sits after the audit answer, so the link lands on its heading. A phone's short window, so the
+  // heading starts below it: Overview opened at its top doesn't show it.
+  await page.setViewportSize({ width: 390, height: 500 });
   await page.getByRole("link", { name: "see the journey" }).click();
-  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page).toHaveURL(/\/overview#journey$/);
   await expect(page.locator(".trend-line")).toHaveText(
     "Open Findings went from 0 to 7 in 30 days; fix rate 9%.",
   );
+  const heading = page.getByRole("heading", { level: 2, name: "The journey" });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  // At the top, as far as the page scrolls, and clear of the header, which scrolled away above it.
+  const landed = await heading.evaluate((h) => {
+    const scrolling = document.scrollingElement!;
+    return {
+      top: h.getBoundingClientRect().top,
+      atBottom: scrolling.scrollTop + window.innerHeight >= scrolling.scrollHeight - 1,
+      headerBottom: document.querySelector(".app-header")!.getBoundingClientRect().bottom,
+    };
+  });
+  expect(landed.top < 16 || landed.atBottom, `the heading's top, ${landed.top}px`).toBe(true);
+  expect(landed.headerBottom).toBeLessThanOrEqual(landed.top);
+  expect(await isOnTop(heading)).toBe(true);
+});
+
+// #1540: the audit answer leads, so at a phone's width its heading is in the first screen, and the journey after it.
+test("at 390px, Ada's Overview puts the audit heading above the journey's, within the first 844px", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(ADA);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/overview");
+
+  const auditHeading = page.getByRole("heading", { level: 2, name: "Are we ready for the audit?" });
+  const journeyHeading = page.getByRole("heading", { level: 2, name: "The journey" });
+  await expect(journeyHeading).toBeVisible();
+  const auditBox = (await auditHeading.boundingBox())!;
+  const journeyBox = (await journeyHeading.boundingBox())!;
+  expect(auditBox.y + auditBox.height).toBeLessThanOrEqual(journeyBox.y);
+  expect(auditBox.y).toBeLessThan(844);
+  await expectNoSidewaysScroll(page);
+});
+
+/** The journey strip's items and their bars as the page draws them: background, outline, and each bar's colours. */
+const stripLook = (page: Page) =>
+  page.locator(".journey-item").evaluateAll((items) =>
+    items.map((item) => {
+      const style = getComputedStyle(item);
+      const bar = item.querySelector(".journey-bar")!;
+      return {
+        state: item.getAttribute("data-state"),
+        background: style.backgroundColor,
+        outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+        shadow: style.boxShadow,
+        barHeight: bar.getBoundingClientRect().height,
+        track: getComputedStyle(bar).backgroundColor,
+        fill: getComputedStyle(bar.firstElementChild!).backgroundColor,
+      };
+    }),
+  );
+
+// #1540: the journey is a quiet strip, not dark cards: every item on --surface in both schemes, the current Level
+// outlined in 1px --focus-line, the bars a --line track with a bronze fill; and short, at most 160px, where its items
+// sit side by side.
+test("Ada's journey strip is on --surface in light and dark, the current Level outlined, and at most 160px tall at 1024 and 1600px", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(ADA);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/overview");
+  await expect(page.locator(".journey-item")).toHaveCount(3);
+
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const token = Object.fromEntries(
+      await Promise.all(
+        ["--surface", "--panel", "--line", "--focus-line", "--gold"].map(
+          async (name) => [name, await tokenColour(page, name)] as const,
+        ),
+      ),
+    );
+    expect(token["--surface"], "the two surfaces differ, so the check tells them apart").not.toBe(
+      token["--panel"],
+    );
+    const items = await stripLook(page);
+    expect(items.map((item) => item.state)).toEqual(["current", "not-started", "not-started"]);
+    for (const item of items) {
+      expect(item, `${item.state} item in ${scheme}`).toEqual({
+        state: item.state,
+        background: token["--surface"],
+        outline:
+          item.state === "current"
+            ? `solid 1px ${token["--focus-line"]}`
+            : expect.stringMatching(/^none /),
+        shadow: "none",
+        barHeight: 6,
+        track: token["--line"],
+        fill: token["--gold"],
+      });
+    }
+  }
+
+  for (const width of [1024, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    const strip = (await page.getByRole("list", { name: "The journey" }).boundingBox())!;
+    expect(strip.height, `the strip's height at ${width}px`).toBeLessThanOrEqual(160);
+    const tops = await page
+      .locator(".journey-item")
+      .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+    expect(new Set(tops).size, `the items side by side at ${width}px`).toBe(1);
+  }
 });
 
 const ISA_REFS = ["1.3.3", "1.3.4", "4.1.3", "5.2.4"];
@@ -114,10 +225,11 @@ test("Elm's Overview answers from ISA2027's Controls as Mary reviews them, and i
 
 // Spec #225's story 12 (#500). The browser tests run no Judge (it would call a model), so Acme's real answer comes back
 // at Standard with the hook sending and three sessions judged, one needing human review: what the server answers for
-// those rows is overview-api.test.ts's, and every other case of the card is overview.test.ts's. One width per layout
-// mode: the cards stack under 640px and sit three in a row from 640px; Overview changes nothing at 1100px (#1345).
-for (const width of [390, 1024]) {
-  test(`at ${width}px, Ada's Overview at Standard shows the Standard card current, full, with its sessions judged, and Quick done (#225 story 12)`, async ({
+// those rows is overview-api.test.ts's, and every other case of the item is overview.test.ts's. The strip's items
+// stack under 640px and sit three in a row from 640px; Overview changes nothing at 1100px (#1345). 1600px too, where
+// the strip's items are widest (#1540).
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, Ada's Overview at Standard shows the Standard item current, full, with its sessions judged, and Quick done (#225 story 12)`, async ({
     page,
     signIn,
   }) => {

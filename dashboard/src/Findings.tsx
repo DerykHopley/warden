@@ -50,6 +50,7 @@ import {
   type LastScan,
 } from "./findings.ts";
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
+import { JOURNEY_ANCHOR } from "./overview.ts";
 import { findingsViewWords } from "./panel.ts";
 import { useClerkUsers } from "./person-name.ts";
 import { askProducts, type ProductsResult } from "./products.ts";
@@ -317,7 +318,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
 function LevelLine({ level }: { level: Level }) {
   return (
     <p className="level-line">
-      Level: {LEVEL_WORDS[level]} · <a href="/overview">see the journey</a>
+      Level: {LEVEL_WORDS[level]} · <a href={`/overview#${JOURNEY_ANCHOR}`}>see the journey</a>
     </p>
   );
 }

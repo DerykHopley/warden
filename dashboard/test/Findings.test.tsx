@@ -626,7 +626,7 @@ describe("the Level line", () => {
     expect(line).toHaveClass("level-line");
     expect(within(line).getByRole("link", { name: "see the journey" })).toHaveAttribute(
       "href",
-      "/overview",
+      "/overview#journey",
     );
     const summary = screen.getByRole("heading", { level: 1 });
     expect(line.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -1,6 +1,7 @@
-// The Overview page (story 10, and spec #341's stories 8 and 9; docs/design.md direction E): where the Team is on the
-// journey (Quick, Standard, Audit-ready), the trend over 30 days, and "Are we ready for the audit?", answered from the
-// Catalogues the Team has on, one row per judged Control, with each Catalogue's credit. A Lead and an Admin land here.
+// The Overview page (story 10, and spec #341's stories 8 and 9; docs/design.md direction E): "Are we ready for the
+// audit?" first, answered from the Catalogues the Team has on, one row per judged Control, with each Catalogue's credit;
+// then where the Team is on the journey (Quick, Standard, Audit-ready) as a compact strip (#1540), and the trend over 30
+// days. A Lead and an Admin land here.
 // Each row is a button that opens its Control in the Ask Warden panel's card (spec #341, slice 7a); the focused
 // Control lives in the address, as the Findings page's focused Finding does.
 import type { AuditAnswer, AuditCatalogue, AuditControl, Role } from "@warden/contracts";
@@ -14,6 +15,7 @@ import {
   controlGoneNotice,
   controlsByCatalogue,
   focusedControl,
+  JOURNEY_ANCHOR,
   JOURNEY_STATE_WORDS,
   journeyCards,
   namesControl,
@@ -37,17 +39,17 @@ function showInAddress(control: ControlInAddress) {
   }
 }
 
-/** The audit heading, for an address at `#audit`; nothing for any other anchor. */
-const findAuditHeading = (anchor: string) =>
-  anchor === AUDIT_ANCHOR ? document.getElementById(AUDIT_ANCHOR) : null;
+/** The audit heading for an address at `#audit`, the journey's at `#journey`; nothing for any other anchor. */
+const findAnchorHeading = (anchor: string) =>
+  anchor === AUDIT_ANCHOR || anchor === JOURNEY_ANCHOR ? document.getElementById(anchor) : null;
 
 export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps) {
   const call = useOverview(getToken, me.team, onSessionEnded);
   const body =
     call.result !== "loading" && call.result.kind === "overview" ? call.result.body : null;
   const audit = body?.audit ?? null;
-  // The audit section shows once the read answers, after the browser's own jump to `#audit`.
-  useLandOnAnchor(body !== null, findAuditHeading);
+  // The audit section and the journey show once the read answers, after the browser's own jump to their anchor.
+  useLandOnAnchor(body !== null, findAnchorHeading);
 
   // A Control the answer doesn't hold selects nothing; until the answer arrives it's kept as the address has it.
   const [selected, setSelected] = useState(() => controlInAddress(location.search));
@@ -174,16 +176,19 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {body !== null && (
         <>
-          <ol className="journey" aria-label="The journey">
+          <AuditSection audit={body.audit} role={me.role} selected={shown} onSelect={select} />
+          <h2 id={JOURNEY_ANCHOR} className="journey-heading">
+            The journey
+          </h2>
+          <ol className="journey" aria-labelledby={JOURNEY_ANCHOR}>
             {journeyCards(body.level, body.last_scan_at, body.audit, {
               agent_sessions: body.agent_sessions,
               period_days: body.period_days,
             }).map((card) => (
-              <JourneyCard key={card.level} card={card} />
+              <JourneyItem key={card.level} card={card} />
             ))}
           </ol>
           <p className="trend-line">{trendLine(body)}</p>
-          <AuditSection audit={body.audit} role={me.role} selected={shown} onSelect={select} />
         </>
       )}
     </>
@@ -193,16 +198,18 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
 /** What the audit section's rows need: which Control is focused, and selecting one. */
 type Selection = { selected: ControlInAddress; onSelect: (control: AuditControl) => void };
 
-/** One Level on the journey: its word, what it adds, its bar, its state in words, and its next step. */
-function JourneyCard({ card }: { card: JourneyCardView }) {
+/** One Level on the journey strip: its word with its state in words on the same line, its bar, and its notes. */
+function JourneyItem({ card }: { card: JourneyCardView }) {
   return (
     <li
-      className="journey-card"
+      className="journey-item"
       data-state={card.state}
       aria-current={card.state === "current" ? "step" : undefined}
     >
-      <span className="journey-level">{card.word}</span>
-      <span className="journey-adds">{card.adds}</span>
+      <span className="journey-head">
+        <span className="journey-level">{card.word}</span>{" "}
+        <span className="journey-state">{JOURNEY_STATE_WORDS[card.state]}</span>
+      </span>
       <span
         className="journey-bar"
         role="progressbar"
@@ -213,7 +220,6 @@ function JourneyCard({ card }: { card: JourneyCardView }) {
       >
         <span className="journey-bar-fill" style={{ width: `${card.progress}%` }} />
       </span>
-      <span className="journey-state">{JOURNEY_STATE_WORDS[card.state]}</span>
       {card.notes.map((note) => (
         <span key={note} className="journey-note">
           {note}

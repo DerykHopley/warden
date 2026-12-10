@@ -24,8 +24,8 @@ const PAIRS: [string, string][] = [
 ];
 
 /**
- * The text the dark panel cards put on screen (spec #1448, stories 6 and 7: Start here's cards and Overview's journey
- * cards): the cards' own text on `--panel`, each Severity pill's word on its tint, and the bronze "Fix these first"
+ * The text the dark panel cards put on screen (spec #1448, story 6: Start here's cards; Overview's journey was story
+ * 7's until #1540 made it a `--surface` strip): the cards' own text on `--panel`, each Severity pill's word on its tint, and the bronze "Fix these first"
  * eyebrow on the page. Never `--gold` on `--panel`: bronze is only a bar's fill there, not text.
  */
 const PANEL_CARD_PAIRS: [string, string][] = [

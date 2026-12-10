@@ -1,7 +1,7 @@
 // The Team's Level, trend and audit answer as the server answers them (GET /api/overview), and the Overview's rules:
-// each journey card's state and next step, the trend line's words, and the audit answer's line, its rows by Catalogue,
-// the Verdict each row shows and the Control the address focuses (docs/design.md, Components: Journey card, Trend
-// line, Audit answer, Audit Control row).
+// each journey Level's state and next step, the trend line's words, and the audit answer's line, its rows by
+// Catalogue, the Verdict each row shows and the Control the address focuses (docs/design.md, Components: Journey strip,
+// Trend line, Audit answer, Audit Control row).
 import {
   hasReview,
   Level,
@@ -20,6 +20,9 @@ import { useWardenCall } from "./warden-call.tsx";
 
 /** The audit section's id on the Overview: an Admin's first day links to it (`/overview#audit`, #945). */
 export const AUDIT_ANCHOR = "audit";
+
+/** The journey's heading's id on the Overview: the Findings Level line's "see the journey" links to it (#1540). */
+export const JOURNEY_ANCHOR = "journey";
 
 export type OverviewResult =
   /** The overview of `body.team`, the Team the server answered about. */
@@ -66,20 +69,13 @@ export const JOURNEY_STATE_WORDS: Record<JourneyState, string> = {
   "not-started": "Not started",
 };
 
-/** One journey card: its Level, what that Level adds, its state, its bar (0 to 100) and the lines under it. */
+/** One Level on the journey strip: its Level, its state, its bar (0 to 100) and the lines under it. */
 export type JourneyCardView = {
   level: Level;
   word: string;
-  adds: string;
   state: JourneyState;
   progress: number;
   notes: string[];
-};
-
-const ADDS: Record<Level, string> = {
-  quick: "Repo scan and top fixes",
-  standard: "Agent hook and the Judge",
-  audit_ready: "Evidence for an audit",
 };
 
 /** `count` of what `one` names, in the singular or plural: "1 Gap", "2 Gaps". */
@@ -147,7 +143,7 @@ export function journeyCards(
   const at = Level.options.indexOf(level);
   return Level.options.map((cardLevel, i) => {
     const state: JourneyState = i < at ? "done" : i === at ? "current" : "not-started";
-    const card = { level: cardLevel, word: LEVEL_WORDS[cardLevel], adds: ADDS[cardLevel], state };
+    const card = { level: cardLevel, word: LEVEL_WORDS[cardLevel], state };
     if (cardLevel === "quick" && state === "done" && lastScanAt === null) {
       return { ...card, state: "not-started", ...NO_SCAN_YET };
     }

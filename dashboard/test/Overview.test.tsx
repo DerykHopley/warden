@@ -1,9 +1,9 @@
-// The Overview page (story 10, and spec #341's stories 8 and 9): the journey cards with their states in words and their
-// bars, the trend line, the audit section with its answer, Setup pointer, Control rows and credit, and each answer GET
-// /api/overview can get. It renders OverviewPage alone with spy props, Warden's server faked; focusing a Control in
-// the Ask Warden panel (spec #341, slice 7a) renders the whole App, Clerk faked. Which card is in which state, the
-// trend's and the answer's wordings, and which rows a Catalogue shows with which Verdict, are tested below the page, in
-// overview.test.ts; the Control card's parts, in ControlCard.test.tsx.
+// The Overview page (story 10, and spec #341's stories 8 and 9): the audit section with its answer, Setup pointer,
+// Control rows and credit, then the journey strip with its states in words and its bars (#1540), the trend line, and
+// each answer GET /api/overview can get. It renders OverviewPage alone with spy props, Warden's server faked; focusing
+// a Control in the Ask Warden panel (spec #341, slice 7a) renders the whole App, Clerk faked. Which Level is in which
+// state, the trend's and the answer's wordings, and which rows a Catalogue shows with which Verdict, are tested below
+// the page, in overview.test.ts; the Control card's parts, in ControlCard.test.tsx.
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AuditAnswer, OverviewBody, Role } from "@warden/contracts";
@@ -76,19 +76,44 @@ const cardOf = (word: string) => {
 };
 
 describe("the journey", () => {
-  it("shows each card's word, what it adds, its bar, its state in words and its notes", async () => {
+  it("shows each Level's word, its state in words, its bar and its notes, and not what it adds (#1540)", async () => {
     open({ audit: isaOn({ waiting: 1, controls: [reviewedRow("1.3.3"), auditRow("1.3.4")] }) });
     await screen.findByRole("list", { name: "The journey" });
     const quick = cardOf("Quick");
-    expect(quick.getByText("Repo scan and top fixes")).toBeInTheDocument();
     expect(quick.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
-    expect(quick.getByText("Current")).toBeInTheDocument();
+    expect(quick.getByText("Current")).toHaveClass("journey-state");
     expect(quick.getByText(`Last Scan: ${scannedOn}`)).toBeInTheDocument();
     expect(quick.getByText("Next: Standard adds the agent hook and the Judge")).toBeInTheDocument();
-    // The Audit-ready card's note comes from the audit answer the page passes journeyCards.
+    // The Audit-ready item's note comes from the audit answer the page passes journeyCards.
     expect(cardOf("Audit-ready").getByText("1 of 2 Controls have a review")).toHaveClass(
       "journey-note",
     );
+    // What each Level adds was the dark journey cards' line; the strip leaves it out.
+    for (const adds of [
+      "Repo scan and top fixes",
+      "Agent hook and the Judge",
+      "Evidence for an audit",
+    ]) {
+      expect(within(journey()).queryByText(adds)).not.toBeInTheDocument();
+    }
+  });
+
+  it("comes after the whole audit section, under its own h2, with the trend line after it (#1540)", async () => {
+    open({ audit: isaOn() });
+    const list = await screen.findByRole("list", { name: "The journey" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Are we ready for the audit?",
+      "The journey",
+    ]);
+    const heading = screen.getByRole("heading", { level: 2, name: "The journey" });
+    expect(heading).toHaveAttribute("id", "journey");
+    const follows = (a: Node, b: Node) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    // The audit section ends (its last Catalogue's licence) before the journey's heading starts.
+    const audit = screen.getByRole("region", { name: "Are we ready for the audit?" });
+    expect(follows(audit, heading) && !audit.contains(heading)).toBe(true);
+    expect(follows(heading, list)).toBe(true);
+    expect(follows(list, document.querySelector(".trend-line")!)).toBe(true);
   });
 });
 
@@ -117,6 +142,21 @@ describe("the page", () => {
       await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
       expect(scrolled.mock.contexts[0]).toBe(
         screen.getByRole("heading", { level: 2, name: "Are we ready for the audit?" }),
+      );
+    });
+
+    it("opened at #journey, from the Findings Level line, brings the journey's heading into view once the Overview answers (#1540)", async () => {
+      const read = deferred<Response>();
+      open({}, { overview: () => read.promise });
+      window.history.replaceState(null, "", "/overview#journey");
+
+      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
+      expect(scrolled).not.toHaveBeenCalled();
+      read.resolve(answer());
+
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+      expect(scrolled.mock.contexts[0]).toBe(
+        screen.getByRole("heading", { level: 2, name: "The journey" }),
       );
     });
   });
@@ -450,7 +490,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     expect(cardOf("1.3.3")).toBeNull();
   });
 
-  // #395: an answer asked for again that no longer holds the focused Control says so, above the journey.
+  // #395: an answer asked for again that no longer holds the focused Control says so, under the page's heading.
   describe("when an answer asked for again no longer holds the focused Control (#395)", () => {
     /** ISA2027 still on, with every row but 1.3.3. */
     const without133 = () =>
@@ -478,15 +518,18 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       });
     }
 
-    /** The notice reads `words` exactly, as the page's alert above the journey, and 1.3.3's card is gone. */
+    /** The notice reads `words` exactly, as the page's alert under its heading, and 1.3.3's card is gone. */
     async function expectNotice(words: string) {
       const notice = await screen.findByText(words);
       expect(notice.textContent).toBe(words);
       expect(notice).toHaveAttribute("role", "alert");
       expect(notice).toHaveClass("notice");
+      const heading = screen.getByRole("heading", { level: 1, name: "Overview" });
+      const audit = screen.getByRole("region", { name: "Are we ready for the audit?" });
       expect(
-        notice.compareDocumentPosition(journey()) & Node.DOCUMENT_POSITION_FOLLOWING,
+        heading.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      expect(notice.compareDocumentPosition(audit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       await vi.waitFor(() => expect(card133()).toBeNull());
     }
 
