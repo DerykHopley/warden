@@ -196,8 +196,7 @@ for page in judge-eval.html ask-warden-eval.html; do
 done
 assert_line "the stylesheet: the switch shows Recall on its radio, with no script" \
   "#rules-recall:checked ~ .chart-recall" "$(cat "$scratch/site/style.css")"
-# By its path in the repo: the lint skips a path through a hidden folder, as a checkout under .claude/ would be.
-(cd "$root" && python3 scripts/design-lint.py scripts/build-pages.mjs >/dev/null 2>&1) ||
+python3 "$root/scripts/design-lint.py" "$build" >/dev/null 2>&1 ||
   fail "build-pages.mjs: a colour outside the tokens"
 pass "build-pages.mjs: no colour outside the tokens"
 
