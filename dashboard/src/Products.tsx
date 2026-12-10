@@ -545,8 +545,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
       {/* For every Role and in every state, so a new person can tell what the form is for (#971). */}
       <p className="muted">
         A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to
-        tie it to them, and the frameworks it uses with their versions: Warden checks those versions
-        against known vulnerabilities (CVEs) and opens Patch Findings on the Product.
+        tie it to them, and the Dependencies it uses with their versions: Warden checks those
+        versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.
       </p>
       {gone && (
         <p className="notice" role="alert">
@@ -569,7 +569,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
           </button>
           {names === null && (
             <>
-              <p className="form-note">Couldn't load the frameworks.</p>
+              <p className="form-note">Couldn't load the Dependency list.</p>
               <button
                 ref={namesRetryRef}
                 type="button"
@@ -976,7 +976,8 @@ function ProductForm(props: {
           )}
         </fieldset>
         <fieldset className="field">
-          <legend className="group-label">Frameworks</legend>
+          {/* The screen's word is the glossary's Dependency (#1530); the code and the API keep "framework". */}
+          <legend className="group-label">Dependencies</legend>
           {draft.dependencies.map((row, i) => {
             const name = nameOf(row.framework);
             // The row's own framework, then those no other row has picked, in the API's order; a framework Warden no
@@ -988,9 +989,9 @@ function ProductForm(props: {
             return (
               <div key={row.key} className="dependency-fields">
                 <label className="field">
-                  <span className="field-label">Framework</span>
+                  <span className="field-label">Name</span>
                   <select
-                    aria-label={`Framework, ${name}`}
+                    aria-label={`Dependency, ${name}`}
                     data-row-focus={rowFocus.framework(row.key)}
                     value={row.framework}
                     onChange={(event) => setDependency(row.key, { framework: event.target.value })}
@@ -1080,7 +1081,7 @@ function ProductForm(props: {
                 });
               }}
             >
-              Add a framework
+              Add a Dependency
             </button>
           )}
         </fieldset>
