@@ -6,8 +6,9 @@
     <meta name="color-scheme" content="light dark" />
     <title>Warden</title>
     <!-- The preview card a shared link shows (#1566): the landing's lede, and its 1200×630 image (public/, made by
-         e2e/preview-card.spec.ts). The server writes its own origin, as the request reached it, over @WARDEN_ORIGIN@
-         (server/src/page-origin.ts), so og:image and og:url are absolute with no host typed in here. -->
+         e2e/preview-card.spec.ts). The server writes its own origin, as the request reached it, over the origin
+         placeholder in og:url and og:image (server/src/page-origin.ts), so both are absolute with no host typed in
+         here. The placeholder appears nowhere else in this file, as the server fills in every copy. -->
     <meta
       name="description"
       content="Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and vulnerable Dependencies, then turns Findings into audit-ready evidence."

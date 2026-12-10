@@ -42,6 +42,17 @@ test(
     await expect(
       page.getByRole("heading", { level: 1, name: "Secure agents. Secure business." }),
     ).toBeVisible();
+    // The two-line headline: "Secure agents." on one line and "Secure business." on the next, each whole, with
+    // neither running past the words' column.
+    await page.evaluate(() => document.fonts.ready);
+    const headline = await page.locator("h1").evaluate((h1) => {
+      const lineHeight = parseFloat(getComputedStyle(h1).lineHeight);
+      return {
+        lines: Math.round(h1.getBoundingClientRect().height / lineHeight),
+        overflows: h1.scrollWidth > h1.clientWidth,
+      };
+    });
+    expect(headline).toEqual({ lines: 2, overflows: false });
     await expect(
       page.getByText("Agent sessions and Repos, read for risk. Findings fixed by PR.", {
         exact: true,

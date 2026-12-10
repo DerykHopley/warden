@@ -69,6 +69,16 @@ describe("the preview card for shared links", () => {
     },
   );
 
+  // The server fills in every placeholder in the page, so one anywhere else (a comment's wording) would get the origin.
+  it("index.html holds the origin placeholder only in og:url and og:image", () => {
+    const page = readFileSync(join(DASHBOARD, "index.html"), "utf8");
+    const holders = page.split("\n").filter((line) => line.includes("@WARDEN_ORIGIN@"));
+    expect(holders.map((line) => line.trim())).toEqual([
+      '<meta property="og:url" content="@WARDEN_ORIGIN@/" />',
+      '<meta property="og:image" content="@WARDEN_ORIGIN@/preview-card.png" />',
+    ]);
+  });
+
   it("takes https from X-Forwarded-Proto, as the Guard Local install script does", async () => {
     const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
     const res = await app.request("http://warden.test:8443/", {

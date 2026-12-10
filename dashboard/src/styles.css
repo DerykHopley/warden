@@ -1864,9 +1864,12 @@ html {
   font-size: 1.75rem;
 }
 
+/* Two lines, as docs/design.md's Landing page row says: "Secure agents." and "Secure business.", each whole, so the
+   size is the largest at which "Secure business." fits the words' 456px column. */
 .preview-card .landing-headline {
   margin: 28px 0 24px;
-  font-size: 4.25rem;
+  font-size: 3.625rem;
+  white-space: nowrap;
 }
 
 /* The card keeps its own height here; on the landing it stretches across its column. */
