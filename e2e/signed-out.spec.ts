@@ -2,7 +2,9 @@
 // installs sees, changes and sends where, and signs in with Discord or email from there. No one is signed in: each
 // test is tagged as signing in itself, and signs no one in. The Clerk stand-in records each `sso` call on
 // `window.__WARDEN_E2E_SSO_CALLS__`; a real Discord round trip is a live-only preview step (slice 6).
+import { INSTALL_CARDS } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { expect, SIGNS_IN_ITSELF, test } from "./session.ts";
 
 const CARDS = [
@@ -46,6 +48,33 @@ for (const path of ["/?sign-in=choose", "/people"]) {
         await expectNoSidewaysScroll(page);
         await expectTargets([discord, email, ...links]);
         await expectRings(page, [discord, email, ...links]);
+      }
+    },
+  );
+}
+
+// Spec #1448, story 11 (#1489): each install card's terms wear the app's Small label, as the rest of the app's labels
+// do, over their words as written. Token values are resolved in the page, so the test follows the scheme.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    `signed out at /?sign-in=choose in ${colorScheme}, each install card's Sees, Changes and Leaves for wear the Small label over their words`,
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.goto("/?sign-in=choose");
+      const { muted } = await labelColours(page);
+      for (const card of INSTALL_CARDS) {
+        const region = page.getByRole("region", { name: card.name });
+        await expect(region.getByRole("term")).toHaveText(["Sees", "Changes", "Leaves for"]);
+        for (const term of await region.getByRole("term").all()) {
+          await expectSmallLabel(term, muted, "500");
+        }
+        await expect(region.getByRole("definition")).toHaveText([
+          card.sees,
+          card.changes,
+          card.leavesLine,
+        ]);
       }
     },
   );

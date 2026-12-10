@@ -12,7 +12,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type RefObject,
@@ -32,6 +31,7 @@ import { ChatAnswer } from "./ChatAnswer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 import { DetailCard } from "./DetailCard.tsx";
 import { shortId } from "./findings.ts";
+import { PanelToolIcon, type PanelToolIconName } from "./marks.tsx";
 import {
   askWardenLabel,
   coversPage,
@@ -39,6 +39,8 @@ import {
   PANEL_WIDTH,
   panelReducer,
   panelShownAs,
+  panelShownWidth,
+  panelWidthCap,
   PIN_FROM,
   startingPanel,
   type PagePanel,
@@ -124,9 +126,35 @@ function useWindowWidth(): number {
   return width;
 }
 
+/** The document's width now: the window's less a classic scroll bar; jsdom, which lays nothing out, says 0. */
+const readPageWidth = () => document.documentElement.clientWidth || window.innerWidth;
+
+/**
+ * The document's width (`readPageWidth`), the width the frame lays out in, kept current as the window resizes and as a
+ * classic scroll bar comes or goes with the page's length (the root's box resizes then, the window doesn't).
+ */
+function usePageWidth(): number {
+  const [width, setWidth] = useState(readPageWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(readPageWidth());
+    window.addEventListener("resize", onResize);
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
+    resizes?.observe(document.documentElement);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      resizes?.disconnect();
+    };
+  }, []);
+  return width;
+}
+
 export type PanelControls = {
-  /** What shows. */
+  /** What shows. Its width is the stored one; `shownWidth` is what the window has room for. */
   state: PanelState;
+  /** The width that shows at the window's width now (`panelShownWidth`): it follows the window as it resizes. */
+  shownWidth: number;
+  /** The widest the panel shows at the window's width now (`panelWidthCap`): the divider's most. */
+  widthCap: number;
   /** The person's choice of mode: it shows, and it's stored. */
   choose: (mode: PanelMode) => void;
   /** A mode that shows without being stored. */
@@ -189,7 +217,21 @@ export function usePanelState(): PanelControls {
   useEffect(() => {
     focusAfterUncover?.notice.current?.focus();
   }, [focusAfterUncover]);
-  return { state: shown, choose, show, resize, commit, openFloating, uncover };
+  const windowWidth = useWindowWidth();
+  const pageWidth = usePageWidth();
+  const shownWidth = panelShownWidth(shown, windowWidth, pageWidth);
+  const widthCap = panelWidthCap(shown.mode, windowWidth, pageWidth);
+  return {
+    state: shown,
+    shownWidth,
+    widthCap,
+    choose,
+    show,
+    resize,
+    commit,
+    openFloating,
+    uncover,
+  };
 }
 
 export type AskWardenChat = {
@@ -417,11 +459,17 @@ export function useAskWardenChat({
   };
 }
 
-/** The panel header's chat buttons, in order, with their names. */
+/** The panel header's chat buttons, in order, with their names and icons (story 9 of spec #1448). */
 const CHAT_BUTTONS = [
-  ["new", "New chat"],
-  ["clear", "Clear chat"],
-] as const satisfies readonly (readonly [ChatChange, string])[];
+  ["new", "New chat", "pencil"],
+  ["clear", "Clear chat", "bin"],
+] as const satisfies readonly (readonly [ChatChange, string, PanelToolIconName])[];
+
+/** The header's Pin button, by whether the panel is pinned: its name, its icon and the mode a press chooses. */
+const PIN_BUTTON = {
+  pinned: { name: "Unpin", icon: "pushpin-filled", target: "floating" },
+  unpinned: { name: "Pin", icon: "pushpin", target: "pinned" },
+} as const satisfies Record<string, { name: string; icon: PanelToolIconName; target: PanelMode }>;
 
 /** Not asked: the Proposals load while the detail card shows. */
 const NOT_ASKED = { kind: "not-asked" } as const;
@@ -618,25 +666,31 @@ export function AskWardenPanel(props: {
     proposals.result === "loading" || proposals.result.kind === "not-asked"
       ? "loading"
       : proposals.result;
-  const style = { "--panel-width": `${panel.state.width}px` } as CSSProperties;
+  const pin = PIN_BUTTON[shownAs === "pinned" ? "pinned" : "unpinned"];
 
   return (
     <aside
       className={`ask-warden ${shownAs}`}
       data-shown={shownAs}
       aria-labelledby="ask-warden-title"
-      style={style}
     >
       {shownAs === "pinned" && (
-        <Divider width={panel.state.width} onResize={panel.resize} onCommit={panel.commit} />
+        <Divider
+          width={panel.shownWidth}
+          max={panel.widthCap}
+          onResize={panel.resize}
+          onCommit={panel.commit}
+        />
       )}
       <div className="panel-header">
         <h2 id="ask-warden-title">Ask Warden</h2>
-        {CHAT_BUTTONS.map(([which, name]) => (
+        {CHAT_BUTTONS.map(([which, name, icon]) => (
           <button
             key={which}
             type="button"
-            className="secondary chat-change"
+            className="secondary icon-button panel-tool"
+            aria-label={name}
+            title={name}
             aria-busy={chat.changing === which}
             aria-disabled={answering || chat.changing !== null}
             onClick={() => {
@@ -646,16 +700,18 @@ export function AskWardenPanel(props: {
               });
             }}
           >
-            {name}
+            <PanelToolIcon name={icon} />
           </button>
         ))}
         {windowWidth >= PIN_FROM && (
           <button
             type="button"
-            className="secondary"
-            onClick={() => choose(shownAs === "pinned" ? "floating" : "pinned")}
+            className="secondary icon-button panel-tool"
+            aria-label={pin.name}
+            title={pin.name}
+            onClick={() => choose(pin.target)}
           >
-            {shownAs === "pinned" ? "Unpin" : "Pin"}
+            <PanelToolIcon name={pin.icon} />
           </button>
         )}
         <button type="button" className="icon-button" aria-label="Close Ask Warden" onClick={close}>
@@ -793,14 +849,20 @@ export function ContextLine({ context }: { context: PanelContext }) {
 
 /**
  * The pinned panel's divider: a focusable separator. Dragging it resizes the panel, stored when the drag ends; ← widens
- * and → narrows it by 24px, each step stored. The width stays within 320 to 680px either way.
+ * and → narrows it by 24px from the width that shows, each step stored. Either way the width stays within 320px and
+ * `max`, the cap that keeps the page column 390px (#1503), so what's stored is what showed; a key that can't change
+ * the width (← at the cap, → at 320px) stores nothing, so a stored width wider than the cap stays for a wider window.
  */
 function Divider({
   width,
+  max,
   onResize,
   onCommit,
 }: {
+  /** The width that shows (`panelShownWidth`). */
   width: number;
+  /** The widest it shows at the window's width (`panelWidthCap`). */
+  max: number;
   onResize: (width: number) => void;
   onCommit: () => void;
 }) {
@@ -810,7 +872,9 @@ function Divider({
     const step = { ArrowLeft: PANEL_WIDTH.step, ArrowRight: -PANEL_WIDTH.step }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    onResize(width + step);
+    const next = Math.min(max, Math.max(PANEL_WIDTH.min, width + step));
+    if (next === width) return;
+    onResize(next);
     onCommit();
   }
 
@@ -827,7 +891,7 @@ function Divider({
       aria-label="Resize Ask Warden"
       aria-valuenow={width}
       aria-valuemin={PANEL_WIDTH.min}
-      aria-valuemax={PANEL_WIDTH.max}
+      aria-valuemax={max}
       tabIndex={0}
       className="panel-divider"
       data-dragging={dragging ? "true" : undefined}
@@ -839,8 +903,8 @@ function Divider({
         setDragging(true);
       }}
       onPointerMove={(event) => {
-        // The panel's right edge is the viewport's: its width is what lies right of the pointer.
-        if (dragging) onResize(document.documentElement.clientWidth - event.clientX);
+        // The panel's right edge is the viewport's: its width is what lies right of the pointer, at most the cap.
+        if (dragging) onResize(Math.min(max, document.documentElement.clientWidth - event.clientX));
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}

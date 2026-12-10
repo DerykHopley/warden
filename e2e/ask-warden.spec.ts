@@ -6,7 +6,8 @@
 // `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question;
 // and its story 6 (#1188): a person's latest conversation back after a reload, theirs alone, and New chat and Clear chat
 // in the panel's header at each width, with ✕ kept at its top right (#1205); and an answer's Markdown shown as its
-// subset, live and stored, fitting the message at each width (#1213).
+// subset, live and stored, fitting the message at each width (#1213); and story 9 of spec #1448: New chat, Clear chat
+// and Pin as icon buttons, named by their label and title, on one line with the title.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
@@ -95,7 +96,7 @@ async function pinnedAt1400(page: Page) {
 // The starting state by width: closed at 1024px (the floating test) and at 1400px (pinnedAt1400) opens from the
 // button; pinned at 1700px is story 9's. Each width's rule is panel.test.ts's.
 
-test("opened at 1024px, the panel floats over the page below the header; Esc closes it and puts focus back on its button", async ({
+test("opened at 1024px, the panel floats over the page beside the sidebar; Esc closes it and puts focus back on its button", async ({
   page,
 }) => {
   await openAt(page, 1024);
@@ -108,9 +109,11 @@ test("opened at 1024px, the panel floats over the page below the header; Esc clo
   // Over the page: the page keeps its width, and the panel overlaps its right side.
   expect(main.x + main.width).toBeGreaterThan(box.x);
   expect(await panel(page).evaluate((el) => getComputedStyle(el).position)).toBe("fixed");
-  // Below the header: Sign out is still the element under its own centre, and takes a click.
-  const header = (await page.getByRole("banner").boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+  // Beside the sidebar (spec #1448, story 3): 16px below the window's top, right of the sidebar, and Sign out is still
+  // the element under its own centre, and takes a click.
+  const sidebar = (await page.getByRole("banner").boundingBox())!;
+  expect(box.y).toBe(16);
+  expect(box.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
   expect(await isOnTop(page.getByRole("button", { name: "Sign out" }))).toBe(true);
 
   await page.keyboard.press("Escape");
@@ -138,8 +141,49 @@ test("Pin is offered at 1100px and wider, and not at 1024px", async ({ page }) =
 
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect(panel(page).getByRole("button", { name: "Pin" })).toBeVisible();
-  // Pin keeps the Button's own side padding: only New chat and Clear chat are narrower.
-  await expect(panel(page).getByRole("button", { name: "Pin" })).toHaveCSS("padding-left", "18px");
+});
+
+const headerButton = (page: Page, name: string) =>
+  panel(page).locator(".panel-header").getByRole("button", { name, exact: true });
+
+/**
+ * Checks the header's button `name` is an icon button: its `title` its name, no text shown, an icon hidden from screen
+ * readers, and a 44px square at least. Returns its icon's shape (the first path: the pushpin's head) as `fill` reads.
+ */
+async function iconButton(page: Page, name: string) {
+  const button = headerButton(page, name);
+  await expect(button).toHaveAttribute("title", name);
+  expect(await button.evaluate((el) => (el as HTMLElement).innerText)).toBe("");
+  await expect(button.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  const box = (await button.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  return button
+    .locator("svg path")
+    .first()
+    .evaluate((path) => getComputedStyle(path).fill);
+}
+
+test("story 9: at 1100px New chat, Clear chat and Pin are icon buttons named by their title, each 44px square; pinned, Unpin's pushpin is filled", async ({
+  page,
+}) => {
+  await openAt(page, 1100);
+  await askWarden(page).click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+  await slidIn(page);
+
+  await iconButton(page, "New chat");
+  await iconButton(page, "Clear chat");
+  expect(await iconButton(page, "Pin")).toBe("none");
+
+  await headerButton(page, "Pin").click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
+  expect(await iconButton(page, "Unpin")).not.toBe("none");
+
+  await headerButton(page, "Unpin").click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+  await slidIn(page);
+  expect(await iconButton(page, "Pin")).toBe("none");
 });
 
 test("pinned at 1400px, the page ends at or left of the panel's left edge", async ({ page }) => {
@@ -187,6 +231,28 @@ test("dragging the divider past either end stops at 680 or 320px, and stores the
   await page.mouse.up();
   await expect(divider(page)).not.toHaveAttribute("data-dragging");
   expect(await storedWidth()).toBe(320);
+});
+
+test("at 1100px, dragging the divider past the cap stops at the width that leaves a 390px page column, and stores what showed (#1503)", async ({
+  page,
+}) => {
+  await openAt(page, 1100);
+  await askWarden(page).click();
+  await panel(page).getByRole("button", { name: "Pin" }).click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
+  // The document's width less the 248px sidebar and a 390px column (462px without a scroll bar).
+  const cap = (await viewportRight(page)) - 248 - 390;
+  const grip = (await divider(page).boundingBox())!;
+  const y = grip.y + grip.height / 2;
+
+  await page.mouse.move(grip.x + grip.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(10, y, { steps: 5 });
+  expect(await panelWidth(page)).toBe(cap);
+  await page.mouse.up();
+
+  const stored = await page.evaluate(() => localStorage.getItem("warden.askWardenPanel"));
+  expect(stored).toBe(JSON.stringify({ mode: "pinned", width: cap }));
 });
 
 test("a person's choice survives a reload and wins over the width default: pinned at a width, at 1400px", async ({
@@ -719,6 +785,21 @@ for (const row of HEADER_ROWS) {
     expect(Math.abs(close.y + close.height / 2 - (title.y + title.height / 2))).toBeLessThanOrEqual(
       4,
     );
+  });
+
+  // Story 9: with icon buttons the header fits on one line floating and full screen. Pinned at 320px it may still
+  // wrap, by #1205's rule above.
+  if (typeof row !== "number") continue;
+  test(`${label}, the panel header's title and buttons sit on one line`, async ({ page }) => {
+    const { header, names } = await headerOpened(page, row);
+    const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+    const title = middle(
+      (await header.getByRole("heading", { name: "Ask Warden", exact: true }).boundingBox())!,
+    );
+    for (const name of names) {
+      const button = (await header.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(Math.abs(middle(button) - title), name).toBeLessThanOrEqual(4);
+    }
   });
 }
 

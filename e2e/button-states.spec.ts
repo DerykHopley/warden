@@ -160,3 +160,24 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+// Hovered, an icon button (✕, and Ask Warden's tools built on it, spec #1448's story 9) takes `--chip`, and a tool's
+// icon `--fg`; a waiting or busy one does nothing, as every Button.
+for (const classes of ["icon-button", "secondary icon-button panel-tool"]) {
+  test(`hovering a "${classes}" button changes its look only while it isn't waiting or busy`, async ({
+    page,
+  }) => {
+    const look = (button: Locator) =>
+      button.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    for (const [state, attributes] of [["ready", ""], ...states]) {
+      await sheet(page, `<button class="${classes}" aria-label="Tool" ${attributes}>X</button>`);
+      const button = page.getByRole("button", { name: "Tool" });
+      // Off the button: the last state's hover would otherwise still hold it.
+      await page.mouse.move(0, 0);
+      const rest = await look(button);
+      await button.hover();
+      if (state === "ready") expect(await look(button), state).not.toEqual(rest);
+      else expect(await look(button), state).toEqual(rest);
+    }
+  });
+}

@@ -1,65 +1,102 @@
 /* Warden's design tokens: docs/design.md names and explains them; the values live here only.
-   Direction E, copied from the [data-variant="E"] blocks of prototypes/dashboard/index.html
-   (branch prototype/dashboard-directions). No web fonts load: each stack falls back to system fonts. */
+   The warm restyle, copied from the :root[data-palette="warm"] blocks of prototypes/restyle/restyle.css (branch
+   prototype/job-board-design, commit 39b7ff89), building on direction E. One web font loads, Source Serif 4, from
+   Warden's own origin (the @font-face rules below the tokens); every other stack falls back to system fonts. */
 :root {
   color-scheme: light dark;
-  --bg: #f7f5f0;
+  --bg: #f3f1ec;
   --surface: #fffefb;
-  --fg: #26241f;
-  --muted: #69655c;
-  --line: #e6e1d6;
-  --chip: #f0ebe1;
-  --accent: #36569a;
-  --accent-fg: #fff;
-  --sev-crit: #9b3434;
-  --sev-high: #8f5416;
-  --sev-med: #5f6b78;
-  --sev-low: #6b665d;
-  --tint-crit: #f6e4e1;
-  --tint-high: #f7ead9;
-  --tint-med: #e8ecf0;
-  --tint-low: #efede8;
-  --focus-bg: #eef2f8;
-  --focus-line: #cdd8ea;
-  --ok: #3d7a52;
+  --fg: #1c1a17;
+  --muted: #6e675d;
+  --line: #e2ddd3;
+  --chip: #ece8df;
+  --accent: #1c1a17;
+  --accent-fg: #ffffff;
+  --gold: #80612e;
+  --sev-crit: #b4382a;
+  --sev-high: #955716;
+  --sev-med: #80612e;
+  --sev-low: #6e675d;
+  --tint-crit: #f8ebe7;
+  --tint-high: #f8efe2;
+  --tint-med: #f4eee2;
+  --tint-low: #ece8df;
+  --focus-bg: #f5efe3;
+  --focus-line: #d6c4a0;
+  --ok: #497044;
+  --panel: #2b251f;
+  --panel-fg: #f6f1e8;
+  --panel-muted: #b9ad9a;
+  --panel-line: #3d352c;
   --s1: #36569a;
   --s2: #8f5416;
-  --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
-  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+  --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --radius: 10px;
-  --shadow: 0 1px 2px rgba(60, 50, 30, 0.06), 0 4px 14px rgba(60, 50, 30, 0.05);
+  --radius: 6px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1c1a;
-    --surface: #262421;
-    --fg: #ece7dc;
-    --muted: #a6a093;
-    --line: #3a3732;
-    --chip: #302d29;
-    --accent: #a3b9e6;
-    --accent-fg: #1d1c1a;
-    --sev-crit: #e7978f;
-    --sev-high: #e6b57d;
-    --sev-med: #a9b6c4;
-    --sev-low: #9d978b;
-    --tint-crit: #3a2624;
-    --tint-high: #3a2e20;
-    --tint-med: #2a2f35;
-    --tint-low: #2c2a27;
-    --focus-bg: #252b36;
-    --focus-line: #38465c;
-    --ok: #8fc19c;
+    --bg: #14120f;
+    --surface: #1c1915;
+    --fg: #f1ece3;
+    --muted: #a59c8e;
+    --line: #2f2a24;
+    --chip: #26221d;
+    --accent: #f1ece3;
+    --accent-fg: #14120f;
+    --gold: #cfa964;
+    --sev-crit: #f08a7a;
+    --sev-high: #e9a25a;
+    --sev-med: #cfa964;
+    --sev-low: #b9b0a2;
+    --tint-crit: #2e1a16;
+    --tint-high: #2c2116;
+    --tint-med: #2a2318;
+    --tint-low: #26221d;
+    --focus-bg: #2a2318;
+    --focus-line: #6b5530;
+    --ok: #8fbf86;
+    --panel: #2e261d;
+    --panel-fg: #f6f1e8;
+    --panel-muted: #bdb09b;
+    --panel-line: #44392d;
     --s1: #6f8fd6;
     --s2: #c98a3e;
-    --font-head: "Iowan Old Style", "Charter", "Georgia", serif;
-    --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --font-head: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
+    --font-body: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
-    --radius: 10px;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 14px rgba(0, 0, 0, 0.18);
+    --radius: 6px;
   }
+}
+
+/* Source Serif 4 (Adobe, SIL Open Font License: fonts/LICENSE.md), served from Warden's own origin: Vite fingerprints
+   each file into the build's assets, so the CSP's default-src 'self' covers it and no visitor's address goes to a font
+   host. One upright variable file per subset (Latin, Latin Extended), weights 200 to 900, from Fontsource's
+   @fontsource-variable/source-serif-4 5.3.2. No italic file: the app sets no italic text. `swap` shows the fallback
+   serif until the file arrives, and keeps it when the file never does. */
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("./fonts/source-serif-4-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("./fonts/source-serif-4-latin-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 *,
@@ -94,8 +131,15 @@ body {
 
 /* The app's frame: the header and the page in one column, and the Ask Warden panel beside them when pinned. The
    column takes the width the panel leaves, and the pages' layouts follow the column's width (container queries on
-   `app-column`), not the window's: the breakpoints in docs/design.md, Layout, are the column's. */
+   `app-column`), not the window's: the breakpoints in docs/design.md, Layout, are the column's. The shell sets the
+   panel's shown width (`--panel-width`: from 1100px capped so the column keeps 390px, `panelShownWidth` in panel.ts)
+   on the frame, and its inset is declared here (`PANEL_INSET` in panel.ts: keep the two in step), so the frame and
+   the panel read one value each: from 1100px the frame makes room for a floating panel with its own right padding,
+   which narrows the column from outside, as a pinned panel does (spec #1448, story 10; the 1100px block below). Never
+   the column's own padding: Firefox re-runs a container's queries when its size changes, not when its own padding
+   does (#1491). */
 .app-frame {
+  --panel-inset: 16px;
   display: flex;
   min-height: 100vh;
 }
@@ -117,7 +161,6 @@ body {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .card > :first-child {
@@ -326,9 +369,12 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
     linear-gradient(var(--fg) 0 0) no-clip;
 }
 
-/* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its
-   content lines up with the page's 1480px column and wraps onto a second line on a phone. */
+/* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Under
+   900px it's a top bar whose content lines up with the page's 1480px column and wraps onto a second line on a phone;
+   from 900px it's the left sidebar (the block after these rules). --side-pad is its content's side padding, which the
+   sidebar's current-page bar reaches across to sit at the sidebar's right edge. */
 .app-header {
+  --side-pad: 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -340,13 +386,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 8px 16px;
   max-width: 1480px;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 8px var(--side-pad);
 }
 
+/* Warden, after the landing page's shield with a tick (ShieldMark), in ink at every width. */
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+.brand .shield-mark {
+  flex: none;
 }
 
 .team {
@@ -380,6 +434,35 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-left: auto;
 }
 
+/* The small label (docs/design.md, Components, Small label; spec #1448, story 5): the sidebar's "Pages" and "Teams",
+   the page links and New Team at every width, the table headers, the form field labels, the group legends over them,
+   Start here's eyebrow, What Warden checked's cell names, and on the signed-out pages the landing page's module links
+   and totals' names and the install cards' terms (#1489), in small uppercase Source Serif 4, never monospace. Only
+   the case on screen changes: the markup's words and accessible names stay as written. Each rule below that names one
+   of these sets its colour, never its type, but for a group legend's weight (`.group-label`, #1461). Its line is a
+   whole 17px (1.0625rem), not the body's 1.5 (0.72rem's 17.28px): a field label's line sits above the field's 44px
+   control, and a fractional line puts that control at a fractional y, where Firefox reads its box back as 44px less a
+   float's last bit, under the 44px target floor (#1476). */
+.side-label,
+.page-links a,
+.new-team,
+.findings-table th,
+.people th,
+.field-label,
+.group-label,
+.eyebrow,
+.checked-totals dt,
+.landing-modules a,
+.landing-totals dt,
+.install-card dt {
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  line-height: 1.0625rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
 /* The links wrap onto a second line when they don't fit (four of them at 390px in a wide fallback font), so the
    header never scrolls sideways; each link keeps its 44px target. */
 .page-links {
@@ -408,10 +491,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--chip);
 }
 
-/* The current page: accent, bold and underlined, so it isn't told by colour alone. */
+/* The current page: accent and underlined, so it isn't told by colour alone; it keeps the label's weight. */
 .page-links a[aria-current="page"] {
   color: var(--accent);
-  font-weight: 600;
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 6px;
@@ -434,6 +516,153 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
+}
+
+/* The sidebar's "Pages" and "Teams" labels and its page icons show only in the sidebar, from 900px. */
+.side-label,
+.page-icon {
+  display: none;
+}
+
+/* From 900px wide the header is a fixed left sidebar, the window's full height (spec #1448, story 3; docs/design.md,
+   Components, App header). A window query, not the column's container query: the sidebar decides the column's width.
+   Top to bottom, in the markup's order: Warden, the Team box, "Pages" and a link per line with its icon, "Teams" with
+   the switcher and New Team, then the person and Sign out at its foot under a rule. The column starts right of it, so
+   the pages' container queries follow the width it leaves, and the page centres in that space. It scrolls on its own
+   when the window is too short for it, so Sign out is always reachable. The floating Ask Warden panel's own 900px
+   block (by `.ask-warden.floating`) keeps it clear of the sidebar. */
+html {
+  /* The sidebar's width, declared outside both 900px blocks so each reads the one value. `SIDE_WIDTH` in panel.ts caps
+     the Ask Warden panel by it: keep the two in step. */
+  --side-width: 248px;
+}
+
+@media (min-width: 900px) {
+  .app-column {
+    padding-left: var(--side-width);
+  }
+
+  .app-header {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 10;
+    width: var(--side-width);
+    overflow: hidden auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+
+  .app-header-inner {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    min-height: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 22px var(--side-pad) 16px;
+  }
+
+  .brand {
+    padding: 0 6px 18px;
+  }
+
+  /* The Team as a hairline box on the sidebar's own --surface: its name shortens with an ellipsis before the Role pill
+     would (its title the whole name), so a long one never pushes the sidebar sideways. */
+  .team {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+
+  .team-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .role {
+    flex: none;
+  }
+
+  .header-end {
+    flex: 1 0 auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+    margin-left: 0;
+  }
+
+  .side-label {
+    display: block;
+    padding: 0 10px 8px;
+    color: var(--muted);
+  }
+
+  .page-links {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+
+  .page-links a,
+  .new-team {
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 10px;
+  }
+
+  .page-links a {
+    position: relative;
+  }
+
+  .page-icon {
+    display: block;
+    flex: none;
+  }
+
+  /* The current page: the --chip fill and a 2px bronze bar at the sidebar's right edge (past the link's right by the
+     sidebar's --side-pad), so it's told by more than colour; its text stays --accent. */
+  .page-links a[aria-current="page"] {
+    background: var(--chip);
+    text-decoration: none;
+  }
+
+  .page-links a[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    right: calc(-1 * var(--side-pad));
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--gold);
+  }
+
+  .switcher {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 2px;
+    margin-top: 18px;
+  }
+
+  .person {
+    margin-top: auto;
+    padding: 14px 10px 4px;
+    border-top: 1px solid var(--line);
+    font-size: 0.9rem;
+  }
+
+  .header-end > button {
+    width: 100%;
+  }
 }
 
 /* People: one row per person. Under 640px a row shows the name and Role only. */
@@ -467,8 +696,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .people th {
   color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 /* In a row with a picker, the name and date line up with the middle of the 44px select on the row's first line. A row
@@ -483,9 +710,30 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* Under a 640px column (a phone, or beside a wide Ask Warden panel: 390px at 1100px with it stored 680px wide, its
+   shown width capped to keep that column, #1492, #1503) the `.people` tables fit the column: the Findings table's
+   narrow padding, any long word wraps, and the Role picker and the link buttons in a cell shrink to it rather than
+   pushing the table under the panel. */
 @container app-column (max-width: 639px) {
   .people .joined {
     display: none;
+  }
+
+  .people th,
+  .people td {
+    padding: 12px 10px;
+    overflow-wrap: anywhere;
+  }
+
+  /* A percentage width, not only max-width: Chrome sizes a select's least width from its widest option otherwise. It
+     is still never wider than its options, so on a phone it looks as it did. */
+  .people .role-cell > .role-picker {
+    width: 100%;
+    max-width: max-content;
+  }
+
+  .people button {
+    max-width: 100%;
   }
 }
 
@@ -563,7 +811,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -834,19 +1081,17 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-top: 8px;
 }
 
-/* Only the label is smaller: the select keeps the Role picker's size. */
-.profile-picker .field-label {
-  font-size: 0.875rem;
-}
-
 .profile-picker .role-picker {
   width: 100%;
 }
 
-/* A row's message after a change it couldn't make: words in a quiet box, under the Role. */
+/* A row's message after a change it couldn't make: words in a quiet box, under the Role. An unbroken word (a long
+   address) breaks anywhere, so it wraps inside the page column at any width, the 390px one beside a wide Ask Warden
+   panel included (#1503). */
 .row-message {
   margin: 8px 0 0;
   padding: 8px 12px;
+  overflow-wrap: anywhere;
   background: var(--chip);
   border-radius: var(--radius);
 }
@@ -967,7 +1212,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -982,10 +1226,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* Each term a Small label (above) in --muted. */
 .install-card dt {
   margin-top: 12px;
   color: var(--muted);
-  font-weight: 600;
 }
 
 .install-card dt:first-child {
@@ -1035,6 +1279,26 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 8px 0 0;
 }
 
+/* Ruled cells (spec #1448, story 11, #1489): the landing page's totals strip and What Warden checked's cells, a `dl`
+   of cells each centred, two a row, a 1px --line rule between neighbouring cells and none on the outer edges. Each cell
+   carries a rule on its top and its left, pulled 1px out over its neighbour's edge, and the list clips the ones on its
+   own top and left edges; so the rules don't depend on how many sit in a row, and each block's four-a-row switch (its
+   own breakpoint: the window's for the landing page, the app column's for What Warden checked) sets only the columns.
+   Each block keeps its own padding, figure, and the landing page's outer top and bottom rules. */
+.ruled-cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+}
+
+.ruled-cells > div {
+  margin: -1px 0 0 -1px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  text-align: center;
+}
+
 /* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
    mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
    second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
@@ -1073,7 +1337,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-top: 1px solid var(--line);
 }
 
-/* 45px, the fractional-y target (docs/design.md, Accessibility floor; #1309). */
+/* Each a Small label (above) in --muted, --fg on hover. 45px, the fractional-y target (docs/design.md, Accessibility
+   floor; #1309). */
 .landing-modules a {
   display: inline-flex;
   align-items: center;
@@ -1081,10 +1346,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   padding: 0 16px;
   border-left: 1px solid var(--line);
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   text-decoration: none;
 }
 
@@ -1187,7 +1448,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 0.75rem;
 }
 
@@ -1234,7 +1495,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .landing-example h2 {
@@ -1296,52 +1556,25 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   }
 }
 
+/* The totals strip: ruled cells (above) between the strip's own top and bottom rules, four a row from 640px of the
+   window (the page sits outside the app column), each name a Small label in --muted over its figure. */
 .landing-totals dl {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
 
 .landing-totals dl > div {
   padding: 36px 16px;
-  border-left: 1px solid var(--line);
-  text-align: center;
-}
-
-.landing-totals dl > div:nth-child(odd) {
-  border-left: 0;
-}
-
-.landing-totals dl > div:nth-child(n + 3) {
-  border-top: 1px solid var(--line);
 }
 
 @media (min-width: 640px) {
   .landing-totals dl {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-
-  .landing-totals dl > div:nth-child(odd) {
-    border-left: 1px solid var(--line);
-  }
-
-  .landing-totals dl > div:first-child {
-    border-left: 0;
-  }
-
-  .landing-totals dl > div:nth-child(n + 3) {
-    border-top: 0;
-  }
 }
 
 .landing-totals dt {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .landing-totals dd {
@@ -1354,7 +1587,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
   padding: 16px;
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 0.6875rem;
   text-align: center;
 }
@@ -1462,15 +1695,83 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-size: 1.25rem;
 }
 
-/* What Warden checked (spec #1275, story 10): a card under the summary's lines, above "Start here". Its h2 is the
-   section headings' (the card's first child, so no space above); its button the secondary Button; the Rules by topic a
+/* What Warden checked (spec #1275, story 10; spec #1448, story 8): open, not a card, under the summary's lines, above
+   "Start here", as the landing page's totals in the app's serif. Its h2 is the section headings' type over a --line
+   rule; then four ruled cells with no outer border, each a Small label (in --muted) over a big figure (.card-rank's),
+   two a row under 640px of the page's column and four from 640px; then the Scan's line over a --line rule, with its
+   button (the secondary Button) on its right from 640px of column, the line wrapping to make room, and under the
+   line below 640px. The Rules by topic a
    quiet list, a Repo's long ref wrapping rather than the page scrolling sideways. */
 .what-checked {
   margin-top: 24px;
 }
 
-.what-checked p {
-  margin: 0 0 12px;
+.what-checked h2 {
+  margin: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The cells are ruled cells (`.ruled-cells`, by the landing page's), four a row from 640px of the page's column. Each
+   cell a column with its figure at the bottom, so the four figures share a line even where a name wraps (just past
+   640px, "Found something" takes two lines). */
+.checked-totals > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px 16px;
+}
+
+@container app-column (min-width: 640px) {
+  .checked-totals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.checked-totals dt {
+  color: var(--muted);
+}
+
+.checked-totals dd {
+  margin: auto 0 0;
+  color: var(--fg);
+}
+
+/* Under 640px of column the line and its button stack, the button at the block's left edge, whichever label it wears
+   and however short the line (#1472): a wrap on fit moved the shorter "Hide the Rules" up beside the line on a click. */
+.checked-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.checked-line p {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+}
+
+/* From 640px of column the line and its button always share a row (#1469): the button keeps its width and one line of
+   words at the row's right, and the line wraps its own words to make room, rather than the row wrapping the button
+   under it. */
+@container app-column (min-width: 640px) {
+  .checked-line {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .checked-line p {
+    min-width: 0;
+  }
+
+  .checked-line button {
+    flex: none;
+  }
 }
 
 .what-checked h3 {
@@ -1515,8 +1816,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   min-width: 0;
 }
 
-/* A card is a button: Enter and Space select it. Selected (aria-current): the accent border, drawn a second pixel
-   thick with a ring so the card doesn't shift. */
+/* "Fix these first" (spec #1448, story 6): a bronze Small label on the page, just above Start here's heading. Its own
+   element, so the heading and the list keep the name "Start here" alone. */
+.start-here .eyebrow {
+  margin: 32px 0 0;
+  color: var(--gold);
+}
+
+.start-here .eyebrow + h2 {
+  margin-top: 4px;
+}
+
+/* A card is a button: Enter and Space select it. A dark panel card (spec #1448, story 6): light text on --panel, its
+   border a --panel-line hairline that lightens to --panel-muted on hover. Chosen (aria-current), a thin --focus-line
+   outline and its title underlined, with no ring and no move. Only text in --panel-fg and --panel-muted sits on it,
+   and the Severity pill on its own tint: --gold is never text here. */
 .finding-card {
   display: flex;
   flex-direction: column;
@@ -1526,37 +1840,51 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   height: 100%;
   min-height: 44px;
   padding: 16px;
-  color: var(--fg);
+  color: var(--panel-fg);
   text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
 .finding-card:hover {
-  background: var(--chip);
+  border-color: var(--panel-muted);
 }
 
+/* After the hover rule, so a chosen card under the pointer keeps its outline. */
 .finding-card[aria-current="true"] {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 1px var(--accent),
-    var(--shadow);
+  border-color: var(--focus-line);
+  box-shadow: none;
 }
 
+/* Chosen, its title is underlined in its own --panel-fg as well (#1464), so the card isn't told by the outline's colour
+   alone: the current page link's cue. */
+.finding-card[aria-current="true"] .card-title {
+  text-decoration: underline;
+  text-decoration-color: var(--panel-fg);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+/* The rank at the card's left, the Severity pill at its right. */
 .card-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 8px;
+  width: 100%;
 }
 
-.card-rank {
-  min-width: 1.5em;
+/* The rank as a big figure, the app's one: What Warden checked's figures wear it too. Its line is a whole 38px
+   (2.375rem), not 2.4rem's 38.4px: a fractional line puts the 44px targets below it (the filter tabs, the table's
+   links) at a fractional y, where Firefox reads their box back as 44px less a float's last bit (#1476). */
+.card-rank,
+.checked-totals dd {
   font-family: var(--font-head);
   font-weight: 600;
-  font-size: 1.125rem;
+  font-size: 2.4rem;
+  line-height: 2.375rem;
 }
 
 .card-title {
@@ -1564,8 +1892,13 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .card-summary,
+.card-asset,
+.card-asset .asset-kind {
+  color: var(--panel-muted);
+}
+
+.card-summary,
 .card-asset {
-  color: var(--muted);
   font-size: 0.875rem;
 }
 
@@ -1575,12 +1908,14 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 0 8px;
 }
 
-/* A Severity pill: its word in the Severity's colour on its tint, never the colour alone. */
+/* A Severity pill: its word in the Severity's colour on its tint, never the colour alone. On a whole 20px line
+   (1.25rem), not the body's 1.5 (0.8125rem's 19.5px), as the big figure's line is whole (#1476). */
 .sev-pill {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 999px;
   font-size: 0.8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1688,8 +2023,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .findings-table th {
   color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .findings-table tbody tr:has(.finding-link) {
@@ -1734,19 +2067,23 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   color: var(--accent);
 }
 
+/* On a whole 20px line, as the Severity pill's is (#1476). */
 .rule-id,
 .asset-kind {
   display: block;
   color: var(--muted);
   font-size: 0.8125rem;
+  line-height: 1.25rem;
 }
 
-/* The Unconfirmed fix flag: words in a quiet outlined pill beside the Status. */
+/* The Unconfirmed fix flag: words in a quiet outlined pill beside the Status, on the Severity pill's whole 20px line
+   (#1476): under 640px it takes its own line in the row, above the next row's Finding link. */
 .flag {
   display: inline-block;
   margin-left: 8px;
   padding: 0 8px;
   font-size: 0.8125rem;
+  line-height: 1.25rem;
   background: var(--chip);
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -2152,7 +2489,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -2343,26 +2679,24 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   }
 }
 
-/* A journey card says its state in words; current adds the accent border, drawn a second pixel thick with a ring as a
-   selected Finding card's is. */
+/* A journey card says its state in words. A dark panel card, as a Start here card is (spec #1448, story 7): the
+   current Level has the chosen card's thin --focus-line outline, with no ring. */
 .journey-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
   padding: 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  color: var(--panel-fg);
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
 .journey-card[data-state="current"] {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 1px var(--accent),
-    var(--shadow);
+  border-color: var(--focus-line);
+  box-shadow: none;
 }
 
 .journey-level {
@@ -2373,24 +2707,25 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .journey-adds,
 .journey-note {
-  color: var(--muted);
+  color: var(--panel-muted);
   font-size: 0.875rem;
 }
 
-/* The bar: a quiet track, filled with the accent as far as the Level has come. Its value is also in aria-valuenow. */
+/* The bar: a --panel-line track, filled bronze as far as the Level has come. Bronze is only a fill here, never text on
+   the panel. Its value is also in aria-valuenow. */
 .journey-bar {
   display: block;
   height: 6px;
   margin-top: 4px;
   overflow: hidden;
-  background: var(--chip);
+  background: var(--panel-line);
   border-radius: 999px;
 }
 
 .journey-bar-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--gold);
 }
 
 .journey-state {
@@ -2524,10 +2859,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   z-index: 20;
 }
 
-.ask-warden-button {
-  box-shadow: var(--shadow);
-}
-
 /* Under 640px the page's text runs the window's full width, so the closed button sits in a strip across the window's
    bottom, which the page scrolls under: no line shows cut off beside the button (#424). The page's bottom padding
    (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control's whole ring or
@@ -2558,18 +2889,41 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--surface);
 }
 
-/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. */
+/* Floating, it starts below the header (the shell measures it), so the header's controls stay reachable. It sits
+   --panel-inset (the frame's) in from the window's edges (and below the header). */
 .ask-warden.floating {
   position: fixed;
-  top: calc(var(--header-height, 61px) + 16px);
-  right: 16px;
-  bottom: 16px;
+  top: calc(var(--header-height, 61px) + var(--panel-inset));
+  right: var(--panel-inset);
+  bottom: var(--panel-inset);
   z-index: 20;
-  width: min(var(--panel-width), calc(100vw - 32px));
+  width: min(var(--panel-width), calc(100vw - 2 * var(--panel-inset)));
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   animation: panel-slide-in 150ms ease-out;
+}
+
+/* From 900px the header is the sidebar beside the panel, not above it (the sidebar's 900px block, by `.app-header`):
+   the panel starts its inset below the window's top, and never reaches over the sidebar, so every sidebar control
+   stays uncovered. */
+@media (min-width: 900px) {
+  .ask-warden.floating {
+    top: var(--panel-inset);
+    width: min(var(--panel-width), calc(100vw - var(--side-width) - 2 * var(--panel-inset)));
+  }
+}
+
+/* From 1100px (`PIN_FROM` in panel.ts: keep the two in step) a floating panel makes room for itself: the frame's
+   right padding is the panel's width and its two insets, so the column narrows, the page ends --panel-inset left of
+   the panel and centres between the sidebar and the panel, and the pages' container queries follow the narrower
+   column, as beside a pinned panel. The room is the frame's padding, not the column's: Firefox follows a container's
+   size, not its own padding, so with the column's padding its queries waited for the next resize (#1491). The panel
+   is fixed, so the frame's padding doesn't move it. Under 1100px it floats over the page; closed (the button) or
+   pinned, the frame is as before. A window query, as the sidebar's: the panel is outside the column. */
+@media (min-width: 1100px) {
+  .app-frame:has(> .ask-warden.floating) {
+    padding-right: calc(var(--panel-width) + 2 * var(--panel-inset));
+  }
 }
 
 .ask-warden.pinned {
@@ -2656,14 +3010,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-size: 1.25rem;
 }
 
-.panel-header .icon-button {
+.panel-header .icon-button:not(.panel-tool) {
   position: absolute;
   top: 8px;
   right: 8px;
-}
-
-.panel-header button.chat-change {
-  padding: 0 12px;
 }
 
 /* A refused New chat or Clear chat: its line under the header. */
@@ -2685,8 +3035,23 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 1px solid transparent;
 }
 
-.icon-button:hover {
+.icon-button:hover:enabled:not([aria-disabled="true"]) {
   background: var(--chip);
+}
+
+/* An icon button that is a tool (story 9 of spec #1448: Ask Warden's New chat, Clear chat and Pin): a 44px square, its
+   icon centred and `--muted` until hovered. Each is also `secondary`, which keeps its frame. Named by its `aria-label`
+   and `title`. */
+.icon-button.panel-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+}
+
+.icon-button.panel-tool:hover:enabled:not([aria-disabled="true"]) {
+  color: var(--fg);
 }
 
 /* The detail card and the chat scroll; the context line and the input stay at the panel's foot. */
@@ -3215,7 +3580,16 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field-label {
   padding: 0;
   color: var(--muted);
+}
+
+/* A legend that heads a group of labelled fields (#1461): darker and heavier than the field labels under it, with space
+   beneath, so the group's name doesn't read as one more field label. A legend isn't a flex item of its fieldset, so
+   the fieldset's gap doesn't space it: its own margin does. */
+.group-label {
+  margin-bottom: 8px;
+  padding: 0;
   font-weight: 600;
+  color: var(--fg);
 }
 
 .field textarea,

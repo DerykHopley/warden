@@ -34,13 +34,14 @@ import {
 } from "./finding-words.ts";
 import {
   assetLabel,
-  checkedLine,
+  checkedTotals,
   fetchCoverage,
   fetchFindings,
   inView,
   productName,
   ruleLine,
   rulesByTopic,
+  scanLine,
   shortId,
   summaryLine,
   topFive,
@@ -369,24 +370,42 @@ function ScanLine() {
 }
 
 /**
- * What Warden checked (spec #1275, story 10): the Team's last Guard Scan in one line, and its Rules by topic behind a
- * button, for every Role. A pointer, not a notice, as the repos lines are: the page shows nothing before the first Guard
- * Scan, when it can't be read, or for an answer about a Team the person switched away from.
+ * What Warden checked (spec #1275, story 10): the Team's last Guard Scan as four counts and a line, and its Rules by
+ * topic behind a button, for every Role. A pointer, not a notice, as the repos lines are: the page shows nothing before
+ * the first Guard Scan, when it can't be read, or for an answer about a Team the person switched away from. Open ruled
+ * cells, as the landing page's totals (spec #1448, story 8).
  */
 function CheckedBlock({ scan, products }: { scan: LastScan; products: readonly Product[] | null }) {
   const [open, setOpen] = useState(false);
+  const totals = checkedTotals(scan);
+  const cells = [
+    ["Repos", totals.repos],
+    ["Rules", totals.rules],
+    ["Passed", totals.passed],
+    ["Found something", totals.found],
+  ] as const;
   return (
-    <section className="card what-checked" aria-labelledby="what-checked">
+    <section className="what-checked" aria-labelledby="what-checked">
       <h2 id="what-checked">What Warden checked</h2>
-      <p>{checkedLine(scan)}</p>
-      <button
-        type="button"
-        className="secondary"
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-      >
-        {open ? "Hide the Rules" : "Show the Rules by topic"}
-      </button>
+      <dl className="checked-totals ruled-cells">
+        {cells.map(([name, count]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{count}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="checked-line">
+        <p>{scanLine(scan)}</p>
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={open}
+          onClick={() => setOpen((was) => !was)}
+        >
+          {open ? "Hide the Rules" : "Show the Rules by topic"}
+        </button>
+      </div>
       {open &&
         rulesByTopic(scan).map(({ topic, name, rules }) => (
           <div key={topic} className="checked-topic">
@@ -414,6 +433,8 @@ function TopFive(props: {
   if (props.findings.length === 0) return null;
   return (
     <section className="start-here" aria-labelledby="start-here">
+      {/* Its own line, not the heading's ::before, so the heading and the list stay named "Start here" alone. */}
+      <p className="eyebrow">Fix these first</p>
       <h2 id="start-here">Start here</h2>
       <ol className="top-five" aria-labelledby="start-here">
         {props.findings.map((finding, i) => (

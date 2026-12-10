@@ -1,23 +1,32 @@
 // docs/design.md, Layout: the Findings page at 390, 1024 and 1600px, in light (and once in dark), with the Ask Warden
 // panel closed, floating and pinned (where pinning is offered). Nothing scrolls sideways;
 // under 640px one column and a table of Severity, Finding and Status; from 640 to 1100px the cards wrap two or three to
-// a row; from 1100px five sit in a row; content stays within about 1480px, centred.
+// a row; from 1100px five sit in a row; content stays within about 1480px, centred, and from 1100px it makes room for
+// a floating panel.
 //
 // Every page, opened directly at one width per layout mode (#1412), scrolls nothing sideways: Products in Cedar (its
 // Products stay out of Acme's Findings counts), Setup as Ada, the rest as Grace in Acme.
+import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { cedarCveFinding, openCveCard } from "./cedar-cve.ts";
+import { rachelsReportedLaptop } from "./laptop-login.ts";
 import {
   ACME,
   ADA,
   CEDAR,
   CHAT_ASSISTANT,
+  EMMY,
   ensureProduct,
   expect,
   GRACE,
   HEDY,
+  IRENE,
+  IVY,
   KATHERINE,
+  KAURI,
+  MAPLE,
+  ROSALIND,
   signInEachTest,
   SIGNS_IN_ITSELF,
   test,
@@ -357,11 +366,464 @@ test("at 1100px with the panel pinned 680px wide, nothing scrolls sideways and t
   await openAt(page, 1100, "light");
   await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
   await expectNoSidewaysScroll(page);
-  // A 420px column is a phone's: the cards stack, and the table drops its Asset column.
+  // The panel shows capped at 462px, leaving a 390px column (1100px less the 248px sidebar and the panel, #1503), a
+  // phone's: the cards stack, and the table drops its Asset column.
   const boxes = await cardBoxes(page);
   expect(new Set(boxes.map((b) => b.top)).size).toBe(5);
   expect(await visibleColumns(page)).toEqual(["Severity", "Finding", "Status"]);
 });
+
+// People and Me at 1100px with the panel stored 680px wide (#1492): the panel shows capped, so the column is 390px
+// floating or pinned (#1503), a phone's. People's tables, and the invitations and Devices tables that share their
+// `.people` look, fit it: nothing inside the page runs under the panel. From 640px of column (1024px, panel closed)
+// People's table keeps its 16px padding and its Joined column.
+
+/** Every element inside `main.page` whose right edge is past the Ask Warden panel's left edge, and the sideways scroll. */
+async function expectNothingUnderThePanel(page: Page) {
+  const panelLeft = await page
+    .locator(".ask-warden")
+    .evaluate((panel) => panel.getBoundingClientRect().left);
+  const underThePanel = await page
+    .locator("main.page *")
+    .evaluateAll(
+      (all, left) =>
+        all
+          .filter((el) => el.getBoundingClientRect().right > left + 0.5)
+          .map((el) => el.outerHTML.slice(0, 80)),
+      panelLeft,
+    );
+  expect(underThePanel).toEqual([]);
+  await expectNoSidewaysScroll(page);
+}
+
+/**
+ * Every element and every piece of text inside `main.page` that ends past its right edge, and the sideways scroll
+ * (#1503). Text is measured line by line (each text node's `Range.getClientRects()`), so an unbroken word that runs out
+ * of a box that itself fits is found too.
+ */
+async function expectNothingPastThePage(page: Page) {
+  const pastThePage = await page.locator("main.page").evaluate((main) => {
+    const right = main.getBoundingClientRect().right + 0.5;
+    const found: string[] = [];
+    for (const el of Array.from(main.querySelectorAll("*"))) {
+      if (el.getBoundingClientRect().right > right) found.push(el.outerHTML.slice(0, 80));
+    }
+    const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
+      range.selectNodeContents(text);
+      const line = Array.from(range.getClientRects()).find((rect) => rect.right > right);
+      if (line !== undefined) {
+        found.push(`text "${(text.textContent ?? "").slice(0, 60)}" ends at ${line.right}`);
+      }
+    }
+    return found;
+  });
+  expect(pastThePage).toEqual([]);
+  await expectNoSidewaysScroll(page);
+}
+
+/** Opens `path` at 1100px with the panel stored 680px wide: pinned, or closed and then opened floating from its button. */
+async function openBesideTheWidePanel(
+  page: Page,
+  path: string,
+  state: "floating" | "pinned",
+  loaded: (page: Page) => Locator,
+) {
+  await page.addInitScript(
+    (stored) => localStorage.setItem("warden.askWardenPanel", stored),
+    JSON.stringify({ mode: state === "pinned" ? "pinned" : "closed", width: 680 }),
+  );
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(path);
+  await expect(loaded(page)).toBeVisible();
+  // An Admin's Devices and invitations are read after the people: wait for every read, so their tables are measured.
+  await page.waitForLoadState("networkidle");
+  if (state === "pinned") {
+    await expect(page.locator(".ask-warden")).toHaveAttribute("data-shown", "pinned");
+  } else {
+    await openFloating(page);
+  }
+}
+
+/**
+ * `test`, with `rachelsLaptop`: Rachel's laptop logged in to Maple and reported, at most once per worker, so People's
+ * Devices show it to Emmy: Maple's laptop starts are limited per hour, and Rachel's row stays. The worker owns the
+ * request context the login runs on, so it outlives the test that first asks (a test's own `request` is disposed when
+ * it ends). Nothing logs in until a test calls it; a login that fails is tried again by the next test that asks. A
+ * start may wait out the server's per-address limit while other specs log laptops in, so a test asking gets the slow
+ * test's time.
+ */
+const laptopTest = test.extend<object, { rachelsLaptop: () => Promise<string> }>({
+  rachelsLaptop: [
+    async ({ playwright }, use) => {
+      const request = await playwright.request.newContext();
+      let loggedIn: Promise<string> | undefined;
+      await use(() => {
+        test.slow();
+        loggedIn ??= rachelsReportedLaptop(request, process.env.E2E_BASE_URL!).catch(
+          (error: unknown) => {
+            loggedIn = undefined;
+            throw error;
+          },
+        );
+        return loggedIn;
+      });
+      await request.dispose();
+    },
+    { scope: "worker" },
+  ],
+});
+
+const BESIDE_THE_WIDE_PANEL: {
+  who: string;
+  path: string;
+  person: Person;
+  /** Acme, unless it says. */
+  team?: Team;
+  /** Whether the page needs Rachel's laptop logged in and reported first (`rachelsLaptop`). */
+  withRachelsLaptop?: boolean;
+  /** Whether the text helper measures the page's text too (#1503). */
+  measuresText?: boolean;
+  loaded: (page: Page) => Locator;
+}[] = [
+  // An Admin's People: a Role picker in each row but the only Admin's.
+  {
+    who: "an Admin",
+    path: "/people",
+    person: ADA,
+    loaded: (page) => page.locator(".people .role-picker").first(),
+  },
+  // A Member's People: the Role word in each row.
+  {
+    who: "a Member",
+    path: "/people",
+    person: GRACE,
+    loaded: (page) => page.locator(".people tbody tr").first(),
+  },
+  {
+    who: "a Member",
+    path: "/me",
+    person: GRACE,
+    loaded: (page) => page.getByRole("region", { name: "Your sessions" }),
+  },
+  // People's Devices table, an Admin's view, with Rachel's laptop logged in and reported (#1503).
+  {
+    who: "an Admin with a reported Device",
+    path: "/people",
+    person: EMMY,
+    team: MAPLE,
+    withRachelsLaptop: true,
+    measuresText: true,
+    loaded: (page) => page.getByRole("table", { name: "Devices" }).locator("tbody tr").first(),
+  },
+];
+
+for (const {
+  who,
+  path,
+  person,
+  team,
+  withRachelsLaptop,
+  measuresText,
+  loaded,
+} of BESIDE_THE_WIDE_PANEL) {
+  for (const state of ["floating", "pinned"] as const) {
+    laptopTest(
+      `${path} as ${who} at 1100px with the panel ${state} 680px wide: nothing runs under the panel`,
+      SIGNS_IN_ITSELF,
+      async ({ page, signIn, rachelsLaptop }) => {
+        if (withRachelsLaptop === true) await rachelsLaptop();
+        await signIn(person, team ?? ACME);
+        await openBesideTheWidePanel(page, path, state, loaded);
+        await expectNothingUnderThePanel(page);
+        if (measuresText === true) await expectNothingPastThePage(page);
+      },
+    );
+  }
+}
+
+test(
+  "/people at 1024px keeps its table's 16px padding and Joined column; opening the 680px panel floating at 1100px narrows them",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await page.addInitScript(() =>
+      localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 680 })),
+    );
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/people");
+    const table = page.getByRole("table", { name: "The Team's people" });
+    await expect(table.locator(".role-picker").first()).toBeVisible();
+    const paddingLeft = () =>
+      table
+        .locator("td")
+        .first()
+        .evaluate((td) => getComputedStyle(td).paddingLeft);
+    expect(await paddingLeft()).toBe("16px");
+    await expect(table.getByRole("columnheader", { name: "Joined" })).toBeVisible();
+
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await openFloating(page);
+    expect(await paddingLeft()).toBe("10px");
+    await expect(table.getByRole("columnheader", { name: "Joined" })).toBeHidden();
+  },
+);
+
+test(
+  "/people as an Admin with an invitation not accepted yet, at 1100px with the panel floating 680px wide: nothing in the invitations runs under the panel",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(IRENE, IVY);
+    // A new address each run, so the row found is this test's: Ivy's Clerk fake keeps it, as invitation.spec.ts's does.
+    const address = `pending-layout-${randomUUID().slice(0, 8)}@ivy.test`;
+    await openBesideTheWidePanel(page, "/people", "floating", (page) =>
+      page.getByRole("form", { name: "Invite someone" }),
+    );
+    // Sent with the panel open: the form fits the 390px column too.
+    const form = page.getByRole("form", { name: "Invite someone" });
+    await form.getByRole("textbox", { name: "Email address" }).fill(address);
+    await form.getByRole("combobox", { name: "Role" }).selectOption({ label: "Lead" });
+    await form.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
+    const pending = page.getByRole("table", { name: "Invited, not joined yet" });
+    await expect(pending.getByRole("row", { name: new RegExp(address) })).toBeVisible();
+    await expect(
+      pending.getByRole("button", { name: `Revoke the invitation to ${address}` }),
+    ).toBeVisible();
+
+    await expectNothingUnderThePanel(page);
+  },
+);
+
+// From 1100px an open panel shows its stored width capped so the page column keeps 390px, a phone's width (#1503):
+// 1100px less the 248px sidebar, a floating panel's two 16px insets and 390px is 430px floating, 462px pinned. The
+// stored width stays, so a wider window shows it again.
+
+for (const [state, shown] of [
+  ["floating", 430],
+  ["pinned", 462],
+] as const) {
+  test(
+    `/people as an Admin at 1100px with the panel stored 680px wide, ${state}: it shows ${shown}px wide, the page keeps a 390px column, the stored width stays, and at 1600px it shows 680px`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(ADA, ACME);
+      await openBesideTheWidePanel(page, "/people", state, (page) =>
+        page.locator(".people .role-picker").first(),
+      );
+      const panelWidth = () =>
+        floatingPanel(page).evaluate((panel) => panel.getBoundingClientRect().width);
+      expect(await panelWidth()).toBe(shown);
+      // `main.page`'s content box: 390px less its 16px padding each side.
+      const content = await page.locator("main.page").evaluate((main) => {
+        const style = getComputedStyle(main);
+        return main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      });
+      expect(content).toBeGreaterThanOrEqual(358);
+      const stored = () =>
+        page.evaluate(() => JSON.parse(localStorage.getItem("warden.askWardenPanel") ?? "null"));
+      expect(await stored()).toEqual({ mode: state, width: 680 });
+
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await expect.poll(panelWidth).toBe(680);
+      await expect(floatingPanel(page)).toHaveAttribute("data-shown", state);
+      expect(await stored()).toEqual({ mode: state, width: 680 });
+    },
+  );
+}
+
+// A classic scroll bar takes its width from the document's, not the window's, so the cap follows the document's width
+// as the bar comes or goes. Whether a browser draws one that takes room depends on its platform and launch flags (the
+// CI runner's Chromium drew none, #1503), so the test takes a 17px bar's room with a border on the root instead: the
+// frame lays out in what's left, and the root's box resizes without the window resizing, as when a bar comes. The
+// root's `clientWidth` is the window's less a bar, never less a border (CSSOM View), so a stand-in on the root leaves
+// its right border out as it would a bar; the shell's ResizeObserver and its read are the real ones. Every browser.
+test(
+  "/people as an Admin at 1100px with the panel pinned, stored 680px wide: when a scroll bar comes, the panel narrows so the column keeps 390px (#1503)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ADA, ACME);
+    await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
+      page.locator(".people .role-picker").first(),
+    );
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!.get!;
+      Object.defineProperty(root, "clientWidth", {
+        configurable: true,
+        get: () => clientWidth.call(root) - parseFloat(getComputedStyle(root).borderRightWidth),
+      });
+    });
+    const widths = () =>
+      page.evaluate(() => ({
+        document: document.documentElement.clientWidth,
+        panel: document.querySelector(".ask-warden")!.getBoundingClientRect().width,
+        column: document.querySelector(".app-column")!.getBoundingClientRect().width,
+      }));
+    const before = await widths();
+    // The column's box holds the 248px sidebar's room and the page column.
+    expect(before.column).toBe(248 + 390);
+
+    // A 17px scroll bar's room goes, and the window doesn't resize.
+    await page.addStyleTag({ content: "html { border-right: 17px solid transparent; }" });
+
+    await expect.poll(async () => (await widths()).document).toBe(before.document - 17);
+    await expect.poll(async () => (await widths()).column).toBe(248 + 390);
+    expect((await widths()).panel).toBe(before.document - 17 - 248 - 390);
+  },
+);
+
+/** Sends an invitation to `address` as a Lead from People's form, and waits for its line and its pending row. */
+async function sendInvitation(page: Page, address: string) {
+  const form = page.getByRole("form", { name: "Invite someone" });
+  await form.getByRole("textbox", { name: "Email address" }).fill(address);
+  await form.getByRole("combobox", { name: "Role" }).selectOption({ label: "Lead" });
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
+  const pending = page.getByRole("table", { name: "Invited, not joined yet" });
+  await expect(pending.getByRole("row", { name: new RegExp(address) })).toBeVisible();
+}
+
+for (const state of ["floating", "pinned"] as const) {
+  test(
+    `/people as an Admin with an invitation not accepted yet, at 1100px with the panel ${state} 680px wide: no element and no text runs past the page`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      await signIn(IRENE, IVY);
+      // A new address each run, so the row found is this test's.
+      const address = `pending-layout-${randomUUID().slice(0, 8)}@ivy.test`;
+      await openBesideTheWidePanel(page, "/people", state, (page) =>
+        page.getByRole("form", { name: "Invite someone" }),
+      );
+      await sendInvitation(page, address);
+      await expectNothingPastThePage(page);
+    },
+  );
+}
+
+test(
+  "/people as an Admin at 1100px with the panel floating 680px wide: an invitation to an address of 64 characters before the @ wraps its sent line inside the page",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(IRENE, IVY);
+    const local = `long-${randomUUID().replaceAll("-", "")}`.padEnd(64, "x");
+    expect(local).toHaveLength(64);
+    const address = `${local}@ivy.test`;
+    await openBesideTheWidePanel(page, "/people", "floating", (page) =>
+      page.getByRole("form", { name: "Invite someone" }),
+    );
+    await sendInvitation(page, address);
+    await expectNothingPastThePage(page);
+  },
+);
+
+/**
+ * Each select dressed as a Role picker inside `main.page` (Role pickers, Laptop profile selects, Device kind selects)
+ * whose width can't show its whole current value: under its selected option's text, in the select's own font, plus its
+ * left and right padding and 16px for the arrow. Returns those cut off, and the name of each one measured.
+ */
+const pickersCutOff = (page: Page) =>
+  page.locator("main.page select.role-picker").evaluateAll((selects) => {
+    const measured: string[] = [];
+    const cutOff: string[] = [];
+    for (const select of selects as HTMLSelectElement[]) {
+      const style = getComputedStyle(select);
+      const probe = document.createElement("span");
+      probe.textContent = select.selectedOptions[0]?.text ?? "";
+      Object.assign(probe.style, {
+        position: "absolute",
+        visibility: "hidden",
+        whiteSpace: "pre",
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        fontStyle: style.fontStyle,
+        fontStretch: style.fontStretch,
+        letterSpacing: style.letterSpacing,
+      });
+      document.body.append(probe);
+      const text = probe.getBoundingClientRect().width;
+      probe.remove();
+      const needs = text + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 16;
+      const width = select.getBoundingClientRect().width;
+      const name = select.getAttribute("aria-label") ?? "";
+      measured.push(name);
+      if (width + 0.5 < needs) cutOff.push(`${name}: ${width}px, needs ${Math.ceil(needs)}px`);
+    }
+    return { measured, cutOff };
+  });
+
+/** Who opens People for each kind of picker, and the one it must measure. */
+const PICKERS: {
+  what: string;
+  person: Person;
+  team: Team;
+  /** Whether People needs Rachel's laptop logged in and reported first (`rachelsLaptop`). */
+  withRachelsLaptop?: boolean;
+  named: RegExp;
+}[] = [
+  { what: "an Admin's Role pickers", person: ADA, team: ACME, named: /^Role for / },
+  {
+    what: "a Laptop profile select",
+    person: ROSALIND,
+    team: KAURI,
+    named: /^Laptop profile for Rosalind Franklin$/,
+  },
+  {
+    what: "a Device kind select",
+    person: EMMY,
+    team: MAPLE,
+    withRachelsLaptop: true,
+    named: /^Kind for Rachel Carson's Device/,
+  },
+];
+
+for (const { what, person, team, withRachelsLaptop, named } of PICKERS) {
+  laptopTest(
+    `/people: ${what} shows its whole value at 1024px with the panel closed, and at 1100px with the panel floating 680px wide`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn, rachelsLaptop }) => {
+      if (withRachelsLaptop === true) await rachelsLaptop();
+      await signIn(person, team);
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "warden.askWardenPanel",
+          JSON.stringify({ mode: "closed", width: 680 }),
+        ),
+      );
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.goto("/people");
+      await expect(page.getByRole("combobox", { name: named }).first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const closed = await pickersCutOff(page);
+      expect(closed.measured.some((name) => named.test(name))).toBe(true);
+      expect(closed.cutOff).toEqual([]);
+
+      await page.setViewportSize({ width: 1100, height: 900 });
+      await openFloating(page);
+      expect((await pickersCutOff(page)).cutOff).toEqual([]);
+    },
+  );
+
+  laptopTest(
+    `/people: ${what} shows its whole value at 1100px with the panel pinned 680px wide`,
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn, rachelsLaptop }) => {
+      if (withRachelsLaptop === true) await rachelsLaptop();
+      await signIn(person, team);
+      await openBesideTheWidePanel(page, "/people", "pinned", (page) =>
+        page.getByRole("combobox", { name: named }).first(),
+      );
+      const pinned = await pickersCutOff(page);
+      expect(pinned.measured.some((name) => named.test(name))).toBe(true);
+      expect(pinned.cutOff).toEqual([]);
+    },
+  );
+}
 
 test("at 390px, a title holding a 60-character word with no break in it still doesn't scroll sideways", async ({
   page,
@@ -414,7 +876,7 @@ test("at 1024px: the cards wrap two or three to a row, and the table shows all f
   expect(await visibleColumns(page)).toEqual(["Severity", "Finding", "Asset", "Status"]);
 });
 
-test("at 1600px: five cards sit in one row, and the content stays within 1480px, centred", async ({
+test("at 1600px: five cards sit in one row, and the content stays within 1480px, centred between the sidebar and the window's right edge", async ({
   page,
 }) => {
   await openAt(page, 1600, "light");
@@ -422,8 +884,499 @@ test("at 1600px: five cards sit in one row, and the content stays within 1480px,
   expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
   const main = await page.locator("main.page").boundingBox();
   expect(main!.width).toBeLessThanOrEqual(1480);
+  const sidebar = await page.getByRole("banner").boundingBox();
+  const left = main!.x - (sidebar!.x + sidebar!.width);
   const right = 1600 - (main!.x + main!.width);
-  expect(Math.abs(main!.x - right)).toBeLessThanOrEqual(1);
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+});
+
+// Story 5 of spec #1448 (#1456): surfaces are flat, told apart by their hairline border, with 6px corners and no
+// shadow; labels and table headers are small uppercase Source Serif 4, never monospace.
+test("at 1024px, a Start here card, the Ask Warden button and the floating panel are flat with 6px corners, and a table header is small uppercase serif", async ({
+  page,
+}) => {
+  const surface = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { shadow: style.boxShadow, radius: style.borderTopLeftRadius };
+    });
+  const flat = { shadow: "none", radius: "6px" };
+
+  await openAt(page, 1024, "light");
+  expect(await surface(page.locator(".start-here .finding-card").first())).toEqual(flat);
+  const button = page.locator(".ask-warden-button");
+  expect(await surface(button)).toEqual(flat);
+
+  await button.click();
+  const panel = page.locator(".ask-warden");
+  await expect(panel).toHaveAttribute("data-shown", "floating");
+  expect(await surface(panel)).toEqual(flat);
+
+  const header = await page
+    .locator(".findings-table thead th")
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        family: style.fontFamily,
+        transform: style.textTransform,
+        size: parseFloat(style.fontSize),
+      };
+    });
+  expect(header.family).toMatch(/^"?Source Serif 4"?,/);
+  expect(header.transform).toBe("uppercase");
+  // 0.72rem of the root's 16px; Firefox rounds 11.52px to 11.5167px.
+  expect(header.size).toBeCloseTo(11.52, 1);
+});
+
+/** Each token's value as the page computes it: a colour token as `rgb(…)`, a font token as its family list. */
+const tokens = (page: Page, colours: string[], fonts: string[]) =>
+  page.evaluate(
+    ({ colours, fonts }) => {
+      const read = (name: string, property: "color" | "fontFamily") => {
+        const probe = document.createElement("span");
+        probe.style[property] = `var(${name})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe)[property];
+        probe.remove();
+        return [name, value] as const;
+      };
+      return Object.fromEntries([
+        ...colours.map((name) => read(name, "color")),
+        ...fonts.map((name) => read(name, "fontFamily")),
+      ]);
+    },
+    { colours, fonts },
+  );
+
+/** A card's own surface: its background, its top border's width and colour, its shadow and its corner. */
+const cardSurface = (card: Locator) =>
+  card.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      background: style.backgroundColor,
+      borderWidth: style.borderTopWidth,
+      border: style.borderTopColor,
+      shadow: style.boxShadow,
+      radius: style.borderTopLeftRadius,
+    };
+  });
+
+/**
+ * Each element in `card` (itself included) that holds text of its own: its class, its colour and background, and
+ * whether it sits in a Severity pill.
+ */
+const textColours = (card: Locator) =>
+  card.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")]
+      .filter((element) =>
+        [...element.childNodes].some(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "",
+        ),
+      )
+      .map((element) => ({
+        className: element.className,
+        colour: getComputedStyle(element).color,
+        inPill: element.closest(".sev-pill") !== null,
+      })),
+  );
+
+/** A Start here card's title decoration: its line, colour and thickness, as computed. */
+const titleDecoration = (card: Locator) =>
+  card.locator(".card-title").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      line: style.textDecorationLine,
+      colour: style.textDecorationColor,
+      thickness: style.textDecorationThickness,
+    };
+  });
+
+const titleUnderline = async (card: Locator) => (await titleDecoration(card)).line;
+
+const pillColours = (pill: Locator) =>
+  pill.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { colour: style.color, background: style.backgroundColor };
+  });
+
+// Stories 6 and 7 of spec #1448 (#1459): Start here's cards and Overview's journey cards are dark panel cards, the
+// chosen card and the current Level outlined with a thin --focus-line and no ring; a bronze "Fix these first" eyebrow
+// sits above Start here's heading, whose accessible name stays "Start here".
+for (const scheme of ["light", "dark"] as const) {
+  test(`at 1024px in ${scheme}, Start here's cards and Overview's journey cards are dark panel cards with a thin outline when chosen or current`, async ({
+    page,
+  }) => {
+    await openAt(page, 1024, scheme);
+    const token = await tokens(
+      page,
+      ["--panel", "--panel-fg", "--panel-muted", "--panel-line", "--focus-line", "--gold"],
+      ["--font-head"],
+    );
+    const panelCard = {
+      background: token["--panel"],
+      borderWidth: "1px",
+      border: token["--panel-line"],
+      shadow: "none",
+      radius: "6px",
+    };
+    const panelText = [token["--panel-fg"], token["--panel-muted"]];
+
+    const cards = page.locator(".start-here .finding-card");
+    const first = cards.first();
+    expect(await cardSurface(first)).toEqual(panelCard);
+    for (const part of [".card-title", ".card-rank"]) {
+      expect(await first.locator(part).evaluate((e) => getComputedStyle(e).color)).toBe(
+        token["--panel-fg"],
+      );
+    }
+
+    // Every piece of text on the card is panel text, but the Severity pill, which keeps its own colours.
+    const texts = await textColours(first);
+    expect(texts.filter((t) => t.inPill)).not.toHaveLength(0);
+    for (const text of texts.filter((t) => !t.inPill)) {
+      expect(panelText, `${text.className} on a Start here card`).toContain(text.colour);
+    }
+
+    // The card's pill is the table's pill for the same Finding.
+    const title = await first.locator(".card-title").textContent();
+    const row = page
+      .locator(".findings-table tbody tr")
+      .filter({ has: page.locator(".finding-title").getByText(title!, { exact: true }) });
+    expect(await pillColours(first.locator(".sev-pill"))).toEqual(
+      await pillColours(row.locator(".sev-pill")),
+    );
+
+    // The rank is a big figure in the heading font.
+    const rank = await first.locator(".card-rank").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { size: parseFloat(style.fontSize), family: style.fontFamily };
+    });
+    expect(rank.size).toBeGreaterThanOrEqual(32);
+    expect(rank.family).toBe(token["--font-head"]);
+
+    // Hovered, a card stays on the panel and its border lightens; its title isn't underlined.
+    const second = cards.nth(1);
+    await second.hover();
+    expect(await cardSurface(second)).toMatchObject({
+      background: token["--panel"],
+      border: token["--panel-muted"],
+    });
+    expect(await titleUnderline(second)).toBe("none");
+
+    // Chosen (and still under the pointer), a thin --focus-line outline and no ring.
+    await first.click();
+    await expect(first).toHaveAttribute("aria-current", "true");
+    expect(await cardSurface(first)).toMatchObject({
+      background: token["--panel"],
+      borderWidth: "1px",
+      border: token["--focus-line"],
+      shadow: "none",
+    });
+
+    // #1464: the chosen card is told by more than its border's colour: its title is underlined in --panel-fg, and
+    // no other card's is, whether it was chosen by a click or by Enter.
+    const chosenTitle = {
+      line: "underline",
+      colour: token["--panel-fg"],
+      thickness: "2px",
+    };
+    expect(await titleDecoration(first)).toEqual(chosenTitle);
+    expect(await titleUnderline(second)).toBe("none");
+    await second.focus();
+    await page.keyboard.press("Enter");
+    await expect(second).toHaveAttribute("aria-current", "true");
+    expect(await titleDecoration(second)).toEqual(chosenTitle);
+    expect(await titleUnderline(first)).toBe("none");
+
+    // The bronze eyebrow above the heading; the heading and the list are still named "Start here" alone.
+    const eyebrow = page.locator(".start-here .eyebrow");
+    await expect(eyebrow).toHaveText("Fix these first");
+    expect(
+      await eyebrow.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { colour: style.color, transform: style.textTransform };
+      }),
+    ).toEqual({ colour: token["--gold"], transform: "uppercase" });
+    const heading = page.getByRole("heading", { name: "Start here", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(page.getByRole("list", { name: "Start here", exact: true })).toBeVisible();
+    const eyebrowBox = (await eyebrow.boundingBox())!;
+    expect(eyebrowBox.y + eyebrowBox.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
+
+    // Overview: each journey card on the panel, the current Level outlined in --focus-line, every bar bronze.
+    await page.goto("/overview");
+    const journey = page.locator(".journey-card");
+    await expect(journey).toHaveCount(3);
+    await expect(page.locator('.journey-card[data-state="current"]')).toHaveCount(1);
+    for (const card of await journey.all()) {
+      const current = (await card.getAttribute("data-state")) === "current";
+      expect(await cardSurface(card)).toEqual({
+        ...panelCard,
+        border: current ? token["--focus-line"] : token["--panel-line"],
+      });
+      for (const text of await textColours(card)) {
+        expect(panelText, `${text.className} on a journey card`).toContain(text.colour);
+      }
+      const bar = await card.locator(".journey-bar").evaluate((element) => ({
+        track: getComputedStyle(element).backgroundColor,
+        fill: getComputedStyle(element.firstElementChild!).backgroundColor,
+      }));
+      expect(bar).toEqual({ track: token["--panel-line"], fill: token["--gold"] });
+    }
+  });
+}
+
+// Story 3 of spec #1448: from 900px the header is a left sidebar, the brand above the Pages list, its links one per
+// line, each with an icon; under 900px it stays the top bar above the page, with no icons.
+test("at 1024px the Pages list is a sidebar left of the page, the current page marked; at 390px the header is the top bar above it", async ({
+  page,
+}) => {
+  await openAt(page, 1024, "light");
+  const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
+  const main = (await page.locator("main.page").boundingBox())!;
+  const nav = (await pages.boundingBox())!;
+  const brand = (await page.locator(".brand").boundingBox())!;
+  expect(nav.x + nav.width).toBeLessThanOrEqual(main.x);
+  expect(brand.y + brand.height).toBeLessThanOrEqual(nav.y);
+  const links = await pages
+    .getByRole("link")
+    .evaluateAll((all) => all.map((a) => a.getBoundingClientRect()));
+  expect(links).toHaveLength(6);
+  expect(new Set(links.map((box) => Math.round(box.left))).size).toBe(1);
+  expect(new Set(links.map((box) => Math.round(box.top))).size).toBe(6);
+  await expect(pages.getByRole("link", { name: "Findings", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(pages.locator(".page-icon")).toHaveCount(6);
+  for (const icon of await pages.locator(".page-icon").all()) await expect(icon).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  const header = (await page.getByRole("banner").boundingBox())!;
+  const phoneMain = (await page.locator("main.page").boundingBox())!;
+  expect(header.y + header.height).toBeLessThanOrEqual(phoneMain.y);
+  expect(header.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+  for (const icon of await pages.locator(".page-icon").all()) await expect(icon).toBeHidden();
+});
+
+// Story 10 of spec #1448 (#1485): from 1100px, while Ask Warden floats open, the page makes room for it: the page ends
+// left of the panel and centres between the sidebar and the panel. Under 1100px it floats over the page as before
+// (ask-warden.spec.ts, at 1024px).
+const floatingPanel = (page: Page) => page.getByRole("complementary", { name: "Ask Warden" });
+
+/** Opens the closed panel from its button, floating, and waits for its slide-in to end, so its box is where it rests. */
+async function openFloating(page: Page) {
+  await page.locator(".ask-warden-button").click();
+  await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+  await floatingPanel(page).evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  return (await floatingPanel(page).boundingBox())!;
+}
+
+test("at 1280px, the floating panel makes room for itself: the page ends left of it, and comes back when it closes", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  const before = (await page.locator("main.page").boundingBox())!;
+
+  const panelBox = await openFloating(page);
+  const main = (await page.locator("main.page").boundingBox())!;
+  expect(main.x + main.width).toBeLessThanOrEqual(panelBox.x);
+  // Still floating: fixed, 16px in from the window's top and right.
+  expect(await floatingPanel(page).evaluate((el) => getComputedStyle(el).position)).toBe("fixed");
+  expect(panelBox.y).toBe(16);
+  const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(clientWidth - (panelBox.x + panelBox.width)).toBe(16);
+  expect(panelBox.width).toBe(400);
+
+  await floatingPanel(page).getByRole("button", { name: "Close Ask Warden" }).click();
+  await expect(floatingPanel(page)).toHaveCount(0);
+  expect(await page.locator("main.page").boundingBox()).toEqual(before);
+});
+
+test("at 1280px with the panel stored 680px wide, the floating panel still makes room for itself, and nothing scrolls sideways", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 680 })),
+  );
+  await openAt(page, 1280, "light");
+  const panelBox = await openFloating(page);
+  // Capped so the page column keeps 390px: 1280px less the 248px sidebar, the two 16px insets and 390px (#1503).
+  expect(panelBox.width).toBe(610);
+  const main = (await page.locator("main.page").boundingBox())!;
+  expect(main.x + main.width).toBeLessThanOrEqual(panelBox.x);
+  await expectNoSidewaysScroll(page);
+});
+
+test("at 2200px with the panel floating, the page stays within 1480px, centred between the sidebar and the panel", async ({
+  page,
+}) => {
+  // A stored "closed" wins over the pinned start a window this wide gets, so the button opens it floating.
+  await page.addInitScript(() =>
+    localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode: "closed", width: 400 })),
+  );
+  await openAt(page, 2200, "light");
+  const panelBox = await openFloating(page);
+  const main = (await page.locator("main.page").boundingBox())!;
+  const sidebar = (await page.getByRole("banner").boundingBox())!;
+  expect(main.width).toBe(1480);
+  const left = main.x - (sidebar.x + sidebar.width);
+  const right = panelBox.x - 16 - (main.x + main.width);
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  await expectNoSidewaysScroll(page);
+});
+
+// The pages' layouts follow the column's width (`@container app-column`) the moment a floating panel comes or goes at
+// 1280px, in every browser, not only on the next resize (#1491: Firefox didn't re-run them when the room was the
+// column's own padding). Findings' Start here proves it for every container query: under 640px its cards sit one per
+// row, from 640px in a grid. Each way ends as a fresh load in that state lays the page out.
+type Stored = { mode: "closed" | "floating" | "pinned"; width: number };
+const STORED_CLOSED: Stored = { mode: "closed", width: 400 };
+const STORED_FLOATING: Stored = { mode: "floating", width: 400 };
+
+/** Start here's cards' distinct lefts, rounded to whole pixels, left to right. */
+const startHereLefts = (page: Page) =>
+  page
+    .locator(".top-five > li")
+    .evaluateAll((cards) =>
+      [...new Set(cards.map((card) => Math.round(card.getBoundingClientRect().left)))].sort(
+        (a, b) => a - b,
+      ),
+    );
+
+/** Start here's card lefts and `main.page`'s height, as they are now. */
+const findingsLayout = async (page: Page) => ({
+  lefts: await startHereLefts(page),
+  height: (await page.locator("main.page").boundingBox())!.height,
+});
+
+/** Waits for the open panel's slide to end, so nothing on the page is still moving. */
+const panelSettled = (page: Page) =>
+  floatingPanel(page).evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+
+/**
+ * Opens /findings at 1280px freshly, with `stored` as the panel's stored choice, and waits for the page's content
+ * (What Warden checked's four totals too) and any open panel to settle. Call it once the page is on Warden's origin.
+ */
+async function freshFindings(page: Page, stored: Stored) {
+  await page.evaluate(
+    (value) => localStorage.setItem("warden.askWardenPanel", value),
+    JSON.stringify(stored),
+  );
+  await openAt(page, 1280, "light");
+  await expect(page.locator(".checked-totals > div")).toHaveCount(4);
+  if (stored.mode === "closed") {
+    await expect(floatingPanel(page)).toHaveCount(0);
+  } else {
+    await expect(floatingPanel(page)).toHaveAttribute("data-shown", stored.mode);
+    await panelSettled(page);
+  }
+}
+
+test("at 1280px, opening the floating panel from its button puts the page in the column's under-640px layout, and closing it with ✕ puts it back", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  await freshFindings(page, STORED_FLOATING);
+  const freshFloating = await findingsLayout(page);
+  expect(freshFloating.lefts).toHaveLength(1);
+
+  await freshFindings(page, STORED_CLOSED);
+  const before = await findingsLayout(page);
+  expect(before.lefts.length).toBeGreaterThan(1);
+
+  await openFloating(page);
+  expect(await findingsLayout(page)).toEqual(freshFloating);
+
+  await floatingPanel(page).getByRole("button", { name: "Close Ask Warden" }).click();
+  await expect(floatingPanel(page)).toHaveCount(0);
+  expect(await findingsLayout(page)).toEqual(before);
+});
+
+/**
+ * The other ways the floating panel comes and goes at 1280px: each starts from a fresh load stored as `from`, and ends
+ * as a fresh load stored as `ends` lays Start here out. Unpin's width is one where pinned leaves the column 640px or
+ * wider and floating leaves it under 640px, so the way crosses the breakpoint as the others do.
+ */
+const PANEL_WAYS: {
+  way: string;
+  from: Stored;
+  ends: Stored;
+  act: (page: Page) => Promise<void>;
+}[] = [
+  {
+    way: "closing it with Esc",
+    from: STORED_FLOATING,
+    ends: STORED_CLOSED,
+    act: async (page) => {
+      await page.keyboard.press("Escape");
+      await expect(floatingPanel(page)).toHaveCount(0);
+    },
+  },
+  {
+    way: "opening it by selecting a Finding's row",
+    from: STORED_CLOSED,
+    ends: STORED_FLOATING,
+    act: async (page) => {
+      await page.locator(".findings-table .finding-link").first().click();
+      await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+      await panelSettled(page);
+    },
+  },
+  {
+    way: "Unpin",
+    from: { mode: "pinned", width: 368 },
+    ends: { mode: "floating", width: 368 },
+    act: async (page) => {
+      await floatingPanel(page).getByRole("button", { name: "Unpin", exact: true }).click();
+      await expect(floatingPanel(page)).toHaveAttribute("data-shown", "floating");
+      await panelSettled(page);
+    },
+  },
+];
+
+for (const { way, from, ends, act } of PANEL_WAYS) {
+  test(`at 1280px, ${way} keeps Start here in step with the column`, async ({ page }) => {
+    await openAt(page, 1280, "light");
+    await freshFindings(page, ends);
+    const expected = await startHereLefts(page);
+
+    await freshFindings(page, from);
+    // The way crosses the column's 640px breakpoint: Start here lays out otherwise before it.
+    expect(await startHereLefts(page)).not.toEqual(expected);
+    await act(page);
+    expect(await startHereLefts(page)).toEqual(expected);
+  });
+}
+
+test("at 1280px with the panel stored 680px wide, opened floating, What Warden checked's totals and every label stay inside the page", async ({
+  page,
+}) => {
+  await openAt(page, 1280, "light");
+  await freshFindings(page, { mode: "closed", width: 680 });
+  await openFloating(page);
+  const pageRight = await page
+    .locator("main.page")
+    .evaluate((main) => main.getBoundingClientRect().right);
+  const pastTheEdge = await page
+    .locator("main.page *")
+    .evaluateAll(
+      (all, right) =>
+        all
+          .filter((el) => el.getBoundingClientRect().right > right + 0.5)
+          .map((el) => el.outerHTML.slice(0, 80)),
+      pageRight,
+    );
+  expect(pastTheEdge).toEqual([]);
+  await expect(page.locator(".checked-totals > div")).toHaveCount(4);
+  await expectNoSidewaysScroll(page);
 });
 
 // Setup and its GitHub pages, the read app's and the write app's (#224, story 5), as an Admin sees them: both apps'

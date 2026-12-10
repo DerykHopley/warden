@@ -3,6 +3,7 @@
 // prefers-color-scheme media query. Each token in the table is defined in both, and dark adds none.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { tokenBlocks } from "./stylesheet-tokens.ts";
 
 const design = readFileSync(new URL("../../docs/design.md", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
@@ -19,18 +20,9 @@ function declared(block: string): string[] {
   return [...block.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1] ?? "");
 }
 
-/** The body of the first `:root { … }` at the top level, and of the one inside the dark media query. */
-function blocks(stylesheet: string) {
-  const dark = /@media \(prefers-color-scheme: dark\)\s*{\s*:root\s*{([^}]*)}/.exec(
-    stylesheet,
-  )?.[1];
-  const light = /^:root\s*{([^}]*)}/m.exec(stylesheet)?.[1];
-  return { light: light ?? "", dark: dark ?? "" };
-}
-
 describe("design tokens", () => {
   const names = tableTokens(design);
-  const { light, dark } = blocks(css);
+  const { light, dark } = tokenBlocks(css);
 
   it("defines every token in light", () => {
     // An empty list would pass both checks: the table must be found first.
