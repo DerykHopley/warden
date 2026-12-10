@@ -3619,6 +3619,11 @@ html {
   color: var(--accent);
 }
 
+/* While a Fix PR shows, the line saying when to open a new one sits apart from who opened it, above the button. */
+.fix-pr-section > .fix-pr-new {
+  margin-top: 8px;
+}
+
 .fix-pr-actions {
   display: flex;
   flex-wrap: wrap;
