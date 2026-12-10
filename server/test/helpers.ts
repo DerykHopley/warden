@@ -1,7 +1,6 @@
 // Test seams: a key pair standing in for a Clerk instance, and an app wired as production wires it.
 import { generateKeyPairSync, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import type pg from "pg";
@@ -83,6 +82,7 @@ import type { WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
+import { tempFolder } from "./temp-folders.ts";
 
 /** Each module's move rule, as the start-up file wires them. */
 const MOVE_RULES = { guard: guardMoveRule, patch: patchMoveRule };
@@ -343,9 +343,9 @@ export function sessionToken(
   );
 }
 
-/** A built dashboard's files in a throwaway folder. */
+/** A built dashboard's files in a temp folder, removed after the test file. */
 export function dashboardDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "warden-dashboard-"));
+  const dir = tempFolder("warden-dashboard-");
   mkdirSync(join(dir, "assets"));
   writeFileSync(join(dir, "index.html"), "<!doctype html><title>Warden</title>");
   writeFileSync(join(dir, "assets", "app.js"), "console.log('warden');");

@@ -4,8 +4,7 @@
 // route sharing its limit, against a fake GitHub (`fake-github-releases.ts`) and a clock each case moves; each case has
 // an app, so a cache and a limit, of its own.
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "../src/log.ts";
@@ -26,6 +25,7 @@ import {
   type FakeRelease,
 } from "./fake-github-releases.ts";
 import { testApp, testKey } from "./helpers.ts";
+import { tempFolder } from "./temp-folders.ts";
 
 let publicPem: string;
 
@@ -267,7 +267,7 @@ describe("the install template at start", () => {
       "#!/bin/sh\nWARDEN_URL='@WARDEN_URL@'\nRELEASE_TAG='@RELEASE_TAG@'\necho @WARDEN_URL@\n",
     ],
   ])("stops the app's start when it's %s, naming its path", (_name, body) => {
-    const path = join(mkdtempSync(join(tmpdir(), "install-template-")), "install.sh");
+    const path = join(tempFolder("install-template-"), "install.sh");
     writeFileSync(path, body);
     expect(() =>
       guardLocalInstallRoutes({

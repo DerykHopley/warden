@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tempFolder } from "./temp-folders.ts";
 
 /** A proxy to `target` on 127.0.0.1 that hands every connection to `whileClosed` until `open()`, then passes them
  * through. By default it hangs up: a database that can't be reached at first, then can. */
@@ -63,7 +63,8 @@ function fatalError(code: string, message: string): Buffer {
  * `port`) reaches it, never a real Postgres. It refuses every login (FATAL 28000), so a connection fails at once.
  * `logins()` counts the logins it refused. */
 export async function socketPostgres(port: string) {
-  const host = await mkdtemp(join(tmpdir(), "warden-pg-"));
+  // A temp folder, so it's removed after the test file even when the socket never listens.
+  const host = tempFolder("warden-pg-");
   let logins = 0;
   const sockets: Socket[] = [];
   const server = createServer((socket) => {

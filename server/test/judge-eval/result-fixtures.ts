@@ -1,8 +1,8 @@
 // The Judge eval tests' saved results (spec #225): one result line, worked out as the harness works it out, and a
 // results file holding lines, for the tests of `eval:score` and `eval:regressions`.
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempFolder } from "../temp-folders.ts";
 import { caseVerdict, type EvalResultLine } from "./results.ts";
 
 /** One saved result: a clean dev case judged clean on a local model, with `change` over it, and its missing, extra
@@ -35,10 +35,10 @@ export function resultLine(change: Partial<EvalResultLine> = {}): EvalResultLine
 }
 
 /** A results file holding `content`: lines, one JSON line each, or text as it is. It's `file` when given (its folder
- * must exist), else a new one in a new temp folder. */
+ * must exist), else a new one in a new temp folder, removed after the test file. */
 export function resultsFile(
   content: readonly EvalResultLine[] | string,
-  file = join(mkdtempSync(join(tmpdir(), "warden-results-")), "results.jsonl"),
+  file = join(tempFolder("warden-results-"), "results.jsonl"),
 ): string {
   const text =
     typeof content === "string"
