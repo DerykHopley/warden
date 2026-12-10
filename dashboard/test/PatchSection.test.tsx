@@ -220,7 +220,7 @@ describe("the Patch section of a Patch Finding's card", () => {
   it.each<[PatchAssessment["who_acts"], string]>([
     ["upstream", "Upstream: the package that brings it in"],
     ["vendor", "The vendor"],
-    [null, "No one now: the Product no longer uses this framework."],
+    [null, "No one now: the Product no longer uses this Dependency."],
   ])("who acts %s reads %s", async (who_acts, words) => {
     const { card } = show(
       PATCH,

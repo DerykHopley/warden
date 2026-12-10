@@ -380,7 +380,7 @@ function productFormControls(page: Page) {
   const row = (framework: string): Control[] => {
     const checkbox = { name: `Internet-facing, ${framework}` };
     return [
-      one(form.getByRole("combobox", { name: `Framework, ${framework}` })),
+      one(form.getByRole("combobox", { name: `Dependency, ${framework}` })),
       one(form.getByRole("textbox", { name: `Version, ${framework}` })),
       one(form.getByRole("combobox", { name: `Usage, ${framework}` })),
       {
@@ -400,7 +400,7 @@ function productFormControls(page: Page) {
     one(form.getByRole("button", { name: "Add a Repo URL" })),
     ...row("Langflow"),
     ...row("LiteLLM"),
-    one(form.getByRole("button", { name: "Add a framework" })),
+    one(form.getByRole("button", { name: "Add a Dependency" })),
     one(form.getByRole("button", { name: "Save" })),
     one(form.getByRole("button", { name: "Cancel" })),
   ];
