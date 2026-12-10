@@ -771,7 +771,9 @@ export default async function globalSetup() {
     // Elm is spec #341's stories 8 and 9's alone (e2e/overview.spec.ts): no seed, no Scan.
     await open(ELM.admin, ELM, "admin");
     await open(EVELYN, ELM, "member");
-    // Fir is the Control card's alone (e2e/control-card.spec.ts): Joan, its Member, reads the review.
+    // Fir is the Control card's (e2e/control-card.spec.ts): Joan, its Member, reads the review. e2e/me.spec.ts signs in
+    // as Joan too, and opens Fir's Findings with her first day hidden (#1553): it changes no Finding, but leaves her
+    // findingsSeen set.
     await open(FIR.admin, FIR, "admin");
     await open(JOAN, FIR, "member");
     await seedFirControl(connection, database.name);

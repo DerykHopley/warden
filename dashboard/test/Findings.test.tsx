@@ -1365,10 +1365,13 @@ describe("the first day's Findings seen (#1533)", () => {
       reads = true,
       setFirstDay = () => json(200, { dismissed: false, privacyTier: "metadata" }),
       findings = () => answer(),
+      ownStart,
     }: {
       reads?: boolean;
       setFirstDay?: (body: unknown) => Response;
       findings?: () => Response;
+      /** The page's own start read, while the shell doesn't read it (the first day hidden, #1553). */
+      ownStart?: () => Response;
     } = {},
   ) {
     window.history.replaceState(null, "", "/findings");
@@ -1376,6 +1379,7 @@ describe("the first day's Findings seen (#1533)", () => {
       findings,
       me: meIn(TEAM, "member"),
       setFirstDay: (body: unknown) => setFirstDay(body),
+      ...(ownStart ? { firstDayStart: ownStart } : {}),
     });
     const props = {
       getToken: vi.fn(async () => "session-token" as string | null),
@@ -1406,14 +1410,69 @@ describe("the first day's Findings seen (#1533)", () => {
   });
 
   it.each([
-    ["before the Team's first Scan", { scanRun: false }, true],
-    ["once Findings were seen", { findingsSeen: true }, true],
-    ["while the shell doesn't read the start (the first day hidden)", {}, false],
-  ] as const)("sends nothing %s", async (_, start, reads) => {
-    const { props } = openWith(start, { reads });
+    ["before the Team's first Scan", { scanRun: false }],
+    ["once Findings were seen", { findingsSeen: true }],
+  ] as const)("sends nothing %s", async (_, start) => {
+    const { props } = openWith(start);
     await screen.findByRole("table", { name: "All Findings" });
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
     expect(props.refreshStart).not.toHaveBeenCalled();
+  });
+
+  // #1553: with the first day hidden the shell reads no start, so the page reads the person's own facts itself, and a
+  // hidden path's Findings visit still counts when they show it again.
+  describe("with the first day hidden", () => {
+    const hidden = (start: Partial<FirstDayStartBody>, findings?: () => Response) =>
+      openWith(null, {
+        reads: false,
+        ownStart: () => json(200, { ...START, ...start }),
+        ...(findings ? { findings } : {}),
+      });
+
+    it("sends findingsSeen once, once the list loads", async () => {
+      const { view, props } = hidden({});
+      await vi.waitFor(() => expect(sent()).toEqual([{ findingsSeen: true }]));
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+
+      // Nothing more on this page load.
+      view.rerender(<FindingsPage {...props} />);
+      await screen.findByRole("table", { name: "All Findings" });
+      expect(sent()).toEqual([{ findingsSeen: true }]);
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+    });
+
+    it.each([
+      ["once Findings were seen", { findingsSeen: true }],
+      ["before the Team's first Scan", { scanRun: false }],
+    ] as const)("sends nothing %s", async (_, start) => {
+      hidden(start);
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      await screen.findByRole("table", { name: "All Findings" });
+      expect(callsTo("/api/me/first-day")).toHaveLength(0);
+    });
+
+    // The Team check is the send's: with nothing due, the start read is the page's only extra call.
+    it("makes no Team check for a send that isn't due", async () => {
+      hidden({ findingsSeen: true });
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      await screen.findByRole("table", { name: "All Findings" });
+      expect(callsTo("/api/me")).toHaveLength(0);
+    });
+
+    it("sends nothing, and reads no start, when the Findings read fails", async () => {
+      hidden({}, () => json(500, { error: "Internal Server Error" }));
+      expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
+      expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+      expect(callsTo("/api/me/first-day")).toHaveLength(0);
+    });
+
+    it("sends nothing when its start read doesn't answer", async () => {
+      openWith(null, { reads: false, ownStart: () => json(500, { error: "Down" }) });
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      expect(await screen.findByRole("table", { name: "All Findings" })).toBeInTheDocument();
+      expect(callsTo("/api/me/first-day")).toHaveLength(0);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   // Seen means the list answered: a read that fails or is refused showed no Findings, so it sends nothing.

@@ -8,7 +8,8 @@
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
 // Grete, Fir's Lead, lands on her path at step 1, as Fir has a Scan she hasn't seen, and opening its Findings sets her
-// up (story 3, #1533); with Fir answered as never scanned, she follows step 1's Scan now to Setup and starts one (story
+// up (story 3, #1533); Joan, Fir's Member, opens the Findings with her path hidden, and step 1 is done once she shows it
+// again (#1553); with Fir answered as never scanned, Grete follows step 1's Scan now to Setup and starts one (story
 // 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
 // A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). A Team
@@ -43,6 +44,7 @@ import {
   HAZEL_SESSION_EVENTS,
   HAZEL_VERDICT,
   hazelFindings,
+  JOAN,
   MAE,
   MAPLE,
   MARLYN,
@@ -471,6 +473,42 @@ test("a Lead in a Team with a Scan lands on Me at step 1 of her path, opens the 
     "Link your laptop (optional)",
   ]);
   await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
+});
+
+// #1553: Joan, Fir's Member, whose first day shows at step 1 as Fir has a Scan, hides her path, then opens the Findings
+// from the header. The shell reads no start while it's hidden, so the Findings page reads her own facts and marks step 1
+// seen all the same: shown again, step 1 is done. Her first day shows again at the end, as the global setup left it.
+test("with the first day hidden, opening the Findings still marks step 1 seen, so it shows done once the path is shown again (#1553)", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(JOAN, FIR);
+  await page.goto("/me");
+  const { firstDay, column, step } = firstDayPath(page);
+  await expect(step("See your Team's Findings")).toHaveAttribute("aria-current", "step");
+  await expect(step("See your Team's Findings")).not.toHaveAccessibleName(/\(done\)$/);
+
+  await firstDay.getByRole("button", { name: "I know my way around: show every page" }).click();
+  const show = page.getByRole("button", { name: "Show your first day again" });
+  await expect(show).toBeVisible();
+
+  const seen = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" && new URL(res.url()).pathname === "/api/me/first-day",
+  );
+  await headerLinks(page).getByText("Findings", { exact: true }).click();
+  await expect(page).toHaveURL(/\/findings$/);
+  const sent = await seen;
+  expect(sent.request().postDataJSON()).toEqual({ findingsSeen: true });
+  expect(sent.status()).toBe(200);
+
+  await headerLinks(page).getByText("Me", { exact: true }).click();
+  await show.click();
+  await expect(firstDay).toBeVisible();
+  await expect(column.getByRole("button")).toHaveText([
+    "See your Team's Findings (done)",
+    "Link your laptop (optional)",
+  ]);
 });
 
 // Spec #1275, story 4 (#1388): Grete, Fir's Lead, before her Team's first Scan, runs it from her path. Fir has a Scan,
