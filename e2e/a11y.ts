@@ -11,7 +11,13 @@ import { expect } from "./session.ts";
 async function ring(page: Page, target: Locator, control: Locator = target) {
   // Blur first, so focus() always moves focus. In WebKit, a button a click just focused keeps that focus, focus() on it
   // is then a no-op, and Shift+Tab from it doesn't move, so the Tab after it lands on the next control (#670).
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // Clear the selection too, as a keyboard-only visitor has none: in Firefox, Tab with nothing focused starts from the
+  // caret a click left, so after the test clicks a control, Shift+Tab off the page's first control and Tab back lands
+  // after the clicked one instead (#1646).
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.getSelection()?.removeAllRanges();
+  });
   await control.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
