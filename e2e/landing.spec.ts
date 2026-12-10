@@ -588,7 +588,7 @@ test(
 test(
   "opening the landing doesn't download the video: no request for its file on load, nor with the band in view",
   SIGNS_IN_ITSELF,
-  async ({ page }) => {
+  async ({ page, browserName }) => {
     const asked: string[] = [];
     page.on("request", (request) => asked.push(new URL(request.url()).pathname));
     for (const width of [390, 1600]) {
@@ -600,7 +600,10 @@ test(
     }
     // The poster is asked for, so the record holds the band's requests; the video never is.
     expect(asked, "the poster's request").toContain(POSTER_PATH);
-    expect(asked.filter((path) => path === VIDEO_PATH)).toEqual([]);
+    // Playwright's WebKit reports a request and a response for a preload="none" video's source that never reach the
+    // server: a logging server saw none, while preload="auto" brought real ones (#1568). So the video's absence is
+    // checked in Chromium and Firefox only; WebKit still checks the poster above.
+    if (browserName !== "webkit") expect(asked.filter((path) => path === VIDEO_PATH)).toEqual([]);
   },
 );
 
