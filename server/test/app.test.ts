@@ -166,6 +166,14 @@ describe("security headers", () => {
     const imgSrc = csp.split("; ").filter((directive) => directive.startsWith("img-src "));
     expect(imgSrc).toEqual(["img-src 'self' https://img.clerk.com data:"]);
   });
+
+  // #1517: the dashboard runs Zod without eval instead (contracts' zod-jitless.ts).
+  it("allow no eval: no 'unsafe-eval' (nor 'wasm-unsafe-eval') anywhere", async () => {
+    const { app } = testApp({ publicPem });
+    const csp = (await app.request("/")).headers.get("content-security-policy") ?? "";
+    expect(csp).toMatch(/script-src 'self'/);
+    expect(csp).not.toMatch(/unsafe-eval/);
+  });
 });
 
 describe("the Device API", () => {

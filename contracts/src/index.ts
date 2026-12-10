@@ -1,6 +1,8 @@
 // The shared contracts: the API bodies the server sends and the dashboard reads, and Finding v1 with what a module
 // hands over. One zod schema gives both the type and the check. The dashboard bundles this entry point, so nothing
 // here may touch the file system; the reconcile cases load from `@warden/contracts/reconcile-cases`.
+// First, before any schema is built (#1517).
+import "./zod-jitless.ts";
 import { z } from "zod";
 import { Level } from "./findings-view.ts";
 import { PrivacyTier } from "./hook.ts";
