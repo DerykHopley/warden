@@ -2,7 +2,7 @@
 # The design lint (scripts/design-lint.py, #1435): a colour outside the tokens is flagged wherever the file lives, a
 # checkout under a hidden folder (.claude/worktrees/) included, and a named CSS colour (red, White) counts as a colour.
 # Folders hidden or skipped below the lint root (.git, node_modules) stay unread; transparent, currentColor and the
-# CSS-wide keywords pass.
+# CSS-wide keywords pass. A path that doesn't exist is named and fails the run (#1648).
 # Runs on fixture files in a scratch folder.
 # Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/design-lint.test.sh
@@ -17,13 +17,26 @@ source "$root/scripts/test/lib/assert.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-# run_lint <path ...>: the lint. Its stdout in $out, exit code in $code.
+# run_lint <path ...>: the lint. Its stdout in $out, stderr in $err, exit code in $code.
 run_lint() {
   set +e
-  out=$(python3 "$lint" "$@" 2>/dev/null)
+  out=$(python3 "$lint" "$@" 2>"$scratch/stderr")
   code=$?
   set -e
+  err=$(<"$scratch/stderr")
 }
+
+# --- A path that doesn't exist is an error, so a typo can't turn the check off (#1648) ---
+clean="$scratch/clean.css"
+printf '.ok {\n  color: var(--fg);\n}\n' >"$clean"
+
+run_lint "$scratch/nope.css"
+assert_equal "a missing path: exits 1" 1 "$code"
+assert_line "a missing path: names it" "$scratch/nope.css: no such file or folder" "$err"
+
+run_lint "$clean" "$scratch/nope"
+assert_equal "a missing path beside a clean file: exits 1" 1 "$code"
+assert_line "a missing path beside a clean file: names it" "$scratch/nope: no such file or folder" "$err"
 
 # --- A checkout under a hidden folder is read like any other ---
 worktree="$scratch/.claude/worktrees/agent-1/dashboard/src"
