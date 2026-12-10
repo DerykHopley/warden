@@ -291,6 +291,25 @@ test("Elm's Overview opened at Control 1.3.3 and #journey lands on the Control's
   await expect(page).toHaveURL(/\/overview\?catalogue=vda-isa-2027\.1&control=1\.3\.3$/);
 });
 
+// #1571: a Control the answer doesn't hold leaves the address, and the anchor, all the link has left, stays: the page
+// lands on the journey as /overview#journey does. At 844px its heading starts below the first screen.
+test("Elm's Overview opened at a Control it doesn't hold and #journey lands on the journey", async ({
+  page,
+  signIn,
+}) => {
+  await switchCatalogue(ELM, true);
+  await signIn(MARY, ELM);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/overview?catalogue=vda-isa-2027.1&control=9.9.9#journey");
+
+  await expect(page).toHaveURL(/\/overview#journey$/);
+  await expect(page.getByRole("heading", { level: 2, name: "The journey" })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect(rows(page).locator('[aria-current="true"]')).toHaveCount(0);
+});
+
 // Spec #225's story 12 (#500). The browser tests run no Judge (it would call a model), so Acme's real answer comes back
 // at Standard with the hook sending and three sessions judged, one needing human review: what the server answers for
 // those rows is overview-api.test.ts's, and every other case of the item is overview.test.ts's. The strip's items

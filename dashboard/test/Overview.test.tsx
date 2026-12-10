@@ -44,6 +44,9 @@ const overview = (fields: Partial<OverviewBody> = {}): OverviewBody => ({
 
 const answer = (fields: Partial<OverviewBody> = {}) => json(200, overview(fields));
 
+/** The page's address as a link has it: its path, its params and its anchor. */
+const address = () => location.pathname + location.search + location.hash;
+
 /**
  * Renders OverviewPage at `url` for an Admin (or `role`) with GET /api/overview answering `fields` unless `routes` says
  * otherwise. Gives its props and `unmount`.
@@ -168,10 +171,7 @@ describe("the page", () => {
         open({ audit: isaOn() });
         window.history.replaceState(null, "", `/overview#${anchor}`);
         await userEvent.click((await rowOf("1.3.3")).getByRole("button"));
-        expect(location.pathname + location.search).toBe(
-          "/overview?catalogue=vda-isa-2027.1&control=1.3.3",
-        );
-        expect(location.hash).toBe("");
+        expect(address()).toBe("/overview?catalogue=vda-isa-2027.1&control=1.3.3");
       },
     );
 
@@ -187,11 +187,42 @@ describe("the page", () => {
       await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
       read.resolve(answer({ audit: isaOn() }));
       expect((await rowOf("1.3.3")).getByRole("button")).toHaveAttribute("aria-current", "true");
-      expect(location.pathname + location.search + location.hash).toBe(
-        "/overview?catalogue=vda-isa-2027.1&control=1.3.3",
-      );
+      expect(address()).toBe("/overview?catalogue=vda-isa-2027.1&control=1.3.3");
       expect(scrolled).not.toHaveBeenCalled();
     });
+
+    // #1571: a Control the page can't show leaves the address, and the anchor is all the link has left, so it stays and
+    // the page lands on its heading, as /overview#journey does.
+    it.each<[string, string, AuditAnswer, string]>([
+      ["a half Control (no Catalogue)", "/overview?control=1.3.3#journey", isaOn(), "The journey"],
+      [
+        "a Control the answer doesn't hold",
+        "/overview?catalogue=vda-isa-2027.1&control=9.9.9#audit",
+        isaOn(),
+        "Are we ready for the audit?",
+      ],
+      [
+        "a Control, on a Team with no Catalogue on,",
+        "/overview?catalogue=vda-isa-2027.1&control=1.3.3#journey",
+        NO_CATALOGUE,
+        "The journey",
+      ],
+    ])(
+      "opened at %s and an anchor, keeps the anchor and lands on its heading (#1571)",
+      async (_, url, audit, heading) => {
+        const read = deferred<Response>();
+        open({}, { overview: () => read.promise }, "admin", url);
+
+        await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
+        read.resolve(answer({ audit }));
+
+        await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+        expect(scrolled.mock.contexts[0]).toBe(
+          screen.getByRole("heading", { level: 2, name: heading }),
+        );
+        expect(address()).toBe(`/overview${url.slice(url.indexOf("#"))}`);
+      },
+    );
 
     it("with a Control in the address, a change to #journey doesn't bring the journey into view: the Control wins (#1550)", async () => {
       open({ audit: isaOn() }, {}, "admin", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
@@ -323,7 +354,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   const panel = () => screen.queryByRole("complementary", { name: "Ask Warden" });
   const cardOf = (ref: string) =>
     within(panel()!).queryByRole("region", { name: `Question ${ref}?` });
-  const address = () => location.pathname + location.search;
 
   it("clicking a row puts it in the address in place, marks it current and opens a closed panel with its card", async () => {
     openApp("/overview");
@@ -349,13 +379,13 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   });
 
   // Which addresses name a Control the answer holds is focusedControl's, in overview.test.ts.
-  it("a link to a Control the answer doesn't hold selects nothing, opens nothing, and only its params and the anchor leave the address", async () => {
+  // With no Control to open, the anchor is all the link has left, so it stays (#1571).
+  it("a link to a Control the answer doesn't hold selects nothing, opens nothing, and only its params leave the address, not its anchor", async () => {
     openApp("/overview?tab=x&catalogue=vda-isa-2027.1&control=9.9.9#notes");
     for (const ref of ["1.3.3", "1.3.4", "4.1.3", "5.2.4"]) {
       expect(await rowButton(ref)).not.toHaveAttribute("aria-current");
     }
-    await vi.waitFor(() => expect(address()).toBe("/overview?tab=x"));
-    expect(location.hash).toBe("");
+    await vi.waitFor(() => expect(address()).toBe("/overview?tab=x#notes"));
     expect(panel()).toBeNull();
     expect(callsTo("/api/vouch/catalogues/vda-isa-2027.1/controls/9.9.9")).toHaveLength(0);
   });
@@ -368,7 +398,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
 
     await userEvent.click(button);
     expect(address()).toBe("/overview?tab=x&catalogue=vda-isa-2027.1&control=1.3.3");
-    expect(location.hash).toBe("");
     expect(history.state).toEqual({ kept: true });
   });
 
@@ -405,6 +434,23 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     expect(within(panel()!).getByText(/^Talking about:/)).toHaveTextContent(
       /^Talking about: view: Overview$/,
     );
+  });
+
+  // Selecting dropped the anchor (#1550), so ✕ has none to bring back (#1571).
+  it("opened at #journey, a Control selected and then cleared with the card's ✕ leaves no anchor (#1571)", async () => {
+    // jsdom has no scrollIntoView, and the page lands on #journey as it opens.
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+    openApp("/overview#journey");
+    await userEvent.click(await rowButton("1.3.3"));
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    await userEvent.click(
+      within(cardOf("1.3.3")!).getByRole("button", { name: "Clear the focus" }),
+    );
+    expect(await rowButton("1.3.3")).not.toHaveAttribute("aria-current");
+    expect(address()).toBe("/overview");
   });
 
   it("when the card's read is newer than the row, the Overview asks again once, and the row shows what the card does", async () => {
