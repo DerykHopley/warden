@@ -1,4 +1,4 @@
-// Stories 1 and 2: a Member sees the Team's Products, with their Repo URLs and the frameworks they use, and nothing on
+// Stories 1 and 2: a Member sees the Team's Products, with their Repo URLs and the Dependencies they use, and nothing on
 // the page that changes them; an Admin adds a Product on the page and changes it. In Cedar, the Team with no demo
 // Findings. And a Product Finding's Product name links to that Product here (#210).
 import type { ProductInput } from "@warden/contracts";
@@ -122,16 +122,16 @@ test("an Admin adds a Product on the page, then changes it, and both last past a
   await form
     .getByRole("textbox", { name: "Repo URL 2" })
     .fill("https://github.com/cedar/research-infra");
-  // A new row is the first framework not yet picked (Langflow), a Library.
-  await form.getByRole("button", { name: "Add a framework" }).click();
+  // A new row is the first Dependency not yet picked (Langflow), a Library.
+  await form.getByRole("button", { name: "Add a Dependency" }).click();
   await form
-    .getByRole("combobox", { name: "Framework, Langflow" })
+    .getByRole("combobox", { name: "Dependency, Langflow" })
     .selectOption({ label: "LangChain" });
   await form.getByRole("textbox", { name: "Version, LangChain" }).fill("0.0.200");
   await form.getByRole("checkbox", { name: "Internet-facing, LangChain" }).check();
-  await form.getByRole("button", { name: "Add a framework" }).click();
+  await form.getByRole("button", { name: "Add a Dependency" }).click();
   await form
-    .getByRole("combobox", { name: "Framework, Langflow" })
+    .getByRole("combobox", { name: "Dependency, Langflow" })
     .selectOption({ label: "Ollama" });
   await form
     .getByRole("combobox", { name: "Usage, Ollama" })
@@ -205,9 +205,10 @@ test("adding a second Product with an existing name shows the sentence under Nam
   await expect(edit.getByRole("textbox", { name: "Name" })).toHaveValue(CHAT_ASSISTANT.name);
 });
 
-// #1461: the "Frameworks" legend heads its rows' field labels in --fg at weight 600, with space under it, so it no
-// longer reads as one more "Framework" label; "Repo URLs", with no field labels under it, keeps the field label look.
-test("at 1024px in light and dark, the Product form's Frameworks legend reads as its group's heading over the Framework field labels", async ({
+// #1461: the "Dependencies" legend heads its rows' field labels in --fg at weight 600, with space under it, so it
+// reads as its group's heading, not one more field label; "Repo URLs", with no field labels under it, keeps the field
+// label look. #1530: each row's first field label is "Name", so the legend and the label don't repeat one word.
+test("at 1024px in light and dark, the Product form's Dependencies legend reads as its group's heading over the Name field labels", async ({
   page,
   signIn,
 }) => {
@@ -217,23 +218,20 @@ test("at 1024px in light and dark, the Product form's Frameworks legend reads as
   const main = page.getByRole("main");
   await main.getByRole("button", { name: "Add a Product" }).click();
   const form = main.getByRole("form", { name: "Add a Product" });
-  await form.getByRole("button", { name: "Add a framework" }).click();
-  await form.getByRole("button", { name: "Add a framework" }).click();
+  await form.getByRole("button", { name: "Add a Dependency" }).click();
+  await form.getByRole("button", { name: "Add a Dependency" }).click();
 
-  const frameworks = form.getByRole("group", { name: "Frameworks" }).locator("legend");
-  const firstFramework = form
-    .locator(".dependency-fields")
-    .first()
-    .getByText("Framework", { exact: true });
+  const dependencies = form.getByRole("group", { name: "Dependencies" }).locator("legend");
+  const firstName = form.locator(".dependency-fields").first().getByText("Name", { exact: true });
   const repoUrls = form.getByRole("group", { name: "Repo URLs" }).locator("legend");
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     const { fg, muted } = await labelColours(page);
     expect(fg).not.toBe(muted);
-    await expectSmallLabel(frameworks, fg, "600");
-    await expectSmallLabel(firstFramework, muted, "500");
+    await expectSmallLabel(dependencies, fg, "600");
+    await expectSmallLabel(firstName, muted, "500");
     await expectSmallLabel(repoUrls, muted, "500");
-    expect(await spaceBetween(frameworks, firstFramework)).toBeGreaterThanOrEqual(8);
+    expect(await spaceBetween(dependencies, firstName)).toBeGreaterThanOrEqual(8);
   }
 });
 

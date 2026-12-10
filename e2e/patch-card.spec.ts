@@ -36,7 +36,7 @@ test("Hedy opens a CVE Finding from Findings, and its Patch section says what th
   };
   await expect(row("Who acts")).toHaveText(
     assessment.who_acts === null
-      ? "No one now: the Product no longer uses this framework."
+      ? "No one now: the Product no longer uses this Dependency."
       : whoActs[assessment.who_acts],
   );
 

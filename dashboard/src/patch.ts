@@ -58,7 +58,7 @@ export const WHO_ACTS_WORDS: Record<NonNullable<PatchAssessment["who_acts"]>, st
 };
 
 /** Who acts when no one does: the Product's dependency on the CVE's framework is gone. */
-export const NO_ONE_ACTS = "No one now: the Product no longer uses this framework.";
+export const NO_ONE_ACTS = "No one now: the Product no longer uses this Dependency.";
 
 export const LEVEL_WORDS: Record<PatchAssessment["priority"]["level"], string> = {
   urgent: "Urgent",
