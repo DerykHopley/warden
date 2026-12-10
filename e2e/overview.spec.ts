@@ -84,6 +84,7 @@ test("at 390px, Ada's Overview puts the audit heading above the journey's, withi
 const itemTops = (page: Page) =>
   page
     .locator(".journey-item")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
 
 /**
@@ -91,6 +92,7 @@ const itemTops = (page: Page) =>
  * the Level's word, its state and its notes (each colour the notes use once, so a note in any other colour shows).
  */
 const stripLook = (page: Page) =>
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   page.locator(".journey-item").evaluateAll((items) =>
     items.map((item) => {
       const style = getComputedStyle(item);
@@ -189,6 +191,7 @@ test("in a 640px column, each journey item's state stays on the line of its Leve
   expect(await column()).toBe(640);
   expect(new Set(await itemTops(page)).size, "the items side by side").toBe(1);
 
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   const heads = await page.locator(".journey-head").evaluateAll((all) =>
     all.map((head) => {
       const level = head.querySelector(".journey-level")!.getBoundingClientRect();

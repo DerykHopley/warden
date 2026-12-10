@@ -116,6 +116,7 @@ test(
     const lefts = (selector: string) =>
       entry
         .locator(selector)
+        // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors and hasText only: no accessible name
         .evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)));
     expect(new Set(await lefts(".product-part")).size).toBe(1);
     expect(new Set(await lefts(".dependency:first-child > *")).size).toBe(1);
@@ -179,6 +180,7 @@ test(
         .locator(".dependency-fields")
         .first()
         .locator(":scope > *")
+        // eslint-disable-next-line warden/no-evaluate-all -- the form is named by aria-label, not aria-labelledby
         .evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)));
     expect(new Set(await lefts()).size).toBe(1);
 
@@ -197,6 +199,7 @@ async function openAt(page: Page, width: number, colorScheme: "light" | "dark") 
 
 /** Each card's left and top, rounded to whole pixels. */
 const cardBoxes = (page: Page) =>
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   page.locator(".finding-card").evaluateAll((cards) =>
     cards.map((card) => {
       const box = card.getBoundingClientRect();
@@ -207,6 +210,7 @@ const cardBoxes = (page: Page) =>
 const visibleColumns = (page: Page) =>
   page
     .locator(".findings-table thead th")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll((headers) =>
       headers.filter((th) => getComputedStyle(th).display !== "none").map((th) => th.textContent),
     );
@@ -302,6 +306,7 @@ for (const width of WIDTHS) {
 
 /** Each journey item's left and top, rounded to whole pixels. */
 const journeyBoxes = (page: Page) =>
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   page.locator(".journey-item").evaluateAll((items) =>
     items.map((item) => {
       const box = item.getBoundingClientRect();
@@ -381,6 +386,7 @@ async function expectNothingUnderThePanel(page: Page) {
     .evaluate((panel) => panel.getBoundingClientRect().left);
   const underThePanel = await page
     .locator("main.page *")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll(
       (all, left) =>
         all
@@ -776,6 +782,7 @@ async function openAcmePeopleAt(page: Page, width: number, withLongUserId = fals
  * not the element, whose padding and 44px floor aren't lines) against the font's line height.
  */
 const brokenTexts = (targets: Locator) =>
+  // eslint-disable-next-line warden/no-evaluate-all -- its one caller passes CSS selectors only: no accessible name
   targets.evaluateAll((all) =>
     all.flatMap((el) => {
       const style = getComputedStyle(el);
@@ -811,6 +818,7 @@ test(
       ].join(", "),
     );
     // Both tables' "Role" headers, both invitations' "Lead" and "Revoke", and Ada's "Admin": the only Admin's word.
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     expect(await words.allTextContents()).toEqual(
       expect.arrayContaining(["Role", "Lead", "Revoke", "Admin"]),
     );
@@ -910,6 +918,7 @@ for (const width of WIDTHS) {
  * left and right padding and 16px for the arrow. Returns those cut off, and the name of each one measured.
  */
 const pickersCutOff = (page: Page) =>
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   page.locator("main.page select.role-picker").evaluateAll((selects) => {
     const measured: string[] = [];
     const cutOff: string[] = [];
@@ -1052,6 +1061,7 @@ test("at 390px with the header's text a tenth of an em wider per letter, the hea
   const clientWidth = await expectNoSidewaysScroll(page);
   const links = page.getByRole("navigation", { name: "Pages" }).getByRole("link");
   await expect(links).toHaveCount(6);
+  // eslint-disable-next-line warden/no-evaluate-all -- the Pages nav is named by aria-label, not aria-labelledby
   for (const box of await links.evaluateAll((all) => all.map((a) => a.getBoundingClientRect()))) {
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
@@ -1310,6 +1320,7 @@ test("at 1024px the Pages list is a sidebar left of the page, the current page m
   expect(brand.y + brand.height).toBeLessThanOrEqual(nav.y);
   const links = await pages
     .getByRole("link")
+    // eslint-disable-next-line warden/no-evaluate-all -- the Pages nav is named by aria-label, not aria-labelledby
     .evaluateAll((all) => all.map((a) => a.getBoundingClientRect()));
   expect(links).toHaveLength(6);
   expect(new Set(links.map((box) => Math.round(box.left))).size).toBe(1);
@@ -1411,6 +1422,7 @@ const STORED_FLOATING: Stored = { mode: "floating", width: 400 };
 const startHereLefts = (page: Page) =>
   page
     .locator(".top-five > li")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll((cards) =>
       [...new Set(cards.map((card) => Math.round(card.getBoundingClientRect().left)))].sort(
         (a, b) => a - b,
@@ -1535,6 +1547,7 @@ test("at 1280px with the panel stored 680px wide, opened floating, What Warden c
     .evaluate((main) => main.getBoundingClientRect().right);
   const pastTheEdge = await page
     .locator("main.page *")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll(
       (all, right) =>
         all
