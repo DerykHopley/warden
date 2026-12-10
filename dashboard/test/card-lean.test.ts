@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The landing page's example Findings card leans toward the mouse (#1510): how far, worked out from where the pointer is
-// against the card's centre and the hero's size, and the stylesheet reading the lean under the hook's own query. Where
+// against the card's centre and the hero's edges, and the stylesheet reading the lean under the hook's own query. Where
 // it applies (from 1100px, a mouse, no reduced motion) is e2e/landing.spec.ts's.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -16,18 +16,24 @@ describe("cardLean", () => {
   });
 
   it("turns the card's face toward a pointer to its right and above it", () => {
-    // Half the hero's half-width right of the centre, and half its half-height above.
-    expect(cardLean({ x: 1000, y: 100 }, card, hero)).toEqual({
+    // Halfway from the card's centre to the hero's right edge, and halfway to its top.
+    expect(cardLean({ x: 875, y: 100 }, card, hero)).toEqual({
       x: LEAN_DEGREES / 2,
       y: LEAN_DEGREES / 2,
     });
   });
 
   it("turns the card's face toward a pointer to its left and below it", () => {
-    expect(cardLean({ x: 500, y: 300 }, card, hero)).toEqual({
+    // Halfway from the card's centre to the hero's left edge, and halfway to its bottom.
+    expect(cardLean({ x: 375, y: 300 }, card, hero)).toEqual({
       x: -LEAN_DEGREES / 2,
       y: -LEAN_DEGREES / 2,
     });
+  });
+
+  it("reaches the whole range at each edge of the hero, though the card sits off its centre", () => {
+    expect(cardLean({ x: 1000, y: 200 }, card, hero)).toEqual({ x: 0, y: LEAN_DEGREES });
+    expect(cardLean({ x: 0, y: 200 }, card, hero)).toEqual({ x: 0, y: -LEAN_DEGREES });
   });
 
   it("stops at the range, however far the pointer is", () => {

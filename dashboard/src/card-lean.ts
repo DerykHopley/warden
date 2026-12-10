@@ -25,25 +25,37 @@ export interface Box {
 /**
  * How far the card turns from its resting tilt for a pointer at `pointer` (window coordinates), in degrees: `x` added
  * to its `rotateX` (positive turns its face up), `y` to its `rotateY` (positive turns its face right). Each is the
- * pointer's distance from the card's centre over half the hero's width (or height), held within -1 to 1, times
- * `LEAN_DEGREES`; so the card's face follows the pointer, and stops turning at the range wherever the pointer goes. A
- * hero with no size gives no lean.
+ * pointer's distance from the card's centre over the distance from that centre to the hero's edge on the pointer's
+ * side, held within -1 to 1, times `LEAN_DEGREES`; so the card's face follows the pointer, reaches the whole range at
+ * each edge of the hero though the card sits off its centre, and stops turning there. A hero with no size gives no
+ * lean.
  */
 export function cardLean(
   pointer: { x: number; y: number },
   card: Box,
   hero: Box,
 ): { x: number; y: number } {
-  const across = clampedRatio(pointer.x - (card.left + card.width / 2), hero.width / 2);
-  const down = clampedRatio(pointer.y - (card.top + card.height / 2), hero.height / 2);
+  const across = towardEdge(
+    pointer.x,
+    card.left + card.width / 2,
+    hero.left,
+    hero.left + hero.width,
+  );
+  const down = towardEdge(pointer.y, card.top + card.height / 2, hero.top, hero.top + hero.height);
   // `+ 0` turns a -0 into 0, so a pointer on the centre line reads as no lean either way.
   return { x: -down * LEAN_DEGREES + 0, y: across * LEAN_DEGREES + 0 };
 }
 
-/** `distance` over `half`, held within -1 to 1; 0 when `half` isn't a positive size. */
-function clampedRatio(distance: number, half: number): number {
-  if (!(half > 0)) return 0;
-  return Math.min(1, Math.max(-1, distance / half));
+/**
+ * Where `at` sits from `centre` toward the edge on its side (`start` or `end`), from -1 (at `start`) to 1 (at `end`),
+ * held within that; 0 when the span has no size, or that edge isn't beyond the centre.
+ */
+function towardEdge(at: number, centre: number, start: number, end: number): number {
+  if (!(end > start)) return 0;
+  const distance = at - centre;
+  const reach = distance < 0 ? centre - start : end - centre;
+  if (!(reach > 0)) return 0;
+  return Math.min(1, Math.max(-1, distance / reach));
 }
 
 /**
