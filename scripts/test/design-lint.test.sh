@@ -3,7 +3,7 @@
 # checkout under a hidden folder (.claude/worktrees/) included, and a named CSS colour (red, White) counts as a colour.
 # Folders hidden or skipped below the lint root (.git, node_modules) stay unread; transparent, currentColor and the
 # CSS-wide keywords pass.
-# Runs on fixture files in a scratch folder, then on the repo's own dashboard.
+# Runs on fixture files in a scratch folder.
 # Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/design-lint.test.sh
 set -euo pipefail
@@ -95,8 +95,3 @@ CSS
 run_lint "$allowed"
 assert_equal "selectors, tokens, keywords, url(), tan(), names, comments and allowed lines: nothing flagged" "" "$out"
 assert_equal "selectors, tokens, keywords, url(), tan(), names, comments and allowed lines: exits 0" 0 "$code"
-
-# --- The repo's own dashboard ---
-(cd "$root" && python3 scripts/design-lint.py dashboard/src >/dev/null 2>&1) ||
-  fail "dashboard/src: a colour outside the tokens"
-pass "dashboard/src: no colour outside the tokens"

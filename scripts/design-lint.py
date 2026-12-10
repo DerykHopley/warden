@@ -71,6 +71,11 @@ def split(text, script):
     return "".join(code), "".join(strings)
 
 
+def line_of(text, pos):
+    """The 1-based line number of a position in the text."""
+    return text.count("\n", 0, pos) + 1
+
+
 def check(name, text):
     """Yield (line number, colour) for each colour outside a token."""
     script = pathlib.Path(name).suffix in SCRIPT
@@ -78,13 +83,13 @@ def check(name, text):
     raw_lines = text.split("\n")
     token_lines = set()  # every line a token declaration spans, so a value over several lines counts whole
     for m in TOKEN.finditer(code):
-        first = code.count("\n", 0, m.start()) + 1
+        first = line_of(code, m.start())
         token_lines.update(range(first, first + m.group(0).count("\n") + 1))
     named = {}  # line number -> the named colours a stylesheet's declaration values hold on it
     if not script:
         for d in DECLARATION.finditer(code):
             for m in NAMED.finditer(code, d.start(1), d.end(1)):
-                named.setdefault(code.count("\n", 0, m.start()) + 1, []).append(m.group(0))
+                named.setdefault(line_of(code, m.start()), []).append(m.group(0))
     for number, line in enumerate((strings if script else code).split("\n"), 1):
         if ALLOW in raw_lines[number - 1] or number in token_lines:
             continue
