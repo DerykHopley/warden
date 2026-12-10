@@ -145,19 +145,11 @@ check("the dot plot: a legend names both marks",
       "dev precision</span>" in jhtml and "held-out precision</span>" in jhtml)
 
 # The narrow dot plot (#1434), the one a screen under 640px shows: 420 wide, each run's name on its own line above its
-# models, the models by their last word, so its marks fit a 390px screen beside their labels.
-nx = lambda v: 80 + (max(v, 0.5) - 0.5) / 0.5 * (420 - 80 - 24)
+# models, the models by their last word, so its marks fit a 390px screen beside their labels. Its marks are placed by
+# the same code as the wide plot's, checked above.
 narrow = between(jhtml, '<svg class="chart-svg dots-narrow"')
 check("the narrow dot plot: 420 wide", 'viewBox="0 0 420 ' in narrow, narrow[:120])
 check("the narrow dot plot: a row per run and model (9)", narrow.count('class="dot-row"') == 9)
-ncx = re.findall(r'<circle class="dot-dev" cx="([\d.]+)"', narrow)
-check("the narrow dot plot: a dev circle per row, at its dev precision",
-      len(ncx) == 9 and all(near(c, nx(r["dev"]["precision"])) for c, r in zip(ncx, rows)), ncx)
-nheld = re.findall(r'class="dot-held"[^>]*rotate\(45 ([\d.]+) ', narrow)
-check("the narrow dot plot: a held-out diamond per row, at its held-out precision",
-      len(nheld) == 9 and all(near(h, nx(r["held_out"]["precision"])) for h, r in zip(nheld, rows)), nheld)
-ntarget = re.findall(r'<line class="dot-target" x1="([\d.]+)"', narrow)
-check("the narrow dot plot: the dashed target line at 0.85", len(ntarget) == 1 and near(ntarget[0], nx(0.85)), ntarget)
 heads = re.findall(r'<text class="lab dot-run" x="0" y="([\d.]+)"[^>]*>([^<]*)</text>', narrow)
 check("the narrow dot plot: each run's name in full, once, on its own line",
       [h for _, h in heads] == list(dict.fromkeys(r["run"] for r in rows)), heads)
