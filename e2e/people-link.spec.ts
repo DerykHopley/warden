@@ -49,7 +49,7 @@ test("an Admin clears a person's laptop link on People, and their Me asks for th
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
     await expectTargets([clear]);
     await page
-      .getByRole("table", { name: "The Team's people" })
+      .getByRole("table", { name: "In the Team" })
       .screenshot({ path: testInfo.outputPath(`clear-link-${width}.png`) });
   }
   await expectRings(page, [clear]);

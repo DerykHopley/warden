@@ -32,7 +32,7 @@ test("Retry on the people's refresh-failed line, pressed from the keyboard, leav
   await failNextRead(page, "/api/team/members", () => invited);
 
   await page.goto("/people");
-  const table = page.getByRole("table", { name: "The Team's people" });
+  const table = page.getByRole("table", { name: "In the Team" });
   await expect(table).toBeVisible();
   const form = page.getByRole("form", { name: "Invite someone" });
   await form.getByRole("textbox", { name: "Email address" }).fill(LOIS.email);
@@ -67,5 +67,5 @@ test("Retry on the laptop links' line, pressed from the keyboard, leaves focus o
   await page.keyboard.press("Enter");
 
   await expect(retry).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "The Team's people" })).toBeFocused();
+  await expect(page.getByRole("table", { name: "In the Team" })).toBeFocused();
 });
