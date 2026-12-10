@@ -1384,6 +1384,38 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       120_000,
     );
 
+    it("saves a failed grader call's own cost beside its key, cost_usd still holding the answer's and that call's (#1371)", async () => {
+      const file = resultsPath();
+      // Case a's grader call is priced and answers no verdict; case b's answers yes, at the same usage.
+      let graderCalls = 0;
+      const paid = fakePaid({
+        anthropic: () => anthropicMessage(++graderCalls === 1 ? "not a verdict" : yes),
+        openRouter: openRouterReplies(0.002),
+        models: () => modelsList(PRICES),
+      });
+
+      await run(
+        settingsFrom(ossGradedBySonnet({ WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY }), file),
+        { fetch: paid.fetch },
+      );
+
+      const [failed, graded] = readChatResults(file);
+      const graderCost = graded!.grader!.cost_usd;
+      expect(graderCost).toBeGreaterThan(0);
+      expect(failed).toMatchObject({
+        case: a!.name,
+        provider: "openrouter",
+        pass: null,
+        grader_anthropic_key: "first",
+        grader_cost_usd: graderCost,
+        error: "Ask Warden's grader call answered no valid verdict: not a verdict",
+      });
+      expect(failed).not.toHaveProperty("grader");
+      expect(failed!.cost_usd).toBeCloseTo(0.002 + graderCost, 10);
+      // A line with a verdict holds its grader's cost in `grader.cost_usd` instead.
+      expect(graded).not.toHaveProperty("grader_cost_usd");
+    }, 120_000);
+
     it("records no grader key on a refused answer, which makes no grader call (#1129)", async () => {
       const file = resultsPath();
       const paid = fakePaid({
@@ -2957,4 +2989,51 @@ describe("readChatResults: the committed results files", () => {
 
     expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
   });
+
+  // A failed grader call's cost (#1371) is part of the line's: more than it is refused, rather than booked by the report
+  // under the grader's key with a negative rest under the answer's.
+  it("refuses a failed grader call's cost that is more than the line cost, naming the field (#1371)", () => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+    const file = resultsPath();
+    const line = {
+      ...committed,
+      provider: "openrouter",
+      grader: undefined,
+      pass: null,
+      error: "Ask Warden's grader call answered no valid verdict",
+      grader_anthropic_key: "first",
+      cost_usd: 0.003,
+      grader_cost_usd: 0.004,
+    };
+    writeFileSync(file, `${JSON.stringify(line)}\n`);
+
+    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: grader_cost_usd `);
+  });
+
+  // It's saved only with the failed call's key, and a verdict holds its own cost, so the report never ignores it unseen.
+  it.each([
+    [
+      "with no grader_anthropic_key",
+      { grader: undefined, grader_anthropic_key: undefined },
+      "is set without grader_anthropic_key",
+    ],
+    [
+      "beside a grader verdict",
+      { grader_anthropic_key: "first" },
+      "is set beside a grader verdict",
+    ],
+  ])(
+    "refuses a failed grader call's cost %s, naming the field (#1371 review)",
+    (_row, change, message) => {
+      const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+      expect(committed!.grader).toBeDefined();
+      const file = resultsPath();
+      const line = { ...committed, provider: "openrouter", grader_cost_usd: 0.0001, ...change };
+      writeFileSync(file, `${JSON.stringify(line)}\n`);
+
+      expect(() => readChatResults(file)).toThrow(
+        `${file} line 1 isn't a result: grader_cost_usd ${message}`,
+      );
+    },
+  );
 });

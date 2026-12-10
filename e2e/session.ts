@@ -793,6 +793,17 @@ export async function signInOn(page: Page, baseURL: string, person: Person, team
   await page.addInitScript((value) => {
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
+  await holdClerkCookie(page, origin);
+}
+
+/**
+ * Gives `page`'s browser Clerk's client cookie as clerk-js leaves it while a session is signed in: `__client_uat`, the
+ * client's last update in Unix seconds, on the app's own domain. Before Clerk loads, the dashboard reads it to wait for
+ * Clerk rather than show the landing page (#1520).
+ */
+async function holdClerkCookie(page: Page, origin: string) {
+  const value = String(Math.floor(Date.now() / 1000));
+  await page.context().addCookies([{ name: "__client_uat", value, url: origin }]);
 }
 
 /**
@@ -831,6 +842,7 @@ export async function signInWithNoTeamOn(
   await page.addInitScript((value) => {
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
+  await holdClerkCookie(page, origin);
 }
 
 export { expect } from "@playwright/test";

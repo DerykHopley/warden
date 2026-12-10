@@ -4,6 +4,13 @@
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
 import { useRef } from "react";
 import { useCardLean } from "./card-lean.ts";
+import {
+  DATA_DOC_PAGE_URL,
+  NEW_ISSUE_URL,
+  README_DOCS_URL,
+  README_KEEPS_URL,
+  REPO_URL,
+} from "./install-cards.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
@@ -18,8 +25,17 @@ export const LANDING_TOTALS = {
     { name: "Scans run", value: 26 },
     { name: "Findings raised", value: 74 },
   ],
-  line: "Live totals, December 2026 · in beta",
+  // Not "live": the numbers are typed in (#1521).
+  line: "Totals as of December 2026 · in beta",
 } as const;
+
+/** What Scan your repos lets Warden reach and keep, under it in the hero: the owner's words of 2026-12-10 (#1521). */
+const ACCESS_LINE =
+  "Read-only access to the Repos you pick · keeps no copy of your code · Fix PRs only if you add a separate app.";
+
+/** The closing band's line under "Start with one Scan.": the owner's words of 2026-12-10 (#1522). */
+const BAND_LINE =
+  "Install Warden's read-only GitHub app, pick the Repos, and press Scan. Your Findings show up here.";
 
 /**
  * Sign in's address: the signed-out overview at `/`, its Discord button and email link. `sign-in` is one of the
@@ -67,6 +83,15 @@ const MODULES = [
   },
 ] as const;
 
+/** The footer's nav, "About Warden" (#1522): what Warden reads and stores, its docs, its source, and a way to report a problem. */
+const ABOUT_LINKS = [
+  { name: "What Warden reads and keeps", href: README_KEEPS_URL },
+  { name: "What Warden stores", href: DATA_DOC_PAGE_URL },
+  { name: "Docs", href: README_DOCS_URL },
+  { name: "Source on GitHub", href: REPO_URL },
+  { name: "Report a problem", href: NEW_ISSUE_URL },
+] as const;
+
 /**
  * The module section an address's anchor names (`/#patch`), or null for any other anchor. The headings' own ids
  * (`guard-heading`) are there for the sections' names, not as addresses: nothing links to them, so they don't land
@@ -110,6 +135,36 @@ export function showsSignedOutLanding(pathname: string, search: string): boolean
 }
 
 /**
+ * Clerk's client cookie, which clerk-js writes on the app's own domain: `0` once signed out, and the client's last
+ * update (Unix seconds) while it holds a signed-in session, an active or a pending one. Clerk's backend reads it the
+ * same way (@clerk/backend 3.32.0's `Cookies.ClientUat`). clerk-js also writes it under a suffixed name,
+ * `__client_uat_<suffix>`, which the backend reads beside the unsuffixed one.
+ */
+export const CLERK_CLIENT_COOKIE = "__client_uat";
+
+/**
+ * Whether the landing page shows before Clerk loads (#1520): at an address that shows it (`showsSignedOutLanding`),
+ * while `cookies` (`document.cookie`) hold no sign of a Clerk session: Clerk's client cookie, suffixed or not, absent
+ * or `0`. A non-zero value under either name waits for Clerk. Only a hint for what to paint first: Clerk still decides
+ * who is signed in once it loads.
+ */
+export function showsLandingBeforeClerk(
+  pathname: string,
+  search: string,
+  cookies: string,
+): boolean {
+  if (!showsSignedOutLanding(pathname, search)) return false;
+  return !cookies
+    .split(";")
+    .map((cookie) => cookie.trim().split("="))
+    .some(
+      ([name = "", value]) =>
+        (name === CLERK_CLIENT_COOKIE || name.startsWith(`${CLERK_CLIENT_COOKIE}_`)) &&
+        value !== "0",
+    );
+}
+
+/**
  * Sign in and Sign up, in the bar. The bar holds them twice, one copy shown at a time (styles.css), so Tab meets them in
  * their place on screen (#1291): before the module links under 640px, where those take a line of their own under them,
  * and after them from 640px, where they sit at the bar's end. CSS `order` would move them on screen but not in Tab.
@@ -128,7 +183,8 @@ function AccountLinks({ shown }: { shown: "landing-account-narrow" | "landing-ac
 }
 
 export function SignedOutLanding() {
-  // The page shows after Clerk loads, so the browser's own jump to `/#patch` (a shared link, a reload) found nothing.
+  // The page shows once the dashboard's script has run, so the browser's own jump to `/#patch` (a shared link, a reload)
+  // found nothing.
   useLandOnAnchor(true, findModuleSection);
   // From 1100px the example Findings card leans toward a mouse over the hero (#1510).
   const hero = useRef<HTMLElement>(null);
@@ -172,9 +228,16 @@ export function SignedOutLanding() {
                 See how it works
               </a>
             </p>
+            <p className="landing-access">
+              <span>{ACCESS_LINE}</span> <a href={README_KEEPS_URL}>What Warden reads and keeps</a>
+            </p>
           </div>
           <section className="landing-example" aria-label="Example Findings" ref={card}>
-            <h2>Findings</h2>
+            {/* The tag beside the h2, not in it, so the heading's name stays "Findings" (#1521). */}
+            <div className="landing-example-head">
+              <h2>Findings</h2>
+              <span className="landing-example-tag">Example</span>
+            </div>
             <p className="landing-example-sub">3 open · Level: Standard</p>
             <ul>
               {EXAMPLE_FINDINGS.map(({ severity, word, title, rule }) => (
@@ -212,7 +275,34 @@ export function SignedOutLanding() {
             </ul>
           </section>
         ))}
+        {/* The closing band (#1522, the owner's option B and words of 2026-12-10): the hero's main action again at the
+            page's end, which docs/design.md's one-main-action rule allows as the same action. */}
+        <section className="landing-band" aria-labelledby="landing-band-heading">
+          <h2 id="landing-band-heading">Start with one Scan.</h2>
+          <p className="landing-band-line">{BAND_LINE}</p>
+          <p className="landing-band-actions">
+            <a className="landing-button landing-band-scan" href={EMAIL_SIGN_IN}>
+              Scan your repos
+            </a>
+            <a className="landing-button landing-band-sign-in" href={SIGN_IN_CHOICE}>
+              Sign in
+            </a>
+          </p>
+        </section>
       </main>
+      <footer className="landing-footer">
+        <p className="landing-footer-mark">
+          <ShieldMark />
+          <span>Warden</span> <span className="landing-footer-beta">· in beta</span>
+        </p>
+        <nav aria-label="About Warden">
+          {ABOUT_LINKS.map(({ name, href }) => (
+            <a key={name} href={href}>
+              {name}
+            </a>
+          ))}
+        </nav>
+      </footer>
     </div>
   );
 }

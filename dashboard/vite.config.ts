@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     resolve: standIn ? { alias: [{ find: /^@clerk\/react$/, replacement: clerkStandIn }] } : {},
+    // The stand-in's Clerk script, which it loads before it counts Clerk as loaded (#1520): in the `e2e` build alone.
+    ...(standIn ? { publicDir: "e2e/public" } : {}),
     server: {
       // In development Vite serves the dashboard and hands /api to the server.
       proxy: { "/api": `http://127.0.0.1:${process.env.PORT ?? "8080"}` },

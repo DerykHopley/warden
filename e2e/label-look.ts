@@ -4,19 +4,22 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "./session.ts";
 
+/** A colour token as the page computes it, as `rgb(…)`: the scheme the page is in decides its value. */
+export const tokenColour = (page: Page, name: string) =>
+  page.evaluate((name) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+
 /** The `--fg` and `--muted` colour tokens as the page computes them, each as `rgb(…)`. */
-export const labelColours = (page: Page) =>
-  page.evaluate(() => {
-    const read = (name: string) => {
-      const probe = document.createElement("span");
-      probe.style.color = `var(${name})`;
-      document.body.append(probe);
-      const value = getComputedStyle(probe).color;
-      probe.remove();
-      return value;
-    };
-    return { fg: read("--fg"), muted: read("--muted") };
-  });
+export const labelColours = async (page: Page) => ({
+  fg: await tokenColour(page, "--fg"),
+  muted: await tokenColour(page, "--muted"),
+});
 
 /**
  * Checks that `label` wears the Small label's type (Source Serif 4, 0.72rem of the root's 16px, uppercase) in `colour`

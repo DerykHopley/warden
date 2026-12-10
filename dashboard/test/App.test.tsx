@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { goTo } from "../src/navigate.ts";
+import { CLERK_CLIENT_COOKIE } from "../src/SignedOutLanding.tsx";
 import { TEAM_NOT_CREATED, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
@@ -57,8 +58,14 @@ describe("while Clerk loads", () => {
     vi.useFakeTimers();
     clerk.auth.isLoaded = false;
     clerk.status = "loading";
+    // Clerk's client cookie as a signed-in browser holds it: at `/`, the app waits for Clerk rather than show the
+    // landing page first (#1520, which e2e/landing.spec.ts covers in a browser).
+    document.cookie = `${CLERK_CLIENT_COOKIE}=1765360000; path=/`;
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    document.cookie = `${CLERK_CLIENT_COOKIE}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  });
 
   it("shows Loading… for 10 seconds, then the notice with Try again, which reloads the page", () => {
     const reload = vi.fn();

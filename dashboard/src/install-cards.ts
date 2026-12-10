@@ -14,9 +14,11 @@ export type InstallCard = {
   leavesFor: readonly string[];
 };
 
+/** docs/data.md on GitHub, from its top: what Warden stores, how long, and what leaves the machine. */
+export const DATA_DOC_PAGE_URL = "https://github.com/DerykHopley/warden/blob/main/docs/data.md";
+
 /** docs/data.md's "What leaves the machine", on GitHub: the repo is public, and the link works without script. */
-export const DATA_DOC_URL =
-  "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
+export const DATA_DOC_URL = `${DATA_DOC_PAGE_URL}#what-leaves-the-machine`;
 
 /**
  * README.md's "What Warden reads and keeps", on GitHub, which the line under the first-day path's steps links (spec
@@ -24,6 +26,18 @@ export const DATA_DOC_URL =
  */
 export const README_KEEPS_URL =
   "https://github.com/DerykHopley/warden/blob/main/README.md#what-warden-reads-and-keeps";
+
+// The landing page's footer links (#1522), with DATA_DOC_PAGE_URL and README_KEEPS_URL: the repo is public, so each
+// works without signing in.
+
+/** README.md's "Docs" section on GitHub: a docs test keeps its fragment one of the README's headings. */
+export const README_DOCS_URL = "https://github.com/DerykHopley/warden/blob/main/README.md#docs";
+
+/** Warden's repository on GitHub. */
+export const REPO_URL = "https://github.com/DerykHopley/warden";
+
+/** A new issue in Warden's repository, to report a problem. */
+export const NEW_ISSUE_URL = "https://github.com/DerykHopley/warden/issues/new";
 
 /** The signed-out overview's cards, in its order. Guard Local's is a follow-up once spec #562 lands (decision 7). */
 export const INSTALL_CARDS: readonly InstallCard[] = [

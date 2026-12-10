@@ -1489,6 +1489,28 @@ html {
   margin: 0;
 }
 
+/* Under the two buttons (#1521): what access Warden takes and keeps, small and muted, and its link to the README, a
+   45px target: the first-day path's keeps line (`path-keeps`) in the hero, as wide as the lede. The link takes a line
+   of its own under the words, so its 45px box doesn't open up the gap between the words' wrapped lines, 4px down so
+   its focus ring (5px out) clears them. */
+.landing-access {
+  max-width: 520px;
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.landing-access a {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  min-height: 45px;
+  margin-top: 4px;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+
 /* --tilt-*: the card's resting tilt from 1100px (below), the one source for both of its transforms there; the lean
    (#1510, below) adds to it. */
 .landing-example {
@@ -1502,11 +1524,30 @@ html {
   border-radius: var(--radius);
 }
 
-.landing-example h2 {
+/* The card's h2 "Findings" and, beside it, the Example tag (#1521) in the landing pill's "New" look. */
+.landing-example-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: 0 0 4px;
+}
+
+.landing-example h2 {
+  margin: 0;
   font-family: var(--font-head);
   font-weight: 500;
   font-size: 1.375rem;
+}
+
+.landing-example-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 0.75rem;
 }
 
 .landing-example-sub {
@@ -1670,6 +1711,138 @@ html {
 
   .landing-module ul {
     padding-top: 6px;
+  }
+}
+
+/* The closing band (#1522, the owner's option B of 2026-12-10): the hero's main action again at the page's end, on the
+   dark panel's tokens and no other colour, centred, 48px under the last module. Its heading is the modules' 1.75rem,
+   2.25rem from 640px; its line in --panel-muted. Scan your repos is inverted for the panel (a --panel-fg fill, --panel
+   text), Sign in an outline in --panel-line; both are the landing's 45px buttons, wrapping on a phone. The focus ring
+   is --panel-fg here, as --accent is the panel's own dark in light. */
+.landing-band {
+  margin-top: 48px;
+  padding: 56px 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--panel-fg);
+  text-align: center;
+}
+
+.landing-band h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .landing-band h2 {
+    font-size: 2.25rem;
+  }
+}
+
+.landing-band-line {
+  max-width: 560px;
+  margin: 0 auto;
+  color: var(--panel-muted);
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.landing-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 28px 0 0;
+}
+
+.landing-band-scan {
+  background: var(--panel-fg);
+  border-color: var(--panel-fg);
+  color: var(--panel);
+}
+
+.landing-band-scan:hover {
+  background: color-mix(in srgb, var(--panel-fg) 85%, var(--panel));
+  border-color: color-mix(in srgb, var(--panel-fg) 85%, var(--panel));
+}
+
+.landing-band-sign-in {
+  background: transparent;
+  border-color: var(--panel-line);
+  color: var(--panel-fg);
+}
+
+.landing-band-sign-in:hover {
+  border-color: var(--panel-muted);
+}
+
+.landing-band a:focus-visible {
+  outline-color: var(--panel-fg);
+}
+
+/* The footer (#1522), under a --line rule: the shield and "Warden", "· in beta" in --muted, then the "About Warden"
+   nav, each link in --muted (hover --fg), 0.875rem, a 45px target (the fractional-y target, as the module links).
+   Under 960px the links wrap under the mark, their text in line with it (on a tablet the five don't fit beside it); from
+   960px they sit at the footer's end, the last one's text in line with the band's edge. */
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.landing-footer-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.landing-footer-beta {
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.landing-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  min-width: 0;
+  margin-left: -8px;
+}
+
+.landing-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.landing-footer nav a:hover {
+  color: var(--fg);
+}
+
+@media (min-width: 960px) {
+  .landing-footer nav {
+    flex: 1 1 0;
+    justify-content: flex-end;
+    margin: 0 -8px 0 0;
   }
 }
 
