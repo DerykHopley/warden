@@ -7,9 +7,9 @@
 // test's: neither is read again here.
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll } from "./a11y.ts";
-import { tokenColour } from "./label-look.ts";
 import { isOnTop } from "./on-top.ts";
 import { ADA, ELM, expect, ISA_PATH, MARY, sendAsAdmin, switchCatalogue, test } from "./session.ts";
+import { tokenColours } from "./token.ts";
 
 test("Ada lands on Overview, sees Quick current and the trend, and goes to Findings and back by the Level line", async ({
   page,
@@ -126,13 +126,15 @@ test("Ada's journey strip is on --surface in light and dark, the current Level o
 
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    const token = Object.fromEntries(
-      await Promise.all(
-        ["--surface", "--panel", "--line", "--focus-line", "--gold", "--fg", "--muted"].map(
-          async (name) => [name, await tokenColour(page, name)] as const,
-        ),
-      ),
-    );
+    const token = await tokenColours(page, [
+      "--surface",
+      "--panel",
+      "--line",
+      "--focus-line",
+      "--gold",
+      "--fg",
+      "--muted",
+    ]);
     expect(token["--surface"], "the two surfaces differ, so the check tells them apart").not.toBe(
       token["--panel"],
     );

@@ -8,8 +8,9 @@
 import type { Page } from "@playwright/test";
 import { README_KEEPS_URL } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets, ringBox, ringGrow } from "./a11y.ts";
-import { expectSmallLabel, labelColours, tokenColour } from "./label-look.ts";
+import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
+import { tokenColour, tokenFont } from "./token.ts";
 
 const HEADLINE = "Secure agents. Secure business.";
 const headline = (page: Page) => page.getByRole("heading", { level: 1, name: HEADLINE });
@@ -934,12 +935,8 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       // Every element under the landing page whose computed family is the mono stack: the example session's steps
       // (#1566), and outside them its two Rule ids alone.
-      const fonts = await page.locator(".landing").evaluate((landing) => {
-        const probe = document.createElement("span");
-        probe.style.fontFamily = "var(--font-mono)";
-        document.body.append(probe);
-        const mono = getComputedStyle(probe).fontFamily;
-        probe.remove();
+      const mono = await tokenFont(page, "--font-mono");
+      const fonts = await page.locator(".landing").evaluate((landing, mono) => {
         const family = (selector: string) =>
           getComputedStyle(landing.querySelector(selector)!).fontFamily;
         const steps = landing.querySelector(".landing-session ol")!;
@@ -953,7 +950,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           pillNew: family(".landing-pill b"),
           line: family(".landing-totals-line"),
         };
-      });
+      }, mono);
       expect(fonts.steps, "the session's steps in mono").toBe(true);
       expect(fonts.mono).toEqual([
         "code: guard/agent-sends-secrets",
@@ -1005,17 +1002,12 @@ for (const colorScheme of ["light", "dark"] as const) {
  * cell's top (rounded) and the rules it shows on its left, top and right, each `none` when its width is 0 or when it sits
  * outside the strip's padding box while the strip clips what overflows.
  */
-const ruledCells = (page: Page) =>
-  page
+const ruledCells = async (page: Page) => {
+  const line = await tokenColour(page, "--line");
+  return page
     .getByRole("region", { name: "Warden so far" })
     .locator("dl")
-    .evaluate((dl) => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--line)";
-      document.body.append(probe);
-      const line = getComputedStyle(probe).color;
-      probe.remove();
-
+    .evaluate((dl, line) => {
       const strip = getComputedStyle(dl);
       const box = dl.getBoundingClientRect();
       const clips = strip.overflowX !== "visible";
@@ -1051,7 +1043,8 @@ const ruledCells = (page: Page) =>
           };
         }),
       };
-    });
+    }, line);
+};
 
 test(
   "Guard, Patch and Vouch in the nav, and See how it works, scroll to their section on the page, its heading clear of the bar",

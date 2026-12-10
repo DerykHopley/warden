@@ -4,6 +4,7 @@
 // call is faked: every other call reaches the server, and nothing writes.
 import type { Locator, Page } from "@playwright/test";
 import { ADA, expect, test } from "./session.ts";
+import { tokenColour } from "./token.ts";
 
 /** Answers each GET of `path` with a 500 first, then a 503 in the server's words: this Warden has no settings for it. */
 async function failThenNotSetUp(page: Page, path: string) {
@@ -31,26 +32,18 @@ async function expectWardenRing(heading: Locator) {
   await expect(heading).toBeFocused();
   const ring = await heading.evaluate((el) => {
     const style = getComputedStyle(el);
-    // `--accent` as the browser computes it, from an element coloured with it, so both read as the same rgb() form.
-    const probe = document.createElement("span");
-    probe.style.color = "var(--accent)";
-    el.append(probe);
-    const accent = getComputedStyle(probe).color;
-    probe.remove();
     return {
       style: style.outlineStyle,
       width: style.outlineWidth,
       offset: style.outlineOffset,
       color: style.outlineColor,
-      accent,
     };
   });
   expect(ring).toEqual({
     style: "solid",
     width: "3px",
     offset: "2px",
-    color: ring.accent,
-    accent: ring.accent,
+    color: await tokenColour(heading.page(), "--accent"),
   });
 }
 

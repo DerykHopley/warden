@@ -23,6 +23,7 @@ import {
   SIGNS_IN_ITSELF,
   test,
 } from "./session.ts";
+import { tokenColour } from "./token.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -227,16 +228,9 @@ for (const width of WIDTHS) {
       await expect(link).toBeVisible();
       await expectNoSidewaysScroll(page);
 
-      // The root's --accent as the browser computes a colour, read from a probe that wears it.
-      const accent = await page.evaluate(() => {
-        const probe = document.createElement("span");
-        probe.style.color = "var(--accent)";
-        document.documentElement.append(probe);
-        const colour = getComputedStyle(probe).color;
-        probe.remove();
-        return colour;
-      });
-      expect(await link.evaluate((el) => getComputedStyle(el).color)).toBe(accent);
+      expect(await link.evaluate((el) => getComputedStyle(el).color)).toBe(
+        await tokenColour(page, "--accent"),
+      );
     });
   }
 

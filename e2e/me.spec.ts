@@ -52,6 +52,7 @@ import {
   signInWithNoTeamOn,
   test,
 } from "./session.ts";
+import { tokenColour } from "./token.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -581,15 +582,7 @@ test("a Lead in a Team with Repos and no Scan follows Scan now from step 1 on Me
   const link = card.getByRole("link", { name: "Scan now" });
   await expectTargets([link]);
   await expectRings(page, [link]);
-  const accent = await page.evaluate(() => {
-    const probe = document.createElement("span");
-    probe.style.color = "var(--accent)";
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
-  await expect(link).toHaveCSS("color", accent);
+  await expect(link).toHaveCSS("color", await tokenColour(page, "--accent"));
 
   await link.click();
   await expect(page).toHaveURL(/\/setup#setup-repos$/);

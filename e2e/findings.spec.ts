@@ -7,6 +7,7 @@ import { expectAtFirstTop, recordFirstTop } from "./first-top.ts";
 import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { isOnTop } from "./on-top.ts";
 import { ADA, expect, GRACE, test } from "./session.ts";
+import { tokenFont } from "./token.ts";
 
 const TOP_FIVE = [
   "A live Stripe secret key is committed",
@@ -140,14 +141,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const { muted } = await labelColours(page);
     for (const dt of await block.locator("dt").all()) await expectSmallLabel(dt, muted, "500");
 
-    const headFamily = await page.evaluate(() => {
-      const probe = document.createElement("span");
-      probe.style.fontFamily = "var(--font-head)";
-      document.body.append(probe);
-      const family = getComputedStyle(probe).fontFamily;
-      probe.remove();
-      return family;
-    });
+    const headFamily = await tokenFont(page, "--font-head");
     // In the block, `evaluate` on its list, never `evaluateAll`: that crashes Firefox (#285, #1480).
     const figures = await checkedTotals(page).evaluate((dl) =>
       [...dl.querySelectorAll("dd")].map((dd) => {
