@@ -5,7 +5,7 @@ import type { Asset, Location } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import { GITHUB_TOKEN, SLACK_TOKEN } from "../../../test/secret-fixtures.ts";
 import { agentConfigCheck } from "./agent-config.ts";
-import { fixedEdit, fixRefusal, type FixedEdit } from "./fix-edits.ts";
+import { fixedEdit, fixRefusal, hasFixedEdit, type FixedEdit } from "./fix-edits.ts";
 import { mcpServerObservations, type PackageRegistryName } from "./mcp-servers.ts";
 import {
   RegistryUnavailable,
@@ -690,6 +690,19 @@ describe("fixRefusal: whether a Finding's Rule and Location can get a Fix PR, wi
   ] as const)("answers a reason for %s", (_name, rule, location, reason) => {
     expect(fixRefusal(rule, location)).toBe(reason);
   });
+});
+
+describe("hasFixedEdit: whether a Rule gets a Fix PR at all, for What Warden checks (#1529)", () => {
+  it.each([READ_ENV, NO_GUARD, BLANKET, MCP])("answers true for %s", (rule) => {
+    expect(hasFixedEdit(rule)).toBe(true);
+  });
+
+  it.each(["guard/permission-skip", "guard/secret-in-repo", "patch/known-vulnerability"])(
+    "answers false for %s",
+    (rule) => {
+      expect(hasFixedEdit(rule)).toBe(false);
+    },
+  );
 });
 
 describe("fixedEdit refuses", () => {
