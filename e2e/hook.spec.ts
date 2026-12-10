@@ -32,13 +32,19 @@ test("an Admin issues a hook token, shown once: after a reload it's gone and the
   await page.goto("/setup");
   const hook = hookSection(page);
   await expect(hook.getByText("No hook token yet.")).toBeVisible();
+  await expect(hook.getByRole("combobox", { name: "Privacy tier" })).toBeVisible();
+  // With no token, the block could only hold the placeholder: its heading, the block and Copy block wait for one (#1538).
+  const blockHeading = hook.getByRole("heading", { name: "Managed-settings block" });
+  const block = hook.locator("pre.hook-block");
+  const copyBlock = hook.getByRole("button", { name: "Copy block" });
+  for (const part of [blockHeading, block, copyBlock]) await expect(part).toHaveCount(0);
   await hook.getByRole("button", { name: "Issue a hook token" }).click();
 
   const shown = hook.locator("code.hook-token-value");
   await expect(shown).toBeVisible();
   const token = (await shown.textContent()) ?? "";
   expect(token).toMatch(/^org_e2e_acme\.[A-Za-z0-9_-]{43}$/);
-  const block = hook.locator("pre.hook-block");
+  for (const part of [blockHeading, block, copyBlock]) await expect(part).toBeVisible();
   await expect(block).toContainText(token);
   await expect(block).not.toContainText(HOOK_TOKEN_PLACEHOLDER);
 
@@ -185,6 +191,11 @@ test("at 390px, with the managed-settings block scrolled to the closed Ask Warde
   signIn,
 }) => {
   await signIn(ADA);
+  // The block shows only with a token (#1538): Acme's real settings, with one, whichever test ran first.
+  await page.route("**/api/hook", async (route) => {
+    const real = (await (await route.fetch()).json()) as Record<string, unknown>;
+    return route.fulfill({ json: { ...real, token: { issued_at: ISSUED_AT } } });
+  });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/setup");
   await expect(hookSection(page).locator("pre.hook-block")).toBeVisible();

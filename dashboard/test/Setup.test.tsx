@@ -39,6 +39,15 @@ const scan = (state: ScanState, fields: Partial<ScanBody> = {}): ScanBody => ({
   progress: { current: null, done: [] },
   ...fields,
 });
+/** A failed Scan's row for `role` (#1538): when it ended, that Warden couldn't finish it, and what that Role does next. */
+const failedWords = (role: Role) =>
+  `Failed, ${dayAndTimeWords(ENDED)}. Warden couldn't finish this Scan. ${
+    {
+      admin: "Scan now to try again.",
+      lead: "Scan now to try again.",
+      member: "A Lead or an Admin can scan again.",
+    }[role]
+  }`;
 /** A listed repo whose last Scan is none, `scan(state)`, or the Scan given. */
 const repo = (name: string, lastScan: ScanState | ScanBody | null = null) => ({
   asset: { kind: "repo", ref: `https://github.com/acme/${name}` },
@@ -261,9 +270,22 @@ describe("SetupPage", () => {
       ["https://github.com/acme/api", "Queued"],
       ["https://github.com/acme/cli", "Running"],
       ["https://github.com/acme/docs", `Done, ${dayAndTimeWords(ENDED)}`],
-      ["https://github.com/acme/lib", `Failed, ${dayAndTimeWords(ENDED)}`],
+      ["https://github.com/acme/lib", failedWords("member")],
     ]);
   });
+
+  it.each<Role>(["admin", "lead", "member"])(
+    "as %s, says a failed row's Scan ended, that Warden couldn't finish it, and that Role's next step, with nothing else in the row (#1538)",
+    async (role) => {
+      renderSetup(role, { repos: reposOf(repo("lib", "failed")) });
+
+      const row = within(await repos().findByRole("list")).getByRole("listitem");
+      expect([...row.children].map((part) => part.textContent)).toEqual([
+        "https://github.com/acme/lib",
+        failedWords(role),
+      ]);
+    },
+  );
 
   it("says no repos are linked yet when the Team has none", async () => {
     renderSetup("admin");
@@ -439,6 +461,45 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       expect(github().queryByRole("link", { name: "Findings" })).toBeNull();
     },
   );
+
+  describe("with the read app answering 503 (#1538)", () => {
+    const LOST =
+      "This Warden has lost its GitHub app settings, so another account can't be added. Whoever runs this Warden adds them again, with the steps below.";
+    const { summary, howTo } = howToIn(github, "How to set up the read-only app");
+
+    it("tells an Admin under the linked line that this Warden lost its GitHub app settings, not that GitHub isn't set up, with the how-to closed, which they can open", async () => {
+      renderSetup("admin", { githubApp: notSetUp, installations: linkedOf(42) });
+
+      const line = await github().findByText(LOST);
+      expect(line).toHaveClass("muted");
+      expect(sectionLines()).toEqual([
+        `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+        NEXT_STEP,
+        LOST,
+      ]);
+      expect(screen.queryByText("GitHub isn't set up on this Warden.")).toBeNull();
+      expect(howTo()).not.toHaveAttribute("open");
+
+      await userEvent.click(summary());
+      expect(howTo()).toHaveAttribute("open");
+    });
+
+    it("keeps the how-to closed when the 503 answers before the linked installation does", async () => {
+      const installations = deferred<Response>();
+      renderSetup("admin", { githubApp: notSetUp, installations: () => installations.promise });
+      // The write app's answer comes in as the read app's does, so the read app's 503 is in by now.
+      await ANSWERED_BY.writeApp();
+      expect(callsTo("/api/github/installations")).toHaveLength(1);
+      // Until the installations answer, the 503 can't say which line it is: the section still asks.
+      expect(github().getByText("Asking Warden's server about GitHub…")).toBeInTheDocument();
+      expect(howTo()).not.toHaveAttribute("open");
+
+      await act(async () => installations.resolve(linkedOf(42)()));
+
+      expect(await github().findByText(LOST)).toBeInTheDocument();
+      expect(howTo()).not.toHaveAttribute("open");
+    });
+  });
 
   it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
     let answer = (): Response => {
@@ -1120,7 +1181,7 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     expect(await repos().findByRole("alert")).toHaveTextContent("The Scan couldn't be started");
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
-    expect(await repos().findByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument();
+    expect(await repos().findByText(failedWords("lead"))).toBeInTheDocument();
     expectReady();
   });
 
@@ -1212,9 +1273,7 @@ describe("SetupPage: Scan now (story 2)", () => {
       expect(callsTo("/api/repos")).toHaveLength(2);
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
-      await vi.waitFor(() =>
-        expect(repos().getByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument(),
-      );
+      await vi.waitFor(() => expect(repos().getByText(failedWords("member"))).toBeInTheDocument());
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       expect(callsTo("/api/repos")).toHaveLength(3);
     });
@@ -1340,9 +1399,7 @@ describe("SetupPage: Scan now (story 2)", () => {
       expect(given.refreshStart).not.toHaveBeenCalled();
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
-      await vi.waitFor(() =>
-        expect(repos().getByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument(),
-      );
+      await vi.waitFor(() => expect(repos().getByText(failedWords("admin"))).toBeInTheDocument());
       expect(given.refreshStart).toHaveBeenCalledTimes(1);
     });
 
@@ -1362,9 +1419,7 @@ describe("SetupPage: Scan now (story 2)", () => {
       expect(repos().queryByRole("alert")).toBeNull();
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
-      await vi.waitFor(() =>
-        expect(repos().getByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument(),
-      );
+      await vi.waitFor(() => expect(repos().getByText(failedWords("member"))).toBeInTheDocument());
       expect(callsTo("/api/repos")).toHaveLength(3);
     });
 
@@ -1974,7 +2029,17 @@ describe("SetupPage: Agent hook (story 7)", () => {
     delete (navigator as Partial<Navigator> & { clipboard?: unknown }).clipboard;
   });
 
-  it("shows an Admin the waiting line, then no token yet, Issue, the tier picker at Details and the block", async () => {
+  /** `GET /api/hook`'s 200 with a token issued at ISSUED_AT: the block shows. */
+  const withToken = () => json(200, hookSettings({ issuedAt: ISSUED_AT }));
+  /** Whether the managed-settings block's heading, the block and Copy block show: all three or none (#1538). */
+  const blockParts = () =>
+    [
+      hook().queryByRole("heading", { name: "Managed-settings block" }),
+      hook().queryByLabelText("Managed-settings block"),
+      hook().queryByRole("button", { name: "Copy block" }),
+    ].map((part) => part !== null);
+
+  it("shows an Admin the waiting line, then no token yet, Issue and the tier picker at Details, and no block (#1538)", async () => {
     const answer = deferred<Response>();
     renderSetup("admin", { hook: () => answer.promise });
 
@@ -2005,14 +2070,11 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(
       hook().getByText("Moving to or from Content changes the block: paste it again."),
     ).toBeInTheDocument();
-    expect(block()).toEqual(hookBlock("details"));
-    expect(hook().getByLabelText("Managed-settings block").textContent).toBe(
-      JSON.stringify(hookBlock("details"), null, 2),
-    );
-    expect(hook().getByRole("button", { name: "Copy block" })).toBeInTheDocument();
+    // With no token, a block could only hold the placeholder, which can't work: it shows once a token is issued.
+    expect(blockParts()).toEqual([false, false, false]);
   });
 
-  it("with a token, says when it was issued, until when the one before works, and offers Rotate", async () => {
+  it("with a token, says when it was issued, until when the one before works, and offers Rotate and the block", async () => {
     renderSetup("admin", {
       hook: () => json(200, hookSettings({ issuedAt: ISSUED_AT, previousUntil: PREVIOUS_UNTIL })),
     });
@@ -2025,6 +2087,22 @@ describe("SetupPage: Agent hook (story 7)", () => {
     ).toBeInTheDocument();
     expect(hook().getByRole("button", { name: "Rotate the hook token" })).toBeInTheDocument();
     expect(hook().queryByText("No hook token yet.")).toBeNull();
+    // This page doesn't hold the token, so the block holds the placeholder, which says to rotate.
+    expect(blockParts()).toEqual([true, true, true]);
+    expect(hook().getByLabelText("Managed-settings block").textContent).toBe(
+      JSON.stringify(hookBlock("details"), null, 2),
+    );
+  });
+
+  it("shows the block's heading, the block holding the token, and Copy block once Issue answers (#1538)", async () => {
+    renderSetup("admin", { issueHookToken: () => issued() });
+    await userEvent.click(await hook().findByRole("button", { name: "Issue a hook token" }));
+
+    await hook().findByText(TOKEN);
+    expect(blockParts()).toEqual([true, true, true]);
+    expect(hook().getByLabelText("Managed-settings block").textContent).toBe(
+      JSON.stringify(hookBlock("details", TOKEN), null, 2),
+    );
   });
 
   it("issues once per click, busy until the answer, then shows the token once in mono with the block holding it", async () => {
@@ -2149,7 +2227,7 @@ describe("SetupPage: Agent hook (story 7)", () => {
 
   it("says it couldn't copy when the clipboard refuses, or there is none", async () => {
     writeText.mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
-    renderSetup("admin");
+    renderSetup("admin", { hook: withToken });
 
     await userEvent.click(await hook().findByRole("button", { name: "Copy block" }));
     expect(await hook().findByText(CANT_COPY)).toBeInTheDocument();
@@ -2163,12 +2241,13 @@ describe("SetupPage: Agent hook (story 7)", () => {
   it("sends Content's tier, busy (aria-disabled) and focused until the answer, a second pick sending nothing, and the block then has UserPromptSubmit", async () => {
     const answer = deferred<void>();
     renderSetup("admin", {
+      hook: withToken,
       setPrivacyTier: async (body) => {
         await answer.promise;
-        return tierSet(null)(body);
+        return tierSet(ISSUED_AT)(body);
       },
     });
-    await hook().findByText("No hook token yet.");
+    await hook().findByText(`Hook token issued ${dayAndTimeWords(ISSUED_AT)}`);
 
     await userEvent.selectOptions(picker(), "content");
 
@@ -2207,8 +2286,8 @@ describe("SetupPage: Agent hook (story 7)", () => {
     ["a 400", () => json(400, { error: "privacy_tier must be one of metadata, details, content" })],
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("on %s for the tier, puts the picker back and says so", async (_case, answer) => {
-    renderSetup("admin", { setPrivacyTier: answer });
-    await hook().findByText("No hook token yet.");
+    renderSetup("admin", { hook: withToken, setPrivacyTier: answer });
+    await hook().findByText(`Hook token issued ${dayAndTimeWords(ISSUED_AT)}`);
 
     await userEvent.selectOptions(picker(), "content");
 
@@ -2281,7 +2360,7 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(await hook().findByRole("alert")).toBeInTheDocument();
     expect(hook().queryByText(ONCE)).toBeNull();
     expect(hook().getByText("No hook token yet.")).toBeInTheDocument();
-    expect(block()).toEqual(hookBlock("details"));
+    expect(blockParts()).toEqual([false, false, false]);
     expect(issue).toBeEnabled();
 
     await userEvent.click(issue);
@@ -2452,7 +2531,7 @@ describe("SetupPage: Agent hook (story 7)", () => {
   });
 
   it("drops Copied. once a tier change changes the block", async () => {
-    renderSetup("admin", { setPrivacyTier: tierSet(null) });
+    renderSetup("admin", { hook: withToken, setPrivacyTier: tierSet(ISSUED_AT) });
     await userEvent.click(await hook().findByRole("button", { name: "Copy block" }));
     expect(await hook().findByText(COPIED)).toBeInTheDocument();
 

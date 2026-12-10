@@ -253,6 +253,23 @@ export function searchWithControl(search: string, control: ControlInAddress): st
   return rest === "" ? "" : `?${rest}`;
 }
 
+/**
+ * The address (path, params and anchor) with `control` in focus, or null when `address` already says so. Writing a
+ * Control drops the anchor (`#journey`, `#audit`), so the address names the Control alone and a reload or a shared copy
+ * opens on it, not on the anchor (#1550), even when its params already name it: an old link with both opens on the
+ * Control. Writing none keeps the anchor, so a link whose Control the page can't show still lands on it (#1571).
+ */
+export function addressWithControl(
+  address: Pick<Location, "pathname" | "search" | "hash">,
+  control: ControlInAddress,
+): string | null {
+  const search = searchWithControl(address.search, control);
+  const hash = control === null ? address.hash : "";
+  return search === address.search && hash === address.hash
+    ? null
+    : `${address.pathname}${search}${hash}`;
+}
+
 /** The Catalogue and row that `control` names, when the answer holds both; null otherwise. */
 export function focusedControl(
   audit: AuditAnswer,

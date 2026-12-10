@@ -366,6 +366,72 @@ test("an Admin with the write app sees its install link, and opens the how-to to
   await expectHowToSteps(page, new URL(baseURL!).origin);
 });
 
+// #1538: a Team with a linked installation on a Warden that has lost the read app's settings (its route answers 503),
+// and a repo whose last Scan failed. The linked installation, the 503 and the repo are faked in the browser. The words
+// and the how-to's states are Setup.test.tsx's, so this only finds the new lines and measures them at each width.
+const LOST_SETTINGS =
+  "This Warden has lost its GitHub app settings, so another account can't be added. Whoever runs this Warden adds them again, with the steps below.";
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, the lost-settings line and a failed Scan's row wrap, nothing scrolling sideways (#1538)`, async ({
+    page,
+    signIn,
+  }) => {
+    await signIn(ADA);
+    await page.route("**/api/github/app", (route) =>
+      route.fulfill({ status: 503, json: { error: "GitHub isn't set up here" } }),
+    );
+    await page.route("**/api/github/installations", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              installations: [{ installation_id: 42, linked_at: "2026-11-27T09:14:00.000Z" }],
+            },
+          })
+        : route.fallback(),
+    );
+    const ref = `https://github.com/acme/${"long-repo-name".repeat(6)}`;
+    await page.route("**/api/repos", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              repos: [
+                {
+                  ...repo("web"),
+                  asset: { kind: "repo", ref },
+                  last_scan: {
+                    id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+                    module: "guard",
+                    state: "failed",
+                    assets: [{ kind: "repo", ref }],
+                    rules: ["guard/secret-in-repo"],
+                    queued_at: "2026-11-25T09:00:00.000Z",
+                    started_at: "2026-11-25T09:00:20.000Z",
+                    ended_at: "2026-11-25T09:14:00.000Z",
+                    progress: { current: null, done: [] },
+                  },
+                },
+              ],
+            },
+          })
+        : route.fallback(),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/setup");
+
+    const lost = page.getByRole("region", { name: "GitHub" }).getByText(LOST_SETTINGS);
+    await expect(lost).toBeVisible();
+    const failed = page.getByRole("region", { name: "Repos" }).getByText(/^Failed, /);
+    await expect(failed).toBeVisible();
+
+    const clientWidth = await expectNoSidewaysScroll(page);
+    for (const line of [lost, failed]) {
+      const box = (await line.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(clientWidth);
+    }
+  });
+}
+
 /**
  * Each listed repo's row as [ref, last Scan words]. Read with `evaluate` on the list, never `evaluateAll`: Playwright
  * runs an `evaluateAll` locator in the page's own world, where naming the region (`ariaLabelledByElements`) crashes
