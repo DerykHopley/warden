@@ -11,7 +11,9 @@
 // wins over the one the test set; signing out clears it. A session can wait on Clerk's choose-organization task (#937),
 // as Clerk's does for someone in no Team while the instance requires one: `useAuth` treats it as Clerk does, and a
 // switch finishes the task by loading the ClerkProvider's `taskUrls` address for it, as Clerk's `setActive` does.
-// Nothing here calls Clerk.
+// Clerk counts as loaded once its script has (`CLERK_SCRIPT`, a file of the e2e build alone), as @clerk/react waits
+// for clerk-js (#1520): a test that aborts or holds back its request blocks or delays Clerk, and its load sets
+// `window.__WARDEN_E2E_CLERK_LOADED__`. Nothing here calls Clerk.
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { SessionTask } from "./session-task.ts";
 
@@ -41,6 +43,8 @@ declare global {
     __WARDEN_E2E_SSO_CALLS__?: Record<string, unknown>[];
     /** The ClerkProvider's `taskUrls`, for a test to read where Clerk sends a session with a task (#937). */
     __WARDEN_E2E_TASK_URLS__?: Partial<Record<SessionTask, string>>;
+    /** Set once Clerk's script has loaded and every hook has rendered Clerk loaded (#1520). */
+    __WARDEN_E2E_CLERK_LOADED__?: true;
   }
 }
 
@@ -62,6 +66,24 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 const useSession = () => useSyncExternalStore(subscribe, session);
+
+/** The stand-in's Clerk script, served with the e2e build (vite.config.ts's `publicDir`). */
+export const CLERK_SCRIPT = "/clerk-stand-in/clerk.browser.js";
+
+// Clerk's script, loaded as @clerk/react loads clerk-js: until it loads, every hook says Clerk isn't loaded. One that
+// fails to load (aborted) leaves it so, with nothing reported: Clerk's own loader reports only after 15 seconds, past
+// Warden's own limit.
+let loaded = false;
+const useLoaded = () => useSyncExternalStore(subscribe, () => loaded);
+const script = document.createElement("script");
+script.src = CLERK_SCRIPT;
+script.async = true;
+script.addEventListener("load", () => {
+  loaded = true;
+  for (const listener of listeners) listener();
+  window.__WARDEN_E2E_CLERK_LOADED__ = true;
+});
+document.head.append(script);
 
 /** Where `setActive` and a test read the ClerkProvider's `taskUrls`. */
 function keepTaskUrls(taskUrls: Partial<Record<SessionTask, string>> | undefined) {
@@ -86,6 +108,18 @@ export function ClerkProvider({
  */
 export function useAuth(options?: { treatPendingAsSignedOut?: boolean }) {
   const current = useSession();
+  const isLoaded = useLoaded();
+  // Before Clerk's script loads, as Clerk's: nothing known yet.
+  if (!isLoaded) {
+    return {
+      isLoaded: false,
+      isSignedIn: undefined,
+      sessionId: undefined,
+      orgId: undefined,
+      getToken: getTokenOf,
+      signOut: signOutOf,
+    };
+  }
   const signedIn =
     current?.task !== undefined && options?.treatPendingAsSignedOut !== false ? undefined : current;
   return {
@@ -106,6 +140,8 @@ async function getTokenOf(): Promise<string | null> {
 async function signOutOf(): Promise<void> {
   delete window.__WARDEN_E2E_SESSION__;
   sessionStorage.removeItem(SWITCHED);
+  // Clerk's client cookie, as clerk-js writes it once signed out (#1520).
+  document.cookie = "__client_uat=0; path=/";
   location.reload();
 }
 
@@ -225,7 +261,7 @@ export function OrganizationSwitcher() {
   return <span>{signedIn?.orgName ?? "Invitations (the stand-in's switcher)"}</span>;
 }
 
-/** Clerk never fails to load here. */
+/** Clerk never reports a failed load here: a blocked script leaves it loading (`CLERK_SCRIPT`). */
 export function ClerkFailed() {
   return null;
 }

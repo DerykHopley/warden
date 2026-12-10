@@ -7,6 +7,7 @@ import {
   LANDING_TOTALS,
   SIGN_IN_CHOICE,
   SignedOutLanding,
+  showsLandingBeforeClerk,
   showsSignedOutLanding,
 } from "../src/SignedOutLanding.tsx";
 
@@ -193,4 +194,41 @@ describe("showsSignedOutLanding", () => {
   ])("at %s%s: %s", (pathname, search, shows) => {
     expect(showsSignedOutLanding(pathname, search)).toBe(shows);
   });
+});
+
+// #1520: before Clerk loads, the landing shows at once at a landing address when Clerk's client cookie (`__client_uat`)
+// holds no sign of a session: absent, or `0` as Clerk writes it once signed out. A timestamp means a session may be
+// signed in, so the page waits for Clerk, as it did before.
+describe("showsLandingBeforeClerk", () => {
+  const ADDRESSES = [
+    ["/", "", true],
+    ["/", "?utm_source=discord", true],
+    ["/", "?sign-in=choose", false],
+    ["/", "?__clerk_status=sign_up", false],
+    ["/findings", "", false],
+    ["/sso-callback", "", false],
+  ] as const;
+  const COOKIES = [
+    ["no cookies", "", true],
+    ["other cookies only", "theme=dark; __client_uat_suffix=1765360000", true],
+    ["__client_uat=0", "theme=dark; __client_uat=0", true],
+    ["__client_uat=0 alone", "__client_uat=0", true],
+    ["__client_uat set to a timestamp", "theme=dark; __client_uat=1765360000", false],
+    ["__client_uat set to a timestamp, first", "__client_uat=1765360000; theme=dark", false],
+  ] as const;
+  const rows = ADDRESSES.flatMap(([pathname, search, atLanding]) =>
+    COOKIES.map(([what, cookies, noSession]) => ({
+      pathname,
+      search,
+      what,
+      cookies,
+      shows: atLanding && noSession,
+    })),
+  );
+  it.each(rows)(
+    "at $pathname$search with $what: $shows",
+    ({ pathname, search, cookies, shows }) => {
+      expect(showsLandingBeforeClerk(pathname, search, cookies)).toBe(shows);
+    },
+  );
 });

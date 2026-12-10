@@ -57,8 +57,14 @@ describe("while Clerk loads", () => {
     vi.useFakeTimers();
     clerk.auth.isLoaded = false;
     clerk.status = "loading";
+    // Clerk's client cookie as a signed-in browser holds it: at `/`, the app waits for Clerk rather than show the
+    // landing page first (#1520, which e2e/landing.spec.ts covers in a browser).
+    document.cookie = "__client_uat=1765360000; path=/";
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    document.cookie = "__client_uat=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
 
   it("shows Loading… for 10 seconds, then the notice with Try again, which reloads the page", () => {
     const reload = vi.fn();

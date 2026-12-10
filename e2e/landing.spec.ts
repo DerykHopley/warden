@@ -438,3 +438,137 @@ test(
     await expect(headline(page)).toHaveCount(0);
   },
 );
+
+// #1520: the landing shows before Clerk loads when the browser holds no sign of a Clerk session (its `__client_uat`
+// cookie absent or 0), so a blocked or slow Clerk never hides what Warden is. The Clerk stand-in counts Clerk as loaded
+// once its script has (`CLERK_SCRIPT`); each test aborts that request or holds it back. A signed-in browser holds
+// Clerk's cookie (the `signIn` fixture), and waits for Clerk as before.
+test.describe("before Clerk loads (#1520)", () => {
+  const CLERK_SCRIPT = "**/clerk-stand-in/clerk.browser.js";
+  /** Today's notice once Clerk hasn't loaded within `CLERK_LOAD_LIMIT_MS` (10 seconds). */
+  const NOTICE = "Sign-in couldn't load. An ad blocker or a lost connection can stop it.";
+  const PAST_LOAD_LIMIT = 10_001;
+  /**
+   * A load that doesn't wait for Clerk's script: the window's `load` waits for every script the page started, Clerk's
+   * included, and the dashboard's own script has run by DOMContentLoaded.
+   */
+  const BEFORE_CLERK = { waitUntil: "domcontentloaded" } as const;
+
+  /** Blocks Clerk's script, as an ad blocker or a company proxy does. */
+  const blockClerk = (page: Page) => page.route(CLERK_SCRIPT, (route) => route.abort());
+
+  /** Holds Clerk's script back until the returned `release` is called (or 5 seconds pass). */
+  async function holdClerk(page: Page) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+      setTimeout(resolve, 5_000);
+    });
+    await page.route(CLERK_SCRIPT, async (route) => {
+      await released;
+      await route.continue();
+    });
+    return release;
+  }
+
+  /** Whether the stand-in has loaded Clerk and every hook has rendered it loaded. */
+  const clerkLoaded = (page: Page) =>
+    page.evaluate(
+      () =>
+        (window as unknown as { __WARDEN_E2E_CLERK_LOADED__?: true })
+          .__WARDEN_E2E_CLERK_LOADED__ === true,
+    );
+
+  test(
+    "with Clerk's script blocked, a signed-out visitor at / sees the headline within 3 seconds and never the sign-in notice",
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.clock.install();
+      await blockClerk(page);
+      await page.goto("/", BEFORE_CLERK);
+      await expect(headline(page)).toBeVisible({ timeout: 3_000 });
+
+      await page.clock.runFor(PAST_LOAD_LIMIT);
+      await expect(headline(page)).toBeVisible();
+      await expect(page.getByText(NOTICE)).toHaveCount(0);
+      expect(await clerkLoaded(page)).toBe(false);
+    },
+  );
+
+  test(
+    "with Clerk's script held back, the headline shows before it's released; focus and the same landing are kept once Clerk loads signed out",
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      const release = await holdClerk(page);
+      await page.goto("/", BEFORE_CLERK);
+      await expect(headline(page)).toBeVisible();
+      expect(await clerkLoaded(page)).toBe(false);
+
+      const how = page.getByRole("link", { name: "See how it works" });
+      await how.focus();
+      await page.locator(".landing").evaluate((landing) => {
+        (landing as unknown as { __kept?: true }).__kept = true;
+      });
+
+      release();
+      await expect.poll(() => clerkLoaded(page)).toBe(true);
+      await expect(how).toBeFocused();
+      expect(
+        await page
+          .locator(".landing")
+          .evaluate((landing) => (landing as unknown as { __kept?: true }).__kept === true),
+        "the landing's root element is the one marked before Clerk loaded",
+      ).toBe(true);
+      await expect(headline(page)).toHaveCount(1);
+    },
+  );
+
+  test(
+    "with Clerk's script blocked, Sign in shows today's notice and Try again, not a blank page",
+    SIGNS_IN_ITSELF,
+    async ({ page }) => {
+      await page.clock.install();
+      await blockClerk(page);
+      await page.goto("/", BEFORE_CLERK);
+      await page.getByRole("link", { name: "Sign in", exact: true }).click();
+      await expect(page).toHaveURL(/\/\?sign-in=choose$/);
+      await expect(page.getByText("Loading…")).toBeVisible();
+      await expect(headline(page)).toHaveCount(0);
+
+      await page.clock.runFor(PAST_LOAD_LIMIT);
+      await expect(page.getByText(NOTICE)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    },
+  );
+
+  test(
+    "signed in, / never has the landing in the page while Clerk loads, and ends on the person's landing page",
+    SIGNS_IN_ITSELF,
+    async ({ page, signIn }) => {
+      // Records whether the landing's headline was ever attached, from the page's first node on.
+      await page.addInitScript(() => {
+        const seen = () => {
+          if (document.querySelector(".landing-headline") !== null) {
+            (window as unknown as { __landingSeen?: true }).__landingSeen = true;
+          }
+        };
+        new MutationObserver(seen).observe(document, { childList: true, subtree: true });
+      });
+      await signIn(GRACE);
+      const release = await holdClerk(page);
+      await page.goto("/", BEFORE_CLERK);
+      await expect(page.getByText("Loading…")).toBeVisible();
+      release();
+
+      // A Member's landing page is Findings.
+      await expect(page).toHaveURL(/\/findings$/);
+      await expect(page.getByRole("banner").getByRole("link", { name: "Findings" })).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { __landingSeen?: true }).__landingSeen === true,
+        ),
+        "the landing's headline was attached at some point",
+      ).toBe(false);
+    },
+  );
+});
