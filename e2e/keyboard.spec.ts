@@ -76,14 +76,17 @@ test("Tab reaches the Level line's link, What Warden checked's button, each card
   ]);
   const reached = await tabThrough(page, 5 + 14 + 7 + 2);
 
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   const cards = await page.locator(".finding-card .card-title").allTextContents();
   const tabs = await page
     .locator(".filter-tab")
+    // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
     .evaluateAll((all) =>
       all.map(
         (t) => `tab:${t.closest("[role=group]")?.getAttribute("aria-label")}:${t.textContent}`,
       ),
     );
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   const rows = await page.locator(".findings-table .finding-title").allTextContents();
   expect(reached.slice(0, 5)).toEqual(cards.map((title) => `card:${title}`));
   expect(reached.slice(5, 19)).toEqual(tabs);
@@ -289,6 +292,7 @@ test("at 390px, every card, filter tab, row, page link and the Level line's link
   const targets = page.locator(
     ".finding-card, .filter-tab, .findings-table .finding-link, .page-links a, .app-header button, .level-line a",
   );
+  // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   const sizes = await targets.evaluateAll((all) =>
     all.map((el) => {
       const box = el.getBoundingClientRect();
