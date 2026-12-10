@@ -7,6 +7,7 @@ import {
   fetchMe,
   fetchPseudonymLink,
   setFirstDayDismissed,
+  setFirstDayFact,
 } from "../src/me.ts";
 import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
 
@@ -79,6 +80,24 @@ describe("setFirstDayDismissed", () => {
     serve({ setFirstDay: () => json(status, body) });
     expect(await setFirstDayDismissed(getToken, false)).toEqual({ kind });
   });
+});
+
+describe("setFirstDayFact (#1533)", () => {
+  it.each(["findingsSeen", "inviteSkipped"] as const)(
+    "puts { %s: true } alone, and reads the answer as saved",
+    async (fact) => {
+      serve({ setFirstDay: () => json(200, { dismissed: false, privacyTier: "details" }) });
+
+      expect(await setFirstDayFact(getToken, fact)).toEqual({
+        kind: "saved",
+        dismissed: false,
+        privacyTier: "details",
+      });
+      const [init] = callsTo("/api/me/first-day").map(([, i]) => i);
+      expect(init).toMatchObject({ method: "PUT" });
+      expect(JSON.parse(String(init?.body))).toEqual({ [fact]: true });
+    },
+  );
 });
 
 describe("fetchPseudonymLink", () => {

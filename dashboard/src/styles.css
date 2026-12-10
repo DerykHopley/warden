@@ -4076,6 +4076,24 @@ button.path-step[aria-current="step"] {
   border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
 }
 
+/* A waiting step's link (#1533): dressed as the secondary Button, as it isn't the thing to do next. */
+.path-button.secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 0 18px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.path-button.secondary:hover {
+  background: var(--chip);
+}
+
 .path-prevnext {
   display: flex;
   flex-wrap: wrap;

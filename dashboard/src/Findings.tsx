@@ -52,7 +52,8 @@ import {
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { findingsViewWords } from "./panel.ts";
 import { useClerkUsers } from "./person-name.ts";
-import { askProducts, type ProductsResult } from "./products.ts";
+import { setFirstDayFact } from "./me.ts";
+import { askProducts, writeInTeam, type ProductsResult } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
@@ -88,7 +89,43 @@ const MODULE_CHOICES: Choice<FindingsView["module"]>[] = [
   ...Module.options.map((value) => ({ value, label: MODULE_WORDS[value] })),
 ];
 
-export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps) {
+/**
+ * Tells the server the person saw the Team's Findings (#1533), so a Member's and a Lead's first-day step 1 is done by
+ * opening this page, not by the Team's Scan: while their first day shows, once the Team has had a Scan and they haven't
+ * yet, once per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one,
+ * the shell reads the start again, so the header and the path move on.
+ */
+function useFindingsSeen({
+  getToken,
+  me,
+  refreshStart,
+  firstDayStart,
+  readsFirstDayStart,
+}: Pick<PageProps, "getToken" | "me" | "refreshStart" | "firstDayStart" | "readsFirstDayStart">) {
+  const sentFor = useRef<string | null | undefined>(undefined);
+  const sends =
+    readsFirstDayStart !== false && firstDayStart?.scanRun === true && !firstDayStart.findingsSeen;
+  useEffect(() => {
+    if (!sends || sentFor.current === me.team) return;
+    sentFor.current = me.team;
+    void writeInTeam(getToken, me.team, (confirmed) =>
+      setFirstDayFact(confirmed, "findingsSeen"),
+    ).then((result) => {
+      if (result.kind === "saved") refreshStart?.();
+    });
+  }, [sends, getToken, me.team, refreshStart]);
+}
+
+export function FindingsPage({
+  getToken,
+  me,
+  onSessionEnded,
+  panel,
+  refreshStart,
+  firstDayStart,
+  readsFirstDayStart,
+}: PageProps) {
+  useFindingsSeen({ getToken, me, refreshStart, firstDayStart, readsFirstDayStart });
   // An answer about a Team the person just switched away from is asked again, then counts as not answering.
   const listFindings = useCallback(
     (signal: AbortSignal) =>

@@ -19,6 +19,8 @@ export const HEADER_NOTHING_STARTED: HeaderStart = {
   githubConnected: false,
   reposChosen: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 
 /** A read that answered the session ended, so the shell signs the person out. */

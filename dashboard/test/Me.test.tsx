@@ -79,6 +79,8 @@ const NOTHING_STARTED_ROUTES: Routes = {
       githubConnected: false,
       reposChosen: false,
       invited: false,
+      findingsSeen: false,
+      inviteSkipped: false,
     }),
 };
 
@@ -111,7 +113,10 @@ function MeInShell(props: PageProps) {
   );
 }
 
-/** A Team that has run a Scan and nothing else: a Member's or a Lead's path opens at step 2, Link your laptop. */
+/**
+ * A Team that has run a Scan and nothing else, whose person has opened its Findings (#1533): a Member's or a Lead's
+ * path opens at step 2, Link your laptop.
+ */
 const SCANNED: FirstDayStartBody = {
   productAdded: false,
   scanRun: true,
@@ -119,6 +124,8 @@ const SCANNED: FirstDayStartBody = {
   githubConnected: true,
   reposChosen: true,
   invited: true,
+  findingsSeen: true,
+  inviteSkipped: false,
 };
 
 /**
@@ -220,6 +227,8 @@ const START: FirstDayStartBody = {
   githubConnected: false,
   reposChosen: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 const startOf =
   (more: Partial<FirstDayStartBody>): Routes["firstDayStart"] =>
@@ -539,6 +548,52 @@ describe("an Admin's first day path (#1358)", () => {
       link: ["Invite on People", "/people"],
     });
     expect(screen.queryByRole("button", { name: /^Back to step/ })).not.toBeInTheDocument();
+  });
+
+  // #1533: an Admin on her own skips step 4 with It's just me for now beside Invite on People.
+  const AT_STEP_4 = { githubConnected: true, reposChosen: true, scanRun: true };
+  const sentChanges = () =>
+    callsTo("/api/me/first-day")
+      .filter(([, init]) => init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+
+  it("skips step 4 with It's just me for now: sends inviteSkipped, reads the start again, then shows it skipped and You're set up (#1533)", async () => {
+    let skipped = false;
+    const props = renderMe("admin", {
+      firstDayStart: () => json(200, { ...START, ...AT_STEP_4, inviteSkipped: skipped }),
+      setFirstDay: () => {
+        skipped = true;
+        return json(200, { dismissed: false, privacyTier: "details", place: null });
+      },
+    });
+    await firstDay();
+    expect(cardSays().title).toBe("Invite your Team");
+
+    await userEvent.click(within(stepCard()).getByRole("button", { name: "It's just me for now" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "You're set up" }),
+    ).toBeInTheDocument();
+    expect(sentChanges()).toEqual([{ inviteSkipped: true }]);
+    expect(props.refreshStart).toHaveBeenCalledTimes(1);
+    expect(columnStep("Invite your Team")).toHaveTextContent("Invite your Team · skipped");
+    expect(screen.queryByRole("button", { name: "It's just me for now" })).not.toBeInTheDocument();
+  });
+
+  it("says so when It's just me for now isn't saved, and leaves step 4 as it was (#1533)", async () => {
+    const props = renderMe("admin", {
+      firstDayStart: startOf(AT_STEP_4),
+      setFirstDay: () => json(500, { error: "boom" }),
+    });
+    await firstDay();
+
+    await userEvent.click(within(stepCard()).getByRole("button", { name: "It's just me for now" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save that. Try again.",
+    );
+    expect(cardSays().title).toBe("Invite your Team");
+    expect(props.refreshStart).not.toHaveBeenCalled();
   });
 
   it("moves with Next and Previous, none before step 1 or after step 4, focus on the card's title", async () => {
@@ -1568,8 +1623,8 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     get: "What you'll get: What Warden found, worst first, with why each Finding matters and how to fix it.",
     links: [["See your Team's Findings", "/findings"]],
   };
-  const BEFORE_SCAN =
-    "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.";
+  // A Member's step 1 waits on the Team's first Scan (#1533).
+  const BEFORE_SCAN = "Waiting on your Admin's first Scan.";
   const LINK_WHY =
     "Optional: link the laptop you code on, so your own Agent sessions show on this page, under a pseudonym.";
   // A Lead starts Scans (#1388): with Repos, her line says so and links Scan now on Setup, as Findings' line does.
@@ -1580,17 +1635,23 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
   const SCAN_NOW = ["Scan now", "/setup#setup-repos"];
   const noScan = { firstDayStart: startOf({}) };
   const reposNoScan = { firstDayStart: startOf({ githubConnected: true, reposChosen: true }) };
-  /** The card's line said while step 1 isn't done, read whole, with any link's words in it. */
+  /** A Team that has run a Scan whose Findings the person hasn't opened yet: their path is at step 1 (#1533). */
+  const scannedUnseen = {
+    firstDayStart: startOf({ githubConnected: true, reposChosen: true, scanRun: true }),
+  };
+  /** The card's line said while step 1 waits, read whole, with any link's words in it. */
   const notYetLine = () =>
     [...stepCard().querySelectorAll("p")]
       .map((line) => line.textContent)
-      .find((words) => words?.startsWith("Nothing to see yet"));
+      .find((words) => words?.startsWith("Nothing to see yet") || words?.startsWith("Waiting on"));
+  const findingsButton = () =>
+    within(stepCard()).getByRole("link", { name: "See your Team's Findings" });
 
   it.each<[Role, string, string[][]]>([
     ["member", BEFORE_SCAN, STEP_ONE.links],
     ["lead", LEAD_BEFORE_SCAN, [SCAN_NOW, ...STEP_ONE.links]],
   ])(
-    "shows a %s in a Team with Repos and no Scan the path at step 1: the column's two steps, and step 1's card with its why line, what they'll get, when the Findings show and its button to Findings",
+    "shows a %s in a Team with Repos and no Scan the path open at step 2, step 1 waiting: the column's two steps, and step 1's card with its why line, what they'll get, when the Findings show and its secondary button to Findings",
     async (role, line, links) => {
       renderMe(role, reposNoScan);
       const section = await firstDay();
@@ -1599,11 +1660,13 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
         within(section).getByRole("heading", { level: 2, name: "Your first day" }),
       ).toBeInTheDocument();
       expect(column()).toEqual([
-        ["See your Team's Findings", "step"],
-        ["Link your laptop (optional)", null],
+        ["See your Team's Findings", null],
+        ["Link your laptop (optional)", "step"],
       ]);
-      expect(cardSays()).toEqual({ ...STEP_ONE, links });
+      await userEvent.click(columnStep("See your Team's Findings"));
+      expect(cardSays()).toEqual({ ...STEP_ONE, kicker: "Step 1 of 2 · waiting", links });
       expect(notYetLine()).toBe(line);
+      expect(findingsButton()).toHaveClass("secondary");
       expect(hidePath()).toBeVisible();
       expect(screen.queryByRole("list", { name: "Where to go next" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Hide this" })).not.toBeInTheDocument();
@@ -1617,12 +1680,31 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
   it("tells a Lead in a Team with no Repos that its Findings show once an Admin has chosen them and a Scan has run, with no Scan now link", async () => {
     renderMe("lead", noScan);
     await firstDay();
+    await userEvent.click(columnStep("See your Team's Findings"));
 
     expect(notYetLine()).toBe(LEAD_NO_REPOS);
     expect(cardSays().links).toEqual(STEP_ONE.links);
   });
 
-  it("opens a Member's path at step 2 in a Team with a Scan, step 1 marked done, the Link form in its card and no button", async () => {
+  // #1533: a Scan alone doesn't do step 1; opening the Team's Findings does.
+  it.each(["member", "lead"] as const)(
+    "opens a %s's path at step 1 once the Team has a Scan, its primary button to Findings and no waiting line, until they open Findings",
+    async (role) => {
+      renderMe(role, scannedUnseen);
+      await firstDay();
+
+      expect(column()).toEqual([
+        ["See your Team's Findings", "step"],
+        ["Link your laptop (optional)", null],
+      ]);
+      expect(cardSays()).toEqual(STEP_ONE);
+      expect(notYetLine()).toBeUndefined();
+      expect(findingsButton()).toHaveClass("primary");
+      expect(screen.queryByRole("heading", { name: "You're set up" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("opens a Member's path at step 2 in a Team with a Scan whose Findings they opened, step 1 marked done, the Link form in its card and no button", async () => {
     renderMe("member");
     await firstDay();
 
@@ -1657,7 +1739,7 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
   });
 
   it("gives step 1 a closed What does this mean? saying the Scan uses rules, not an AI model, changes nothing, and only the Team sees the Findings", async () => {
-    renderMe("member", noScan);
+    renderMe("member", scannedUnseen);
     await firstDay();
 
     const summary = within(stepCard()).getByText("What does this mean?");
@@ -1774,7 +1856,7 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     await yourSessions();
     expect(screen.getByText("Loading your page…")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
-    start.resolve(json(200, START));
+    start.resolve(json(200, { ...START, scanRun: true }));
 
     await firstDay();
     expect(cardSays().title).toBe("See your Team's Findings");
@@ -1796,7 +1878,7 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
         onSessionEnded={vi.fn()}
         refreshMe={vi.fn()}
         panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() }}
-        firstDayStart={HEADER_NOTHING_STARTED}
+        firstDayStart={{ ...HEADER_NOTHING_STARTED, scanRun: true }}
       />,
     );
 
@@ -1822,10 +1904,10 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
       ["without a Laptop profile", false],
       ["with a Laptop profile", true],
     ])(
-      "shows a Member's step 2 %s, before the Team's first Scan, and brings its card into view, the page's one #connect-laptop",
+      "shows a Member's step 2 %s, before they've opened the Team's Findings, and brings its card into view, the page's one #connect-laptop",
       async (_, hasLaptopProfile) => {
         renderMe("member", {
-          ...noScan,
+          ...scannedUnseen,
           myLaptopProfile: () => json(200, { hasLaptopProfile }),
         });
         await firstDay();
@@ -1854,7 +1936,7 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
     });
 
     it("moves a Member's path from step 1 to step 2 and brings its card into view (#1378 review)", async () => {
-      renderMe("member", noScan);
+      renderMe("member", scannedUnseen);
       await firstDay();
       await yourSessions();
       expect(cardSays().title).toBe("See your Team's Findings");

@@ -51,7 +51,10 @@ afterAll(() => end?.(), 30_000);
 describe("0027_first_day_place on a database 0026 wrote", () => {
   it("keeps every first-day row as it was, with no first-day place", async () => {
     expect(before).toHaveLength(2);
-    expect(await firstDayRows(withTeam)).toEqual(before.map((row) => ({ ...row, place: null })));
+    // Columns a later migration adds (0041's, #1533) are that migration's test's to check.
+    expect(await firstDayRows(withTeam)).toEqual(
+      before.map((row) => expect.objectContaining({ ...row, place: null })),
+    );
   });
 
   it("stores a first-day place on a row the last release wrote", async () => {

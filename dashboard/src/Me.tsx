@@ -54,6 +54,7 @@ import {
   fetchMySessions,
   fetchPseudonymLink,
   setFirstDayDismissed,
+  setFirstDayFact,
   type MySessionsResult,
 } from "./me.ts";
 import { fetchOverview } from "./overview.ts";
@@ -423,6 +424,30 @@ export function MePage({
     refreshMe();
   }
 
+  // An Admin's "It's just me for now" (#1533): step 4 done by skipping it, kept for them in this Team. Busy as a hide is
+  // (one write at a time), and refused the same way, under the hide button. The shell reads the start again, so the step
+  // turns Done and You're set up shows; the button goes with it, so focus moves to "Your first day".
+  async function skipInvite() {
+    const team = me.team;
+    if (saving.current.has(team)) return;
+    const from = document.activeElement;
+    saving.current.add(team);
+    setBusyTeams((teams) => [...teams, team]);
+    setLine(null);
+    const result = await writeInTeam(getToken, team, (confirmed) =>
+      setFirstDayFact(confirmed, "inviteSkipped"),
+    );
+    saving.current.delete(team);
+    setBusyTeams((teams) => teams.filter((t) => t !== team));
+    if (!stillIn(team)) return;
+    if (result.kind !== "saved") {
+      setLine(sayRefused(result, { onSessionEnded, refreshMe }, NOT_SAVED));
+      return;
+    }
+    focusNext.current = { target: "heading", team, from };
+    refreshStart?.();
+  }
+
   const onLinked = useCallback(
     (link: PseudonymLinkBody) =>
       setResult((old) => (old !== "loading" && old.kind === "page" ? { ...old, link } : old)),
@@ -614,6 +639,10 @@ export function MePage({
                   (scanShown?.state === "done" && !startAnsweredSinceScan)),
               doneWords: checked.line ?? undefined,
               holds: scanShown !== null,
+            },
+            // An Admin's step 4 (#1533): a solo Admin can finish the path without inviting anyone.
+            invite: {
+              skip: { label: "It's just me for now", onPress: () => void skipInvite(), busy },
             },
             // A Member's and a Lead's step 2 (#1378): the link form, or with a Laptop profile the Connect step, in
             // the button's place, and what Warden collects about them in its What does this mean?.

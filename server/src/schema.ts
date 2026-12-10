@@ -145,8 +145,9 @@ export interface Database {
   };
 
   /**
-   * One person's first day in the Team (0025_first_days): whether they still land on Me, and when they hid its
-   * first-day section. Deleted with their `team_members` row. Written only by the members module.
+   * One person's first day in the Team (0025_first_days): whether they still land on Me, when they hid its first-day
+   * section, and when they first saw the Findings and skipped inviting (0041). Deleted with their `team_members` row.
+   * Written only by the members module.
    */
   first_days: {
     team_id: string;
@@ -158,6 +159,10 @@ export interface Database {
      * since the chat went (spec #1275): kept, with what it holds, as removing it would need a migration.
      */
     place: ColumnType<unknown, string | null | undefined, string | null>;
+    /** When they first opened the Findings page after the Team had a Scan (0041_first_day_per_person), or null. */
+    findings_seen_at: Date | null;
+    /** When this Admin chose "It's just me for now" on the invite step (0041_first_day_per_person), or null. */
+    invite_skipped_at: Date | null;
   };
 
   /**

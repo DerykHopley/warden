@@ -4,7 +4,7 @@
 // orders themselves are tested below the page, in findings.test.ts.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Finding, Role } from "@warden/contracts";
+import type { Finding, FirstDayStartBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { READ_WAIT_MS } from "../src/bounded-wait.ts";
@@ -1342,5 +1342,86 @@ describe("waiting and refusals", () => {
         "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+// #1533: opening the page while the person's first day shows tells the server they saw the Team's Findings, once per
+// page load and only after the Team's first Scan, so a Member's and a Lead's step 1 is done by them, not by the Scan.
+describe("the first day's Findings seen (#1533)", () => {
+  const START: FirstDayStartBody = {
+    productAdded: false,
+    hasFinding: true,
+    githubConnected: true,
+    reposChosen: true,
+    scanRun: true,
+    invited: false,
+    findingsSeen: false,
+    inviteSkipped: false,
+  };
+
+  function openWith(
+    start: Partial<FirstDayStartBody> | null,
+    {
+      reads = true,
+      setFirstDay = () => json(200, { dismissed: false, privacyTier: "metadata" }),
+    }: { reads?: boolean; setFirstDay?: (body: unknown) => Response } = {},
+  ) {
+    window.history.replaceState(null, "", "/findings");
+    serve({
+      findings: () => answer(),
+      me: meIn(TEAM, "member"),
+      setFirstDay: (body: unknown) => setFirstDay(body),
+    });
+    const props = {
+      getToken: vi.fn(async () => "session-token" as string | null),
+      me: { userId: "user_1", team: TEAM, role: "member" as const, level: "quick" as const },
+      onSessionEnded: vi.fn(),
+      refreshMe: vi.fn(),
+      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+      refreshStart: vi.fn(),
+      firstDayStart: start === null ? null : { ...START, ...start },
+      readsFirstDayStart: reads,
+    };
+    const view = render(<FindingsPage {...props} />);
+    return { props, view };
+  }
+
+  const sent = () => callsTo("/api/me/first-day").map(([, init]) => JSON.parse(String(init?.body)));
+
+  it("sends findingsSeen once, after a Scan, then reads the start again", async () => {
+    const { props, view } = openWith({});
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+    expect(sent()).toEqual([{ findingsSeen: true }]);
+
+    // The shell's start moves on, or the same start comes again: nothing more is sent on this page load.
+    view.rerender(<FindingsPage {...props} firstDayStart={{ ...START }} />);
+    view.rerender(<FindingsPage {...props} firstDayStart={{ ...START, findingsSeen: true }} />);
+    await screen.findByRole("table", { name: "All Findings" });
+    expect(sent()).toEqual([{ findingsSeen: true }]);
+  });
+
+  it.each([
+    ["before the Team's first Scan", { scanRun: false }, true],
+    ["once Findings were seen", { findingsSeen: true }, true],
+    ["while the shell doesn't read the start (the first day hidden)", {}, false],
+  ] as const)("sends nothing %s", async (_, start, reads) => {
+    const { props } = openWith(start, { reads });
+    await screen.findByRole("table", { name: "All Findings" });
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+    expect(props.refreshStart).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing before the start answers", async () => {
+    openWith(null);
+    await screen.findByRole("table", { name: "All Findings" });
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+  });
+
+  it("changes nothing when the send fails: the page stays, no refresh, no second try", async () => {
+    const { props } = openWith({}, { setFirstDay: () => json(500, { error: "Down" }) });
+    await vi.waitFor(() => expect(callsTo("/api/me/first-day")).toHaveLength(1));
+    expect(await screen.findByRole("table", { name: "All Findings" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(props.refreshStart).not.toHaveBeenCalled();
   });
 });

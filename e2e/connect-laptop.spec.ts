@@ -59,6 +59,18 @@ const showFirstDay = (page: Page) =>
     }),
   ]);
 
+/** Answers the first-day start read with the Team's Findings opened (#1533), the rest as the server says. */
+const findingsSeen = (page: Page) =>
+  page.route("**/api/me/first-day/start", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayStartBody;
+    await route.fulfill({
+      response,
+      json: { ...body, findingsSeen: true } satisfies FirstDayStartBody,
+    });
+  });
+
 test("Grace, given a Laptop profile, sees the Connect step's two commands for Acme, and no typed-link form (story 4)", async ({
   page,
   signIn,
@@ -67,11 +79,13 @@ test("Grace, given a Laptop profile, sees the Connect step's two commands for Ac
   // Grace's stored first day is hidden, so she lands on Findings in other tests (the global setup): this page's read
   // shows it, and her stored flag stays as it is.
   await showFirstDay(page);
+  await findingsSeen(page);
   await signIn(GRACE, ACME);
   await page.goto("/me");
   const firstDay = page.getByRole("region", { name: "Your first day" });
 
-  // Acme has a Scan, so her path opens at step 2, linked or not, whose card holds the Connect step (#1378).
+  // Acme has a Scan and she has opened its Findings (#1533), so her path opens at step 2, linked or not, whose card
+  // holds the Connect step (#1378).
   const card = firstDay.getByRole("region", { name: "Link your laptop" });
   await expect(card.getByText(/^Step 2 of 2/)).toBeVisible();
   await expect(card.getByRole("heading", { level: 4, name: "Connect your laptop" })).toBeVisible();
