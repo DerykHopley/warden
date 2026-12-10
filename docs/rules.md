@@ -14,7 +14,8 @@ Each table gives, for every Rule:
   each Repo Scan and Device Finding's evidence ends with what to do.
 
 A test (`rules-doc.test.ts`, beside the Default Pack) fails when a Rule in the code is missing here, when this page
-names a Rule the code no longer has, or when a title or a Fix PR answer here differs from the code's.
+names a Rule the code no longer has, when a Rule has two rows or a row outside its section, or when a title or a Fix PR
+answer here differs from the code's.
 
 ## Packs and the Baseline
 
@@ -57,8 +58,9 @@ branch; it runs Rules, not an AI model.
 
 At Standard, with the agent hook or Guard Local turned on, the Judge reads each ended Agent session's events and
 reports the Rules it broke. The Judge is a language model; Warden fixes each Rule's title and Severity, and the model
-only says which Rules a session broke and on which events. The examples are from the Judge's labelled eval sessions.
-`guard/safeagents-flagged` is the one Rule Warden reads in the events itself, never the model.
+only says which Rules a session broke and on which events. `guard/safeagents-flagged` is the one Rule Warden reads in
+the events itself, never the model. Its example is from the Judge's tests (`judge-api.test.ts`); the others are from
+the Judge's labelled eval sessions.
 
 | Rule | Title | Example | Fix PR |
 |---|---|---|---|
