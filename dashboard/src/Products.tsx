@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -97,8 +98,8 @@ type ProductDraft = {
 /**
  * The open form: the Team it was opened in, the Product it changes (null: a new one) and its name as Edit opened it
  * (the form's own name, kept if the list later loses the Product), the frameworks it was opened with (a later read of
- * the list may fail to name them), what's typed, its refusal line, and the listed Product a 409 found with the name
- * typed (`taken`), whose sentence shows under Name instead (#1542).
+ * the list may fail to name them), what's typed, its refusal line, and the id and name of the listed Product a 409
+ * found with the name typed (`taken`), whose sentence shows under Name instead (#1542).
  */
 type OpenForm = {
   team: string | null;
@@ -107,14 +108,11 @@ type OpenForm = {
   frameworks: ReadonlyMap<string, string>;
   draft: ProductDraft;
   refusal: string | null;
-  taken: Product | null;
+  taken: Pick<Product, "id" | "name"> | null;
 };
 
 /** A Product's name as the server compares names in a Team (`products_team_name_key`): trimmed, in lower case. */
 const nameKey = (name: string) => name.trim().toLowerCase();
-
-/** The Name field's id, which its sentence names: one form is open at a time. */
-const NAME_ID = "product-form-name";
 
 /** The open delete confirm: the Team it was opened in, the Product it deletes, and its refusal line. */
 type OpenConfirm = { team: string | null; id: string; refusal: string | null };
@@ -423,13 +421,14 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
     id: string | null,
     draft: ProductDraft,
   ) {
-    const taken = view?.products.find(
+    const match = view?.products.find(
       (product) => product.id !== id && nameKey(product.name) === nameKey(draft.name),
     );
-    if (taken === undefined) {
+    if (match === undefined) {
       list.refresh();
       return showRefusal(result, refuse);
     }
+    const taken = { id: match.id, name: match.name };
     focusOn("form-name");
     setOpen((old) => (old === null ? old : { ...old, refusal: null, taken }));
   }
@@ -505,12 +504,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
   }
 
   /**
-   * The taken name's "Edit <name>": drops this form's draft and opens that Product's Edit form, as its own Edit does,
-   * with the Product as listed now.
+   * A listed Product's Edit, from its entry or from a taken name's "Edit <name>": drops any open form's draft and opens
+   * the Product's Edit form, with the Product as listed and the frameworks the list names.
    */
-  function editTaken(taken: Product, frameworks: ReadonlyMap<string, string>) {
-    const listed = view?.products.find(({ id }) => id === taken.id) ?? taken;
-    openForm(listed, names ?? frameworks, draftOf(listed));
+  function openEdit(id: string) {
+    const product = view?.products.find((listed) => listed.id === id);
+    if (product !== undefined && names !== null) openForm(product, names, draftOf(product));
   }
 
   const productForm = ({ taken, ...current }: OpenForm) => (
@@ -527,11 +526,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
         )
       }
       refusal={current.refusal}
-      taken={
-        taken === null
-          ? null
-          : { name: taken.name, onEdit: () => editTaken(taken, current.frameworks) }
-      }
+      taken={taken === null ? null : { name: taken.name, onEdit: () => openEdit(taken.id) }}
       busy={saving}
       onSubmit={(event) => void save(event)}
       onCancel={cancel}
@@ -613,7 +608,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
                 changes={
                   changes
                     ? {
-                        onEdit: () => names !== null && openForm(product, names, draftOf(product)),
+                        onEdit: () => openEdit(product.id),
                         editDisabled: names === null || oneOpen,
                         onDelete: () => openConfirm(product),
                         deleteDisabled: oneOpen,
@@ -846,6 +841,7 @@ function ProductForm(props: {
   onCancel: () => void;
 }) {
   const { draft, frameworks, busy, taken } = props;
+  const nameId = useId();
   const nameProblem =
     taken === null ? undefined : `Another Product is already called ${taken.name}.`;
   const set = (change: Partial<ProductDraft>) => props.onDraft({ ...draft, ...change });
@@ -910,20 +906,20 @@ function ProductForm(props: {
       <fieldset className="product-form-fields" disabled={busy}>
         {/* A label of its own, not round the field: the taken name's sentence and its Edit follow the field. */}
         <div className="field">
-          <label className="field-label" htmlFor={NAME_ID}>
+          <label className="field-label" htmlFor={nameId}>
             Name
           </label>
           <input
-            id={NAME_ID}
+            id={nameId}
             type="text"
             data-focus="form-name"
             required
             maxLength={PRODUCT_NAME_MAX}
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
-            {...problemAttributes(NAME_ID, nameProblem)}
+            {...problemAttributes(nameId, nameProblem)}
           />
-          <FieldProblem controlId={NAME_ID} sentence={nameProblem} />
+          <FieldProblem controlId={nameId} sentence={nameProblem} />
           {taken !== null && (
             <button type="button" className="text-button taken-edit" onClick={taken.onEdit}>
               Edit {taken.name}
