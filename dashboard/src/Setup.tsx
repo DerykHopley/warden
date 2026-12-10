@@ -265,8 +265,11 @@ type AppProps = PageProps & {
 /** An app's how-to for an Admin, under the install link: told whether it opens by itself. */
 type HowTo = (props: { startsOpen: boolean }) => ReactNode;
 
-/** Whether the Team has a linked installation of an app, or "loading" while that's still asked (#1538). */
-type HasLinked = boolean | "loading";
+/**
+ * Whether the Team has a linked installation of an app, "loading" while that's still asked (#1538), or "unknown" when
+ * the ask was refused (#1577).
+ */
+type HasLinked = boolean | "loading" | "unknown";
 
 /** An app's section on Setup: its words, and its how-to when it has one. */
 type AppSectionProps = AppProps & {
@@ -275,7 +278,8 @@ type AppSectionProps = AppProps & {
   /**
    * Whether the Team has a linked installation of the app; none when omitted. With one, the app's 503 means this Warden
    * lost its settings: `words` say so, and the how-to stays closed until opened (#1538). Until it's known, a 503 shows
-   * the asking line, so its line and the how-to don't change under the reader.
+   * the asking line, so its line and the how-to don't change under the reader. When the ask was refused, a 503 shows
+   * no line and the how-to stays closed: Warden can't say which line is true (#1577).
    */
   hasLinked?: HasLinked;
 };
@@ -352,7 +356,7 @@ function InstallLink({ HowTo, onAnswered, hasLinked = false, ...props }: AppSect
             {props.words.install}
           </a>
         </p>
-      ) : (
+      ) : notSetUp && hasLinked === "unknown" ? null : (
         <AppNotReady
           result={notSetUp && hasLinked === "loading" ? "loading" : result}
           retry={retry}
@@ -556,7 +560,8 @@ function WriteAppHowTo({ startsOpen }: { startsOpen: boolean }) {
  * first, and the installations' waiting line or refusal stays under it (and under an Admin's how-to); none linked shows
  * no line, as the Repos section already says when no repos are linked. Each part keeps its place in the tree, so the
  * install link and its how-to aren't asked again when the answer moves the linked lines above them. With one linked,
- * the read app's 503 says this Warden lost its settings, and its how-to doesn't open by itself (#1538).
+ * the read app's 503 says this Warden lost its settings, and its how-to doesn't open by itself (#1538). While the
+ * installations' read is refused, the 503 claims neither, and the how-to stays closed (#1577).
  */
 function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
@@ -583,7 +588,13 @@ function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
         {...props}
         words={linked.length > 0 ? READ_WORDS_LINKED : READ_WORDS}
         HowTo={ReadAppHowTo}
-        hasLinked={result === "loading" ? "loading" : linked.length > 0}
+        hasLinked={
+          result === "loading"
+            ? "loading"
+            : result.kind === "installations"
+              ? linked.length > 0
+              : "unknown"
+        }
       />
       {linked.length === 0 && (
         <ReadNotReady call={installations} loading="Loading the Team's GitHub link…" />
