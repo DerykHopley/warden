@@ -6,6 +6,7 @@ import type { AgentSessionActivity, CatalogueId, OverviewBody } from "@warden/co
 import { describe, expect, it } from "vitest";
 import {
   auditAnswerLine,
+  addressWithControl,
   controlInAddress,
   controlsByCatalogue,
   focusedControl,
@@ -332,6 +333,37 @@ describe("searchWithControl", () => {
       "?control=1.3.3&catalogue=vda-isa-2027.1",
     );
     expect(searchWithControl("?tab=a%20b", null)).toBe("?tab=a%20b");
+  });
+});
+
+describe("addressWithControl", () => {
+  const focus = { catalogue: "vda-isa-2027.1", ref: "1.3.3" };
+  const at = (search: string, hash: string) => ({ pathname: "/overview", search, hash });
+
+  // #1550: the address names the Control alone, so a reload or a shared copy opens on it, not on the anchor.
+  it("writes the Control into the params and drops the anchor", () => {
+    expect(addressWithControl(at("?tab=x", "#journey"), focus)).toBe(
+      "/overview?tab=x&catalogue=vda-isa-2027.1&control=1.3.3",
+    );
+  });
+
+  it("drops the anchor of an address whose params already name the Control (an old link with both)", () => {
+    expect(
+      addressWithControl(at("?catalogue=vda-isa-2027.1&control=1.3.3", "#journey"), focus),
+    ).toBe("/overview?catalogue=vda-isa-2027.1&control=1.3.3");
+  });
+
+  // #1571: with no Control to open, the anchor is all the link has left.
+  it("with no Control, drops only the Catalogue and ref and keeps the anchor", () => {
+    expect(
+      addressWithControl(at("?tab=x&catalogue=vda-isa-2027.1&control=9.9.9", "#audit"), null),
+    ).toBe("/overview?tab=x#audit");
+    expect(addressWithControl(at("?control=1.3.3", "#journey"), null)).toBe("/overview#journey");
+  });
+
+  it("is null when the address already says so", () => {
+    expect(addressWithControl(at("?tab=x", "#journey"), null)).toBeNull();
+    expect(addressWithControl(at("?catalogue=vda-isa-2027.1&control=1.3.3", ""), focus)).toBeNull();
   });
 });
 
