@@ -9,6 +9,7 @@
 import { startsScans, type Role } from "@warden/contracts";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { moduleWithTag } from "./finding-words.ts";
 import {
   stepsBeside,
   type FirstDayPath as Path,
@@ -200,12 +201,13 @@ const NEXT_ADMIN: NextItem[] = [
     line: "Check each tool call your agents make on your Team's laptops, before it runs.",
   },
   {
-    title: "Patch: add a Product",
+    // Each module's name with its tag (#1527).
+    title: `${moduleWithTag("patch")}: add a Product`,
     href: "/products",
     line: "Know when software you ship has a known vulnerability.",
   },
   {
-    title: "Vouch: turn on a Catalogue",
+    title: `${moduleWithTag("vouch")}: turn on a Catalogue`,
     href: `/setup#${CATALOGUES_ANCHOR}`,
     line: "See how ready you are for an audit, like TISAX or ISO 27001.",
   },

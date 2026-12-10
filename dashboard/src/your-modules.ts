@@ -10,6 +10,7 @@ import {
   type OverviewBody,
 } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
+import { moduleWithTag } from "./finding-words.ts";
 import { GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
 import { HOOK_ANCHOR } from "./hook.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
@@ -188,6 +189,8 @@ const GIVES: Record<Module, string> = {
 export type ModuleCard = {
   module: Module;
   name: string;
+  /** Its h3: the name and the module's tag (#1527). */
+  heading: string;
   gives: string;
   steps: Step[];
   done: number;
@@ -207,6 +210,7 @@ export function yourModules(start: TeamStart, ownLaptop: OwnLaptop): ModuleCard[
       {
         module,
         name,
+        heading: moduleWithTag(module),
         gives: GIVES[module],
         steps,
         done,

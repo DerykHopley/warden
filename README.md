@@ -2,14 +2,14 @@
 
 Warden is a security and compliance suite for teams that build software with AI coding agents. Its goal: keep that
 software safe, and prove it at an audit. Agents read secrets, run commands and add Dependencies faster than anyone can
-review them. Guard scans a Team's Repos for risky agent configuration and leaked secrets, and its Judge reads Agent
+review them. **Guard · AI agent and repo checks** scans a Team's Repos for risky agent configuration and leaked secrets, and its Judge reads Agent
 sessions for risky behaviour. The Judge is a language model: by default Warden reaches it through OpenRouter, routed
 only to providers that keep no data (zero data retention), or a Team points it at a model it runs itself. Its eval
-([report](docs/eval/report.md)) measures, on 36 labelled sessions, whether it flags the right Rules. Patch matches
+([report](docs/eval/report.md)) measures, on 36 labelled sessions, whether it flags the right Rules. **Patch · vulnerable Dependencies (CVEs)** matches
 each Product's Dependencies against known vulnerabilities. A Scan raises Findings, one per problem on one Asset; for
 risky agent configuration, Warden can open a Fix PR that a person merges. Each Finding names the Rule that raised it,
 and [What Warden checks](docs/rules.md) lists every Rule, with an example and whether a Fix PR can fix it.
-Vouch turns Findings into a Verdict for each
+**Vouch · audit readiness** turns Findings into a Verdict for each
 Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before the audit. Ask Warden, a chat panel
 beside every page, answers a person's questions about a Finding with a LangGraph agent that reads Warden's own records
 through tools; its eval ([report](docs/eval/chat-report.md)) checks one call against the agent on labelled questions.

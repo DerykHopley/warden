@@ -23,7 +23,7 @@ function Card({ card }: { card: ModuleCard }) {
   const id = useId();
   return (
     <section className="card module-card" aria-labelledby={`${id}-heading`}>
-      <h3 id={`${id}-heading`}>{card.name}</h3>
+      <h3 id={`${id}-heading`}>{card.heading}</h3>
       <p className="module-gives muted">{card.gives}</p>
       <p className={`module-state${card.setUp ? " is-set-up" : ""}`}>
         {card.setUp ? "Set up" : `${card.done} of ${card.steps.length} done`}
