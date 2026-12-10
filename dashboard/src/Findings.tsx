@@ -52,7 +52,8 @@ import {
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { findingsViewWords } from "./panel.ts";
 import { useClerkUsers } from "./person-name.ts";
-import { askProducts, type ProductsResult } from "./products.ts";
+import { setFirstDayFact } from "./me.ts";
+import { askProducts, writeInTeam, type ProductsResult } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
@@ -88,7 +89,49 @@ const MODULE_CHOICES: Choice<FindingsView["module"]>[] = [
   ...Module.options.map((value) => ({ value, label: MODULE_WORDS[value] })),
 ];
 
-export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps) {
+/**
+ * Tells the server the person saw the Team's Findings (#1533), so a Member's and a Lead's first-day step 1 is done by
+ * opening this page, not by the Team's Scan: while their first day shows, once the Team has had a Scan and they haven't
+ * yet, once the Findings read has answered with the list (`listed`: a failed or refused read showed them nothing), once
+ * per page load and Team. A failed send changes nothing; the next page load sends again. After a saved one, the shell
+ * reads the start again, so the path moves on.
+ */
+function useFindingsSeen({
+  getToken,
+  me,
+  refreshStart,
+  firstDayStart,
+  readsFirstDayStart,
+  listed,
+}: Pick<PageProps, "getToken" | "me" | "refreshStart" | "firstDayStart" | "readsFirstDayStart"> & {
+  listed: boolean;
+}) {
+  const sentFor = useRef<string | null | undefined>(undefined);
+  const sends =
+    listed &&
+    readsFirstDayStart !== false &&
+    firstDayStart?.scanRun === true &&
+    !firstDayStart.findingsSeen;
+  useEffect(() => {
+    if (!sends || sentFor.current === me.team) return;
+    sentFor.current = me.team;
+    void writeInTeam(getToken, me.team, (confirmed) =>
+      setFirstDayFact(confirmed, "findingsSeen"),
+    ).then((result) => {
+      if (result.kind === "saved") refreshStart?.();
+    });
+  }, [sends, getToken, me.team, refreshStart]);
+}
+
+export function FindingsPage({
+  getToken,
+  me,
+  onSessionEnded,
+  panel,
+  refreshStart,
+  firstDayStart,
+  readsFirstDayStart,
+}: PageProps) {
   // An answer about a Team the person just switched away from is asked again, then counts as not answering.
   const listFindings = useCallback(
     (signal: AbortSignal) =>
@@ -103,6 +146,14 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
   const findings =
     list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
+  useFindingsSeen({
+    getToken,
+    me,
+    refreshStart,
+    firstDayStart,
+    readsFirstDayStart,
+    listed: findings !== null,
+  });
   // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
   // lands above Start here and the table once they're on screen, moving them under a click or a Tab. It's optional: the
   // page waits for it at most READ_WAIT_MS after the list answers, then shows without it (#1293). An answer after that

@@ -861,8 +861,8 @@ describe("the header while an Admin's first day shows (#945)", () => {
 
   // A Member's first day is the path too (#1378): the shell reads its start, and Me's path opens on that answer.
   it("reads a Member's first day's start once on Me: Me's path opens on it at step 2, and the header shows every page", async () => {
-    // A second read would answer nothing started: the path would then open at step 1.
-    const answers = [started(SCANNED), started()];
+    // A second read would answer nothing started: the header would then lose every page but Findings and Me.
+    const answers = [started({ ...SCANNED, findingsSeen: true }), started()];
     openWithFirstDay("member", "/me", { firstDayStart: () => (answers.shift() ?? started())() });
     render(<App />);
 
@@ -872,12 +872,13 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
-  it("opens a Member's path at step 1 when the first day's start read is refused (500), the header showing every page", async () => {
+  // Refused reads as nothing started, so step 1 waits on the Team's first Scan and the path opens at step 2 (#1533).
+  it("opens a Member's path at step 2 when the first day's start read is refused (500), the header showing every page", async () => {
     openWithFirstDay("member", "/me", { firstDayStart: () => json(500, { error: "boom" }) });
     render(<App />);
 
     expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
-    expect(currentStep()).toBe("See your Team's Findings");
+    expect(currentStep()).toBe("Link your laptop (optional)");
     expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
@@ -888,7 +889,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     let meAnswers = 0;
     openWithFirstDay("member", "/me", {
       me: () => me("org_a", "member", false, meAnswers++ > 0),
-      firstDayStart: started(SCANNED),
+      firstDayStart: started({ ...SCANNED, findingsSeen: true }),
     });
     render(<App />);
 
@@ -973,7 +974,8 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(callsTo("/api/me/first-day/start")).toHaveLength(2);
   });
 
-  // A Lead starts Scans on Setup too (#1379): the Scan's end moves their path on to done, so every page shows.
+  // A Lead starts Scans on Setup too (#1379): the Scan's end shows every page, though their path's step 1 waits on them
+  // opening the Findings (#1533).
   it("reads a Lead's start again when the Scan on Setup ends, showing every page without a reload (refreshStart)", async () => {
     openSetupWithScanEnding("lead", { scanRun: false }, { scanRun: true });
 

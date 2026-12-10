@@ -34,8 +34,8 @@ const HAS_PROFILE_409 = {
 /**
  * Renders MePage as a Member, in the Team `at.team` names (org_a to start), with the first day shown, no link and no
  * sessions unless `routes` says otherwise; the function it returns moves the page to another Team. The first-day start
- * is given as the shell gives it: for an Admin, nothing started (#1358); for a Member, a Team that has run a Scan, so
- * their path opens at step 2, where the Connect step is (#1378).
+ * is given as the shell gives it: for an Admin, nothing started (#1358); for a Member, a Team that has run a Scan whose
+ * Findings they opened (#1533), so their path opens at step 2, where the Connect step is (#1378).
  */
 function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member") {
   serve({
@@ -52,7 +52,9 @@ function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member")
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
     firstDayStart:
-      role === "admin" ? HEADER_NOTHING_STARTED : { ...HEADER_NOTHING_STARTED, scanRun: true },
+      role === "admin"
+        ? HEADER_NOTHING_STARTED
+        : { ...HEADER_NOTHING_STARTED, scanRun: true, findingsSeen: true },
   };
   const { rerender } = render(<MePage {...props} />);
   return (team: string) => {

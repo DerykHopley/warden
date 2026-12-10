@@ -164,6 +164,24 @@ describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7
   ])("refuses a change with %s", (_name, body) => {
     expectRefused(FirstDayChangeBody, body, "dismissed");
   });
+
+  // #1533: the person's own two facts are only ever set, so each takes true alone.
+  it.each([
+    ["findingsSeen", { findingsSeen: true }],
+    ["inviteSkipped", { inviteSkipped: true }],
+    ["dismissed with findingsSeen", { dismissed: true, findingsSeen: true }],
+  ])("accepts %s", (_name, body) => {
+    expect(FirstDayChangeBody.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["findingsSeen", false],
+    ["findingsSeen", "yes"],
+    ["inviteSkipped", false],
+    ["inviteSkipped", 1],
+  ])("refuses %s as %j", (field, value) => {
+    expectRefused(FirstDayChangeBody, { [field]: value }, field);
+  });
 });
 
 describe("CreateTeamBody (spec #845)", () => {

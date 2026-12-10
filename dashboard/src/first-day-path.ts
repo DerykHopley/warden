@@ -23,13 +23,23 @@ export type PathStep = {
   href: string;
   done: boolean;
   optional: boolean;
+  /**
+   * Not done, and nothing the person can do yet (#1533): a Member's and a Lead's step 1 before the Team's first Scan.
+   * It stays current, but Me doesn't open at it while another step is left.
+   */
+  waiting: boolean;
+  /** Done by skipping it, not by doing it (#1533): an Admin's step 4 after "It's just me for now", no one invited. */
+  skipped: boolean;
 };
 
 export type FirstDayPath = {
   steps: PathStep[];
   /** The first required step not done, or null once every required step is. */
   current: PathStep | null;
-  /** The step Me shows first: current, else the first optional step not done, else null. */
+  /**
+   * The step Me shows first: current, else the first optional step not done, else null. A waiting current step gives
+   * way to the next required step not done, then the first optional one, and is shown only when it's all that's left.
+   */
   opensAt: PathStep | null;
   /** Every required step is done; an optional step never holds it. */
   done: boolean;
@@ -38,7 +48,8 @@ export type FirstDayPath = {
 const FINDINGS = "/findings";
 const SETUP = "/setup";
 
-type StepFacts = Omit<PathStep, "number">;
+type StepFacts = Omit<PathStep, "number" | "waiting" | "skipped"> &
+  Partial<Pick<PathStep, "waiting" | "skipped">>;
 
 /** Connect GitHub, choose Repos, run the first Scan (then see its Findings), invite the Team. */
 const adminSteps = (start: FirstDayStartBody): StepFacts[] => [
@@ -80,20 +91,25 @@ const adminSteps = (start: FirstDayStartBody): StepFacts[] => [
     title: "Invite your Team",
     page: "/people",
     href: "/people",
-    done: start.invited,
+    done: start.invited || start.inviteSkipped,
     optional: false,
+    skipped: start.inviteSkipped && !start.invited,
   },
 ];
 
-/** A Member's and a Lead's: see the Team's Findings once a Scan ran, and link a laptop if they like. */
+/**
+ * A Member's and a Lead's: open the Team's Findings once a Scan ran (their own fact, #1533: the Team's Scan alone
+ * doesn't do it), and link a laptop if they like.
+ */
 const memberSteps = (start: FirstDayStartBody, laptopLinked: boolean): StepFacts[] => [
   {
     id: "see-findings",
     title: "See your Team's Findings",
     page: FINDINGS,
     href: FINDINGS,
-    done: start.scanRun,
+    done: start.findingsSeen,
     optional: false,
+    waiting: !start.findingsSeen && !start.scanRun,
   },
   {
     id: "link-laptop",
@@ -117,9 +133,17 @@ export function firstDayPath(
   laptopLinked = false,
 ): FirstDayPath {
   const facts = role === "admin" ? adminSteps(start) : memberSteps(start, laptopLinked);
-  const steps = facts.map((step, index): PathStep => ({ ...step, number: index + 1 }));
+  const steps = facts.map((step, index): PathStep => ({
+    waiting: false,
+    skipped: false,
+    ...step,
+    number: index + 1,
+  }));
   const current = steps.find((step) => !step.optional && !step.done) ?? null;
-  const opensAt = current ?? steps.find((step) => step.optional && !step.done) ?? null;
+  const opensAt =
+    steps.find((step) => !step.optional && !step.done && !step.waiting) ??
+    steps.find((step) => step.optional && !step.done) ??
+    current;
   return { steps, current, opensAt, done: current === null };
 }
 
@@ -156,6 +180,26 @@ export function adminHeaderShows(page: string, start: FirstDayStartBody | null):
   if (start !== null && established(start)) return true;
   if (page === FINDINGS && start?.hasFinding === true) return true;
   return pageReached(page, start === null ? null : firstDayPath("admin", start), true);
+}
+
+/**
+ * Whether the header shows `page` while the person's first day shows, over the start read (null until it answers):
+ * an Admin's by `adminHeaderShows`; a Member's and a Lead's, Findings and Me until the Team's first Scan, then every
+ * page (#1379), as #1376's established rule would never trim a Team that always has a second person. Their path's step
+ * 1 waits on them opening the Findings (#1533), but the header still trims on the Team's Scan alone, so no one loses a
+ * page they had (#1533 review). With no Role yet, Me only.
+ */
+export function firstDayHeaderShows(
+  page: string,
+  role: Role | null,
+  start: FirstDayStartBody | null,
+): boolean {
+  if (role === null) return page === ME_PAGE;
+  if (role === "member" || role === "lead") {
+    if (page === ME_PAGE) return true;
+    return start !== null && (start.scanRun || page === FINDINGS);
+  }
+  return adminHeaderShows(page, start);
 }
 
 /** The steps before and after `id`, or null at either end. Looking at a step changes nothing on the path. */

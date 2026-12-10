@@ -909,14 +909,14 @@ const firstDays = (team: string) =>
       .execute(),
   );
 
-describe("Members.setFirstDayDismissed for someone with no team_members row (#615)", () => {
+describe("Members.changeFirstDay for someone with no team_members row (#615)", () => {
   it("answers not_in_team and stores nothing: the leave step dropped them before the write", async () => {
     const team = await teamJoinedAt([["user_admin", "admin", 0]]);
     const { members } = leaveCheck(new Set(["user_admin"]));
 
-    expect(
-      await members.setFirstDayDismissed({ team, userId: "user_dropped", dismissed: true }),
-    ).toEqual({ kind: "not_in_team" });
+    expect(await members.changeFirstDay({ team, userId: "user_dropped", dismissed: true })).toEqual(
+      { kind: "not_in_team" },
+    );
     expect(await firstDays(team)).toEqual([]);
   });
 });
@@ -931,7 +931,7 @@ describe("Members.firstDay for someone with no team_members row (#615)", () => {
   });
 });
 
-describe("Members.setFirstDayDismissed: when the section was hidden (#615)", () => {
+describe("Members.changeFirstDay: when the section was hidden (#615)", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -939,16 +939,16 @@ describe("Members.setFirstDayDismissed: when the section was hidden (#615)", () 
   it("keeps the first hiding's time when it's hidden again, and clears it when it's brought back", async () => {
     const team = await teamJoinedAt([["user_admin", "admin", 0]]);
     const { members } = leaveCheck(new Set(["user_admin"]));
-    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
+    await members.changeFirstDay({ team, userId: "user_admin", dismissed: true });
     const firstHidden = new Date(Date.UTC(2026, 10, 2, 9, 0));
     await withTeam(team, (tx) =>
       tx.updateTable("first_days").set({ dismissed_at: firstHidden }).execute(),
     );
 
-    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
+    await members.changeFirstDay({ team, userId: "user_admin", dismissed: true });
     expect((await firstDays(team))[0]!.dismissed_at).toEqual(firstHidden);
 
-    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: false });
+    await members.changeFirstDay({ team, userId: "user_admin", dismissed: false });
     expect((await firstDays(team))[0]!.dismissed_at).toBeNull();
   });
 
@@ -962,9 +962,9 @@ describe("Members.setFirstDayDismissed: when the section was hidden (#615)", () 
     vi.setSystemTime(new Date(Date.UTC(2001, 0, 1)));
 
     // One with a first-day row already (the update), one without (the insert).
-    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: false });
-    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
-    await members.setFirstDayDismissed({ team, userId: "user_ada", dismissed: true });
+    await members.changeFirstDay({ team, userId: "user_admin", dismissed: false });
+    await members.changeFirstDay({ team, userId: "user_admin", dismissed: true });
+    await members.changeFirstDay({ team, userId: "user_ada", dismissed: true });
 
     vi.useRealTimers();
     for (const row of await firstDays(team)) {
@@ -981,9 +981,10 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     ]);
     const inClerk = new Set(["user_admin", "user_gone"]);
     const { members, list } = leaveCheck(inClerk);
-    expect(
-      await members.setFirstDayDismissed({ team, userId: "user_gone", dismissed: true }),
-    ).toEqual({ kind: "set", dismissed: true });
+    expect(await members.changeFirstDay({ team, userId: "user_gone", dismissed: true })).toEqual({
+      kind: "set",
+      dismissed: true,
+    });
 
     inClerk.delete("user_gone");
     expect(ids(await list(team, "user_admin"))).toEqual(["user_admin"]);

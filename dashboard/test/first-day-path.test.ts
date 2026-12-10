@@ -1,12 +1,13 @@
 // Every Role's first day as one path (spec #1275, slice 5b, #1337): its numbered steps, each step's done-check read
 // from the start read, the current step, the step Me opens at, and the header pages the path has reached. How Me shows
-// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's; which pages an Admin's header
-// shows over the start read is here too (adminHeaderShows).
+// the path and how the header follows it are Me.test.tsx's and AppShell.test.tsx's; which pages the header shows over
+// the start read is here too (adminHeaderShows, firstDayHeaderShows).
 import type { FirstDayStartBody, Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import {
   adminHeaderShows,
   firstDayPath,
+  firstDayHeaderShows,
   pageReached,
   stepsBeside,
   type FirstDayPath,
@@ -21,6 +22,8 @@ const NOTHING: FirstDayStartBody = {
   githubConnected: false,
   reposChosen: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 const start = (facts: Partial<FirstDayStartBody> = {}): FirstDayStartBody => ({
   ...NOTHING,
@@ -44,6 +47,8 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
       href: "/findings",
       done: false,
       optional: false,
+      waiting: true,
+      skipped: false,
     },
     {
       id: "link-laptop",
@@ -53,8 +58,11 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
       href: "/me#connect-laptop",
       done: false,
       optional: true,
+      waiting: false,
+      skipped: false,
     },
   ];
+  const adminStep = { waiting: false, skipped: false };
 
   it.each<[Role, object[]]>([
     [
@@ -68,6 +76,7 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
           href: `/setup#${GITHUB_ANCHOR}`,
           done: false,
           optional: false,
+          ...adminStep,
         },
         {
           id: "choose-repos",
@@ -77,6 +86,7 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
           href: "/setup#setup-repos",
           done: false,
           optional: false,
+          ...adminStep,
         },
         {
           id: "first-scan",
@@ -86,6 +96,7 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
           href: "/setup#setup-repos",
           done: false,
           optional: false,
+          ...adminStep,
         },
         {
           id: "invite",
@@ -95,6 +106,7 @@ describe("firstDayPath's steps for a Team that has started nothing", () => {
           href: "/people",
           done: false,
           optional: false,
+          ...adminStep,
         },
       ],
     ],
@@ -203,50 +215,31 @@ describe("firstDayPath's state over the Team's start", () => {
       null,
       true,
     ],
-    ["a Member before a Scan", "member", {}, false, [], "see-findings", "see-findings", false],
-    ["a Lead before a Scan", "lead", {}, false, [], "see-findings", "see-findings", false],
-    // The optional step never holds `done`, but Me still opens at it.
+    // #1533: an Admin who skipped inviting is done with step 4, as one who invited is.
     [
-      "a Member after a Scan",
-      "member",
-      { scanRun: true },
+      "an Admin who skipped inviting after a Scan",
+      "admin",
+      { githubConnected: true, reposChosen: true, scanRun: true, inviteSkipped: true },
       false,
-      ["see-findings"],
+      ["connect-github", "choose-repos", "first-scan", "invite"],
       null,
-      "link-laptop",
+      null,
       true,
     ],
     [
-      "a Lead after a Scan",
-      "lead",
-      { scanRun: true },
+      "an Admin who skipped inviting before a Scan",
+      "admin",
+      { githubConnected: true, reposChosen: true, inviteSkipped: true },
       false,
-      ["see-findings"],
-      null,
-      "link-laptop",
-      true,
+      ["connect-github", "choose-repos", "invite"],
+      "first-scan",
+      "first-scan",
+      false,
     ],
-    [
-      "a Member after a Scan, laptop linked",
-      "member",
-      { scanRun: true },
-      true,
-      ["see-findings", "link-laptop"],
-      null,
-      null,
-      true,
-    ],
-    [
-      "a Lead after a Scan, laptop linked",
-      "lead",
-      { scanRun: true },
-      true,
-      ["see-findings", "link-laptop"],
-      null,
-      null,
-      true,
-    ],
-    // The optional step done first: the required one still holds the path.
+    // #1533: before the Team's first Scan, step 1 waits: still current, but Me opens at step 2.
+    ["a Member before a Scan", "member", {}, false, [], "see-findings", "link-laptop", false],
+    ["a Lead before a Scan", "lead", {}, false, [], "see-findings", "link-laptop", false],
+    // The optional step done first: the waiting step still holds the path, and is the one left to open at.
     [
       "a Member before a Scan, laptop linked",
       "member",
@@ -256,6 +249,78 @@ describe("firstDayPath's state over the Team's start", () => {
       "see-findings",
       "see-findings",
       false,
+    ],
+    // #1533: a Scan the person hasn't seen yet isn't step 1 done; the path opens there.
+    [
+      "a Member after a Scan, Findings not opened",
+      "member",
+      { scanRun: true },
+      false,
+      [],
+      "see-findings",
+      "see-findings",
+      false,
+    ],
+    [
+      "a Lead after a Scan, Findings not opened",
+      "lead",
+      { scanRun: true },
+      false,
+      [],
+      "see-findings",
+      "see-findings",
+      false,
+    ],
+    [
+      "a Lead after a Scan, Findings not opened, laptop linked",
+      "lead",
+      { scanRun: true },
+      true,
+      ["link-laptop"],
+      "see-findings",
+      "see-findings",
+      false,
+    ],
+    // The optional step never holds `done`, but Me still opens at it.
+    [
+      "a Member who opened Findings",
+      "member",
+      { scanRun: true, findingsSeen: true },
+      false,
+      ["see-findings"],
+      null,
+      "link-laptop",
+      true,
+    ],
+    [
+      "a Lead who opened Findings",
+      "lead",
+      { scanRun: true, findingsSeen: true },
+      false,
+      ["see-findings"],
+      null,
+      "link-laptop",
+      true,
+    ],
+    [
+      "a Member who opened Findings, laptop linked",
+      "member",
+      { scanRun: true, findingsSeen: true },
+      true,
+      ["see-findings", "link-laptop"],
+      null,
+      null,
+      true,
+    ],
+    [
+      "a Lead who opened Findings, laptop linked",
+      "lead",
+      { scanRun: true, findingsSeen: true },
+      true,
+      ["see-findings", "link-laptop"],
+      null,
+      null,
+      true,
     ],
   ])("%s", (_who, role, facts, laptopLinked, doneIds, current, opensAt, done) => {
     const path = firstDayPath(role, start(facts), laptopLinked);
@@ -270,10 +335,42 @@ describe("firstDayPath's state over the Team's start", () => {
   });
 
   it("takes laptopLinked as false when Me doesn't pass it", () => {
-    const path = firstDayPath("member", start({ scanRun: true }));
+    const path = firstDayPath("member", start({ scanRun: true, findingsSeen: true }));
 
     expect(path.steps.find(({ id }) => id === "link-laptop")?.done).toBe(false);
     expect(path.opensAt?.id).toBe("link-laptop");
+  });
+});
+
+// #1533: which step waits on the Admin's first Scan, and which was skipped rather than done.
+describe("waiting and skipped steps", () => {
+  const step = (role: Role, facts: Partial<FirstDayStartBody>, id: PathStepId) =>
+    firstDayPath(role, start(facts)).steps.find((s) => s.id === id);
+
+  it.each<[string, Role, Partial<FirstDayStartBody>, boolean]>([
+    ["a Member before a Scan", "member", {}, true],
+    ["a Lead before a Scan", "lead", {}, true],
+    ["a Lead after a Scan", "lead", { scanRun: true }, false],
+    ["a Lead who opened Findings", "lead", { scanRun: true, findingsSeen: true }, false],
+  ])("step 1 waits for %s: %s", (_who, role, facts, waiting) => {
+    expect(step(role, facts, "see-findings")?.waiting).toBe(waiting);
+  });
+
+  it("never marks an Admin's step waiting, nor a Member's optional one", () => {
+    const steps = [
+      ...firstDayPath("admin", NOTHING).steps,
+      ...firstDayPath("member", NOTHING).steps.slice(1),
+    ];
+    expect(steps.map(({ waiting }) => waiting)).toEqual([false, false, false, false, false]);
+  });
+
+  it.each<[string, Partial<FirstDayStartBody>, boolean, boolean]>([
+    ["skipped, no one invited", { inviteSkipped: true }, true, true],
+    ["skipped, then someone joined", { inviteSkipped: true, invited: true }, true, false],
+    ["invited, never skipped", { invited: true }, true, false],
+    ["neither", {}, false, false],
+  ])("the Admin's step 4, %s", (_what, facts, done, skipped) => {
+    expect(step("admin", facts, "invite")).toMatchObject({ done, skipped });
   });
 });
 
@@ -323,9 +420,26 @@ describe("pageReached", () => {
     ["a Member before a Scan", firstDayPath("member", NOTHING), true, ["/findings", "/me"]],
     ["a Lead before a Scan", firstDayPath("lead", NOTHING), true, ["/findings", "/me"]],
     ["an Admin whose path is done", firstDayPath("admin", ADMIN_DONE), true, EVERY_PAGE],
+    // #1533: a Lead whose Team has a Scan but who hasn't opened Findings is still at step 1. Their header doesn't follow
+    // it: it shows every page once the Team has a Scan (firstDayHeaderShows, below).
+    [
+      "a Lead after a Scan, Findings not opened",
+      firstDayPath("lead", start({ scanRun: true })),
+      true,
+      ["/findings", "/me"],
+    ],
     [
       "a Member whose path is done",
-      firstDayPath("member", start({ scanRun: true })),
+      firstDayPath("member", start({ scanRun: true, findingsSeen: true })),
+      true,
+      EVERY_PAGE,
+    ],
+    [
+      "an Admin who skipped inviting",
+      firstDayPath(
+        "admin",
+        start({ githubConnected: true, reposChosen: true, scanRun: true, inviteSkipped: true }),
+      ),
       true,
       EVERY_PAGE,
     ],
@@ -370,6 +484,29 @@ describe("adminHeaderShows", () => {
     ],
   ])("%s", (_who, read, shown) => {
     expect(PAGES.filter((page) => adminHeaderShows(page, read))).toEqual(shown);
+  });
+});
+
+// A Member's and a Lead's header trims on the Team's first Scan, not on their own step 1 (#1533 review): opening the
+// Findings moves their path on, but never adds a header page, so no one loses one they had before #1533.
+describe("firstDayHeaderShows for a Member and a Lead", () => {
+  const PAGES = ["/findings", "/overview", "/products", "/people", "/setup", "/me"];
+
+  it.each<[string, Role | null, FirstDayStartBody | null, string[]]>([
+    ["no Role yet", null, start({ scanRun: true }), ["/me"]],
+    ["the start isn't read yet", "member", null, ["/me"]],
+    ["a Member before a Scan", "member", NOTHING, ["/findings", "/me"]],
+    ["a Lead before a Scan", "lead", NOTHING, ["/findings", "/me"]],
+    ["a Lead whose Team has a Scan, Findings not opened", "lead", start({ scanRun: true }), PAGES],
+    [
+      "a Member whose Team has a Scan, Findings not opened",
+      "member",
+      start({ scanRun: true }),
+      PAGES,
+    ],
+    ["a Lead who opened the Findings", "lead", start({ scanRun: true, findingsSeen: true }), PAGES],
+  ])("%s", (_who, role, read, shown) => {
+    expect(PAGES.filter((page) => firstDayHeaderShows(page, role, read))).toEqual(shown);
   });
 });
 

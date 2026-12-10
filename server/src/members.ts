@@ -8,6 +8,7 @@
 import { sql, type Transaction } from "kysely";
 import { Role, type InvitationBody } from "@warden/contracts";
 import { isPgError } from "./database.ts";
+import { isRepoScan } from "./findings/repo-scan.ts";
 import type { Logger } from "./log.ts";
 import type { Database, RoleChange } from "./schema.ts";
 import type { WithTeam } from "./with-team.ts";
@@ -450,10 +451,13 @@ export type Members = {
    */
   firstDay(team: string, userId: string): Promise<FirstDay>;
   /**
-   * Hides or shows the person's first-day section. Someone with no first-day row gets one, on no first visit. A first
-   * day is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
+   * Hides or shows the person's first-day section, and sets either of their own two facts (#1533): that they've opened
+   * the Findings page, and that this Admin skipped inviting. Each fact keeps its first time on a repeat. `findingsSeen`
+   * is set only once the Team has had a Repo Scan, checked in the same write; the caller checks the person is an Admin.
+   * Someone with no first-day row gets one, on no first visit; a change with nothing to set writes nothing. A first day
+   * is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
    */
-  setFirstDayDismissed(change: FirstDayChange): Promise<FirstDayChanged>;
+  changeFirstDay(change: FirstDayChange): Promise<FirstDayChanged>;
 };
 
 export type FirstDay =
@@ -462,11 +466,20 @@ export type FirstDay =
   /** The person has no `team_members` row (the leave step dropped them); nothing read or written. */
   | { kind: "not_in_team" };
 
-/** A person (`userId`) hiding (`dismissed: true`) or showing their first-day section in `team`. */
-export type FirstDayChange = { team: string; userId: string; dismissed: boolean };
+/**
+ * A person (`userId`) hiding (`dismissed: true`) or showing their first-day section in `team`, or setting one of their
+ * own facts. A field left out stays as it is.
+ */
+export type FirstDayChange = {
+  team: string;
+  userId: string;
+  dismissed?: boolean;
+  findingsSeen?: true;
+  inviteSkipped?: true;
+};
 
 export type FirstDayChanged =
-  /** Written. */
+  /** Written, or nothing to write; `dismissed` is whether the section is hidden now. */
   | { kind: "set"; dismissed: boolean }
   /** The person has no `team_members` row (the leave step dropped them); nothing written. */
   | { kind: "not_in_team" };
@@ -1361,17 +1374,7 @@ export function createMembers({
 
     firstDay: (team, userId) =>
       withTeam(team, async (tx): Promise<FirstDay> => {
-        // Their `team_members` row, with their first day beside it when they have one.
-        const row = await tx
-          .selectFrom("team_members")
-          .leftJoin("first_days", (on) =>
-            on
-              .onRef("first_days.team_id", "=", "team_members.team_id")
-              .onRef("first_days.user_id", "=", "team_members.user_id"),
-          )
-          .select(["first_days.lands_on_me", "first_days.dismissed_at"])
-          .where("team_members.user_id", "=", userId)
-          .executeTakeFirst();
+        const row = await memberFirstDay(tx, userId);
         if (row === undefined) return { kind: "not_in_team" };
         // Only a row still landing on Me is written, so a second read writes nothing.
         if (row.lands_on_me === true) {
@@ -1384,26 +1387,47 @@ export function createMembers({
         return { kind: "in_team", dismissed: row.dismissed_at != null };
       }),
 
-    setFirstDayDismissed: async ({ team, userId, dismissed }) => {
-      // The database's clock, as `joined_at` and `linked_at` are. Hiding it again keeps the first time.
-      const dismissedAt = dismissed ? sql<Date>`now()` : null;
-      const keptOrNow = dismissed ? sql<Date>`coalesce(first_days.dismissed_at, now())` : null;
+    changeFirstDay: async ({ team, userId, dismissed, findingsSeen, inviteSkipped }) => {
+      // The database's clock, as `joined_at` and `linked_at` are. Setting a time again keeps the first one.
+      const now = sql<Date>`now()`;
+      const kept = (column: "dismissed_at" | "invite_skipped_at") =>
+        sql<Date>`coalesce(${sql.ref(`first_days.${column}`)}, now())`;
+      const set = {
+        ...(dismissed === undefined
+          ? {}
+          : { dismissed_at: dismissed ? kept("dismissed_at") : null }),
+        ...(inviteSkipped ? { invite_skipped_at: kept("invite_skipped_at") } : {}),
+      };
       try {
-        await withTeam(team, (tx) =>
-          tx
-            .insertInto("first_days")
-            .values({
-              team_id: team,
-              user_id: userId,
-              lands_on_me: false,
-              dismissed_at: dismissedAt,
-            })
-            .onConflict((conflict) =>
-              conflict.columns(["team_id", "user_id"]).doUpdateSet({ dismissed_at: keptOrNow }),
-            )
-            .execute(),
-        );
-        return { kind: "set", dismissed };
+        return await withTeam(team, async (tx): Promise<FirstDayChanged> => {
+          if (Object.keys(set).length > 0) {
+            await tx
+              .insertInto("first_days")
+              .values({
+                team_id: team,
+                user_id: userId,
+                lands_on_me: false,
+                dismissed_at: dismissed ? now : null,
+                invite_skipped_at: inviteSkipped ? now : null,
+              })
+              .onConflict((conflict) => conflict.columns(["team_id", "user_id"]).doUpdateSet(set))
+              .execute();
+          }
+          // Only once the Team has had a Repo Scan (`isRepoScan`, the start read's `scanRun`), checked in the write
+          // itself: before one, no row is made or changed.
+          if (findingsSeen) {
+            await sql`
+              insert into first_days (team_id, user_id, lands_on_me, findings_seen_at)
+              select ${team}, ${userId}, false, now()
+              where exists (select 1 from scans s where s.team_id = ${team} and ${isRepoScan("s")})
+              on conflict (team_id, user_id)
+              do update set findings_seen_at = coalesce(first_days.findings_seen_at, now())
+            `.execute(tx);
+          }
+          const row = await memberFirstDay(tx, userId);
+          if (row === undefined) return { kind: "not_in_team" };
+          return { kind: "set", dismissed: row.dismissed_at != null };
+        });
       } catch (error) {
         if (isPgError(error, "23503") && error.constraint === FIRST_DAY_MEMBER_KEY) {
           return { kind: "not_in_team" };
@@ -1665,14 +1689,11 @@ async function roleOf(tx: Transaction<Database>, userId: string): Promise<Role |
 const FIRST_DAY_MEMBER_KEY = "first_days_member";
 
 /**
- * The person's Role, whether they still land on Me (no first-day row: they don't), and whether their first day still
- * shows (no row: it does), when they're in the Team.
+ * The person's `team_members` row in the transaction's Team, with their first day beside it when they have one (its
+ * columns null when they don't), or undefined when they aren't in the Team.
  */
-async function visitOf(
-  tx: Transaction<Database>,
-  userId: string,
-): Promise<{ role: Role; firstVisit: boolean; firstDayShown: boolean } | undefined> {
-  const row = await tx
+function memberFirstDay(tx: Transaction<Database>, userId: string) {
+  return tx
     .selectFrom("team_members")
     .leftJoin("first_days", (on) =>
       on
@@ -1682,6 +1703,17 @@ async function visitOf(
     .select(["team_members.role", "first_days.lands_on_me", "first_days.dismissed_at"])
     .where("team_members.user_id", "=", userId)
     .executeTakeFirst();
+}
+
+/**
+ * The person's Role, whether they still land on Me (no first-day row: they don't), and whether their first day still
+ * shows (no row: it does), when they're in the Team.
+ */
+async function visitOf(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<{ role: Role; firstVisit: boolean; firstDayShown: boolean } | undefined> {
+  const row = await memberFirstDay(tx, userId);
   if (row === undefined) return undefined;
   const { role, lands_on_me, dismissed_at } = row;
   return { role, firstVisit: lands_on_me === true, firstDayShown: dismissed_at == null };

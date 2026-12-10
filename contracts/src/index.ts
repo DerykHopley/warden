@@ -311,8 +311,25 @@ export const FirstDayBody = z.object({
 });
 export type FirstDayBody = z.infer<typeof FirstDayBody>;
 
-/** `PUT /api/me/first-day`'s body: hide the first-day section (true) or bring it back (false). */
-export const FirstDayChangeBody = z.object({ dismissed: z.boolean() });
+/**
+ * `PUT /api/me/first-day`'s body: hide the first-day section (`dismissed` true) or bring it back (false), and the
+ * person's own two first-day facts (#1533), each only ever set, so `true` alone: `findingsSeen` (they opened the
+ * Findings page) and `inviteSkipped` (an Admin chose "It's just me for now"). At least one field; a body with none is
+ * refused as a missing `dismissed`, as it was before the two came.
+ */
+export const FirstDayChangeBody = z
+  .object({
+    dismissed: z.boolean().optional(),
+    findingsSeen: z.literal(true).optional(),
+    inviteSkipped: z.literal(true).optional(),
+  })
+  .refine(
+    (body) =>
+      body.dismissed !== undefined ||
+      body.findingsSeen !== undefined ||
+      body.inviteSkipped !== undefined,
+    { path: ["dismissed"], message: "Send dismissed, findingsSeen or inviteSkipped" },
+  );
 export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
 /**

@@ -46,6 +46,8 @@ const NOTHING_STARTED: FirstDayStartBody = {
   githubConnected: false,
   reposChosen: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 
 let key: CryptoKey;

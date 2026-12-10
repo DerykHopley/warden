@@ -691,7 +691,7 @@ const noMembers: Members = {
   confirmPseudonymClaim: noDatabase,
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
-  setFirstDayDismissed: noDatabase,
+  changeFirstDay: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,

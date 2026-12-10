@@ -83,14 +83,12 @@ const MEMBER_WORDS: Partial<Record<PathStepId, StepWords>> = {
 };
 
 /**
- * A Member's and a Lead's step 1 line while their Team has no Scan (#1388), by who can start one: a Member waits for an
- * Admin or a Lead; a Lead runs it herself with Scan now on Setup, as Findings' line says, once there are Repos to Scan,
+ * A Member's and a Lead's step 1 line while their Team has no Scan (#1388, #1533), by who can start one: a Member waits
+ * for their Admin; a Lead runs it herself with Scan now on Setup, as Findings' line says, once there are Repos to Scan,
  * and before then waits for an Admin to choose them.
  */
 function seeFindingsNotYet(role: Role, reposChosen: boolean): ReactNode {
-  if (!startsScans(role)) {
-    return "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.";
-  }
+  if (!startsScans(role)) return "Waiting on your Admin's first Scan.";
   if (!reposChosen) {
     return "Nothing to see yet: your Team's Findings show once an Admin has chosen its Repos and its first Scan has run.";
   }
@@ -104,7 +102,8 @@ function seeFindingsNotYet(role: Role, reposChosen: boolean): ReactNode {
 
 /**
  * A step's words, by the Role reading them and the Team's Repos (#1388): once a Scan ran, an Admin's step 3 is "See your
- * Findings", and its why line and button say so; a Member's and a Lead's step 1 says what its Findings wait for.
+ * Findings", and its why line and button say so; a Member's and a Lead's step 1, while it waits on the Team's first
+ * Scan, says what its Findings wait for.
  */
 function wordsOf(step: PathStep, role: Role, reposChosen: boolean): StepWords {
   const words = ADMIN_WORDS[step.id] ??
@@ -112,7 +111,9 @@ function wordsOf(step: PathStep, role: Role, reposChosen: boolean): StepWords {
   if (step.id === "first-scan" && step.done) {
     return { ...words, why: SCANNED_WHY, button: step.title };
   }
-  if (step.id === "see-findings") return { ...words, notYet: seeFindingsNotYet(role, reposChosen) };
+  if (step.id === "see-findings" && step.waiting) {
+    return { ...words, notYet: seeFindingsNotYet(role, reposChosen) };
+  }
   return words;
 }
 
@@ -149,6 +150,11 @@ export type StepParts = {
    * it holds: meanwhile it moves only when the person moves it (column, Previous, Next, Back).
    */
   holds?: boolean;
+  /**
+   * A second, secondary button beside the step's own while it isn't Done, that does the step by skipping it (an
+   * Admin's "It's just me for now", #1533). Busy, not disabled, while its press sends.
+   */
+  skip?: { label: string; onPress: () => void; busy?: boolean };
 };
 
 /** Step 1's trust box (story 2): what the GitHub app lets Warden do, what it keeps, and what the Admin chooses. */
@@ -314,8 +320,10 @@ export function FirstDayPath({
     replacesGet = false,
     noButton = false,
     doneWords,
+    skip: skipPart,
   } = parts[shown.id] ?? {};
   const button = noButton ? undefined : words.button;
+  const skip = shown.done ? undefined : skipPart;
 
   // Next, Previous and Back may go as they're pressed, so focus moves to the card's title, which says where it is now.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -331,7 +339,9 @@ export function FirstDayPath({
     setViewing(step);
     setHeld(null);
   };
-  const back = path.current !== null && shown.id !== path.current.id ? path.current : null;
+  // Back goes where the path opens: the current step, or past a waiting one (#1533) to where Me opens instead.
+  const home = path.current?.waiting === true ? path.opensAt : path.current;
+  const back = home !== null && shown.id !== home.id ? home : null;
 
   return (
     <section className="first-day first-day-path" aria-labelledby={`${id}-heading`}>
@@ -359,6 +369,7 @@ export function FirstDayPath({
                   <span>
                     {step.title}
                     {step.optional && <span className="step-optional"> (optional)</span>}
+                    {step.skipped && <span className="step-optional"> · skipped</span>}
                   </span>
                   {step.done && <span className="visually-hidden"> (done)</span>}
                 </button>
@@ -381,7 +392,11 @@ export function FirstDayPath({
           >
             <p className="path-kicker">
               Step {shown.number} of {path.steps.length}
-              {shown.done ? " · done" : shown.optional && " · optional"}
+              {shown.done
+                ? " · done"
+                : shown.waiting
+                  ? " · waiting"
+                  : shown.optional && " · optional"}
             </p>
             {/* Focusable from code only: Next, Previous and Back bring focus here. */}
             <h3 id={`${id}-step`} ref={titleRef} tabIndex={-1}>
@@ -444,12 +459,27 @@ export function FirstDayPath({
                 )
               );
             })}
-            {(button !== undefined || back !== null) && (
+            {(button !== undefined || skip !== undefined || back !== null) && (
               <div className="path-actions">
                 {button !== undefined && (
-                  <a className="path-button primary" href={shown.href}>
+                  // A waiting step's link still opens its page, but isn't the thing to do next (#1533).
+                  <a
+                    className={`path-button ${shown.waiting ? "secondary" : "primary"}`}
+                    href={shown.href}
+                  >
                     {button}
                   </a>
+                )}
+                {skip !== undefined && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-busy={skip.busy || undefined}
+                    aria-disabled={skip.busy || undefined}
+                    onClick={skip.onPress}
+                  >
+                    {skip.label}
+                  </button>
                 )}
                 {back !== null && (
                   <button type="button" className="secondary" onClick={() => show(null, true)}>

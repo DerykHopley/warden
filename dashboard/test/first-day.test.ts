@@ -21,6 +21,8 @@ describe("readHeaderStart", () => {
       githubConnected: true,
       reposChosen: false,
       invited: true,
+      findingsSeen: true,
+      inviteSkipped: false,
     };
     serve({ firstDayStart: () => json(200, start) });
 

@@ -1,15 +1,18 @@
 // The Me page (People spec #561, stories 5 to 8; spec #1275, stories 3 and 4): Mae, Hazel's Member whom the global
-// setup never opens Warden as, makes her first visit here. It opens Me on her first-day path, at step 1 of 2, as Hazel
-// has run no Scan, and her header shows Findings and Me until she hides it (#1379); /me#connect-laptop opens step 2,
+// setup never opens Warden as, makes her first visit here. It opens Me on her first-day path at step 2 of 2, as Hazel
+// has run no Scan and step 1 waits on it (#1533), and her header shows Findings and Me until she hides it (#1379);
+// /me#connect-laptop opens step 2,
 // where she links her laptop user name, and the pseudonym Me shows is the one the hook stores for an event sent with
 // that name; she hides the first day and brings it back, each kept across a reload; her next visit lands on Me while it
 // shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
-// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3); with Fir answered as never scanned, she
-// follows step 1's Scan now to Setup and starts one (story 4, #1388). Then Ada, Acme's Admin, watches a Scan
+// Grete, Fir's Lead, lands on her path at step 1, as Fir has a Scan she hasn't seen, and opening its Findings sets her
+// up (story 3, #1533); with Fir answered as never scanned, she follows step 1's Scan now to Setup and starts one (story
+// 4, #1388). Then Ada, Acme's Admin, watches a Scan
 // on her path's step 3 (story 9). Ada's path done, You're set up says what's next, Your modules under it (story 12).
-// A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). Last, the
+// A new Admin's path shows what Warden reads and keeps under her steps, linked to the README (story 13). A Team
+// creator's Team of one skips step 4 with It's just me for now and is set up (#1533). Last, the
 // sections under a path (Your modules, Your sessions, an Admin's Connect card) sit in the step card's column (#1413),
 // and Your sessions doesn't move when an Admin's Your modules arrives above it (#1399).
 import { randomUUID } from "node:crypto";
@@ -42,7 +45,9 @@ import {
   hazelFindings,
   MAE,
   MAPLE,
+  MARLYN,
   sendHazelSession,
+  signInWithNoTeamOn,
   test,
 } from "./session.ts";
 
@@ -136,6 +141,8 @@ const ADMIN_STEP_4: FirstDayStartBody = {
   githubConnected: true,
   reposChosen: true,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 
 /** The path's start answered in the browser at an Admin's step 4. */
@@ -174,7 +181,7 @@ function askWarden(page: Page) {
     .or(page.getByRole("complementary", { name: "Ask Warden" }));
 }
 
-test("a first visit opens Me at step 1 of the path; step 2's link shows the hook's pseudonym and marks it done; hiding and showing stay across reloads (stories 5 to 7; spec #1275 story 4)", async ({
+test("a first visit before her Team's first Scan opens Me at step 2 of the path, step 1 waiting; step 2's link shows the hook's pseudonym and marks it done; hiding and showing stay across reloads (stories 5 to 7; spec #1275 story 4)", async ({
   page,
   signIn,
   request,
@@ -183,8 +190,8 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
   await signIn(MAE, HAZEL);
   await page.setViewportSize({ width: 390, height: 844 });
 
-  // Spec #1275's story 4: the first visit opens Me on her path, at step 1 of 2, as Hazel has run no Scan. Ask Warden
-  // waits while the path shows; "Where to go next" and "Hide this" are gone.
+  // Spec #1275's story 4: the first visit opens Me on her path. Hazel has run no Scan, so step 1 waits on her Admin and
+  // the path opens at step 2 (#1533). Ask Warden waits while the path shows; "Where to go next" and "Hide this" are gone.
   await page.goto("/");
   await expect(page).toHaveURL(/\/me$/);
   const { firstDay, column, step, card } = firstDayPath(page);
@@ -192,12 +199,20 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
     "See your Team's Findings",
     "Link your laptop (optional)",
   ]);
-  await expect(step("See your Team's Findings")).toHaveAttribute("aria-current", "step");
+  await expect(step("Link your laptop")).toHaveAttribute("aria-current", "step");
+  await expect(card).toHaveAccessibleName("Link your laptop");
+  await expect(card.getByText(/^Step 2 of 2/)).toHaveText("Step 2 of 2 · optional");
+
+  // #1533: step 1 says it waits on her Admin's first Scan, and its link is a secondary button.
+  await step("See your Team's Findings").click();
   await expect(card).toHaveAccessibleName("See your Team's Findings");
-  await expect(card.getByText(/^Step 1 of 2/)).toHaveText("Step 1 of 2");
-  await expect(card.getByText(/^Nothing to see yet:/)).toBeVisible();
+  await expect(card.getByText(/^Step 1 of 2/)).toHaveText("Step 1 of 2 · waiting");
+  await expect(
+    card.getByText("Waiting on your Admin's first Scan.", { exact: true }),
+  ).toBeVisible();
   const findings = card.getByRole("link", { name: "See your Team's Findings" });
   await expect(findings).toHaveAttribute("href", "/findings");
+  await expect(findings).toHaveClass(/\bsecondary\b/);
   await expect(page.getByRole("list", { name: "Where to go next" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Hide this" })).toHaveCount(0);
   await expect(askWarden(page)).toHaveCount(0);
@@ -284,8 +299,8 @@ test("a first visit opens Me at step 1 of the path; step 2's link shows the hook
   expect(stored).toMatch(/^[0-9a-f]{64}$/);
   expect(shown).toBe(stored!.slice(0, 8));
 
-  // Me opened again, at its own address rather than #connect-laptop, opens at step 1, as Hazel still has no Scan; step
-  // 2 is done, still linked, with no field; the user name was never shown back.
+  // Me opened again, at its own address rather than #connect-laptop, opens at step 1, waiting, as it's all that's left
+  // (#1533); step 2 is done, still linked, with no field; the user name was never shown back.
   await page.goto("about:blank");
   await page.goto("/me");
   await expect(step("See your Team's Findings")).toHaveAttribute("aria-current", "step");
@@ -401,9 +416,11 @@ test("story 8: Mae's session, judged with Hazel's own model, reads Not covered o
   expect(await page.content()).not.toContain(MAE_DEVELOPER);
 });
 
-// Spec #1275, story 3: Grete, Fir's Lead, whose first day shows, lands on Me at step 2, as Fir has run a Scan; step 1,
-// done, opens from the column, and its What does this mean? says what a Scan does (its full words are Me.test.tsx's).
-test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens step 1's What does this mean? from the column (spec #1275 story 3)", async ({
+// Spec #1275, story 3, with #1533: Grete, Fir's Lead, whose first day shows, lands on Me at step 1, as Fir has run a
+// Scan whose Findings she hasn't opened; step 1's What does this mean? says what a Scan does (its full words are
+// Me.test.tsx's). She opens the Findings from step 1, which marks it seen; back on Me, step 1 is done and You're set up
+// shows.
+test("a Lead in a Team with a Scan lands on Me at step 1 of her path, opens the Findings from it, and is set up (spec #1275 story 3, #1533)", async ({
   page,
   signIn,
 }) => {
@@ -411,21 +428,19 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
   await page.goto("/");
   await expect(page).toHaveURL(/\/me$/);
   await expect(page.getByRole("banner").locator(".role")).toHaveText("Lead");
-  const { column, step, card } = firstDayPath(page);
-  // Step 1 is done: its "(done)" is read out, not shown.
+  const { column, step, card, setUp } = firstDayPath(page);
   await expect(column.getByRole("button")).toHaveText([
-    "See your Team's Findings (done)",
+    "See your Team's Findings",
     "Link your laptop (optional)",
   ]);
-  await expect(step("Link your laptop")).toHaveAttribute("aria-current", "step");
-  await expect(card).toHaveAccessibleName("Link your laptop");
-  await expect(card.getByText(/^Step 2 of 2/)).toHaveText("Step 2 of 2 · optional");
-  // Fir has a Scan, so her path is done (step 2 is optional) and her header shows every page (#1379).
+  await expect(step("See your Team's Findings")).toHaveAttribute("aria-current", "step");
+  await expect(card).toHaveAccessibleName("See your Team's Findings");
+  await expect(card.getByText(/^Step 1 of 2/)).toHaveText("Step 1 of 2");
+  // Step 1 isn't done until she opens the Findings, so she isn't set up yet. Fir has a Scan, so her header shows every
+  // page all the same (#1379, #1533 review).
+  await expect(setUp).toHaveCount(0);
   await expect(headerLinks(page)).toHaveText(EVERY_PAGE);
 
-  await step("See your Team's Findings").click();
-  await expect(card).toHaveAccessibleName("See your Team's Findings");
-  await expect(card.getByText(/^Step 1 of 2/)).toHaveText("Step 1 of 2 · done");
   const means = card.locator("details.path-means");
   await expect(means).not.toHaveAttribute("open", "");
   await means.locator("summary", { hasText: "What does this mean?" }).click();
@@ -439,6 +454,23 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
     await expectInCardColumn(card, { "Your sessions' h2": sessions.heading }, width);
   }
+
+  // #1533: opening the Findings marks step 1 seen, and her path is done.
+  const seen = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" && new URL(res.url()).pathname === "/api/me/first-day",
+  );
+  await card.getByRole("link", { name: "See your Team's Findings" }).click();
+  await expect(page).toHaveURL(/\/findings$/);
+  expect((await seen).status()).toBe(200);
+  await expect(headerLinks(page)).toHaveText(EVERY_PAGE);
+
+  await page.goto("/me");
+  await expect(column.getByRole("button")).toHaveText([
+    "See your Team's Findings (done)",
+    "Link your laptop (optional)",
+  ]);
+  await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
 });
 
 // Spec #1275, story 4 (#1388): Grete, Fir's Lead, before her Team's first Scan, runs it from her path. Fir has a Scan,
@@ -470,6 +502,8 @@ test("a Lead in a Team with Repos and no Scan follows Scan now from step 1 on Me
         githubConnected: true,
         reposChosen: true,
         invited: false,
+        findingsSeen: false,
+        inviteSkipped: false,
       } satisfies FirstDayStartBody,
     }),
   );
@@ -496,7 +530,10 @@ test("a Lead in a Team with Repos and no Scan follows Scan now from step 1 on Me
   await page.goto("/");
   await expect(page).toHaveURL(/\/me$/);
   await expect(page.getByRole("banner").locator(".role")).toHaveText("Lead");
-  const { card } = firstDayPath(page);
+  // With no Scan, step 1 waits and the path opens at step 2 (#1533): she opens step 1 from the column.
+  const { card, step } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Link your laptop");
+  await step("See your Team's Findings").click();
   await expect(card).toHaveAccessibleName("See your Team's Findings");
   await expect(card.getByText(/^Nothing to see yet/)).toHaveText(
     "Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it: Scan now on Setup.",
@@ -583,6 +620,8 @@ test("an Admin on her path's step 3 watches a Scan of three Repos, then sees its
         githubConnected: true,
         reposChosen: true,
         invited: false,
+        findingsSeen: false,
+        inviteSkipped: false,
       } satisfies FirstDayStartBody,
     }),
   );
@@ -675,6 +714,8 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
         githubConnected: true,
         reposChosen: true,
         invited: true,
+        findingsSeen: false,
+        inviteSkipped: false,
       } satisfies FirstDayStartBody,
     }),
   );
@@ -765,6 +806,8 @@ test("a new Admin sees under her steps what Warden reads and keeps, linked to th
         githubConnected: false,
         reposChosen: false,
         invited: false,
+        findingsSeen: false,
+        inviteSkipped: false,
       } satisfies FirstDayStartBody,
     }),
   );
@@ -805,6 +848,57 @@ test("a new Admin sees under her steps what Warden reads and keeps, linked to th
     }
   }
   await expectRings(page, [link]);
+});
+
+// #1533: Marlyn, on the Team creators list, creates a Team of one and skips its step 4 with It's just me for now. The
+// path's start is the server's own, answered in the browser with GitHub connected, Repos chosen and a Scan run, as the
+// e2e server can't read a Repo; It's just me for now is stored on the server. Ruth's creates are name-your-team.spec's.
+test("a Team creator skips step 4 with It's just me for now, is set up, and once she hides the path lands by her Role (#1533)", async ({
+  page,
+  baseURL,
+}) => {
+  await page.route("**/api/me/first-day/start", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayStartBody;
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+      } satisfies FirstDayStartBody,
+    });
+  });
+  await signInWithNoTeamOn(page, baseURL!, MARLYN);
+  await page.goto("/");
+  const nameForm = page.getByRole("form", { name: "Name your Team" });
+  await nameForm.getByRole("textbox", { name: "Team name" }).fill("Marlyn's Team");
+  await nameForm.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+
+  const { firstDay, step, card, setUp } = firstDayPath(page);
+  await expect(card).toHaveAccessibleName("Invite your Team");
+  await expect(setUp).toHaveCount(0);
+  const skip = card.getByRole("button", { name: "It's just me for now" });
+  await expect(skip).toHaveClass(/\bsecondary\b/);
+  await skip.click();
+
+  await expect(step("Invite your Team")).toHaveAccessibleName(/\(done\)$/);
+  await expect(step("Invite your Team")).toContainText("· skipped");
+  await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
+  await expect(skip).toHaveCount(0);
+
+  // Kept on the server: a reload shows it skipped still.
+  await page.reload();
+  await expect(step("Invite your Team")).toHaveAccessibleName(/\(done\)$/);
+  await expect(setUp.getByRole("heading", { level: 3 })).toHaveText("You're set up");
+
+  await firstDay.getByRole("button", { name: "I know my way around: show every page" }).click();
+  await expect(page.getByRole("button", { name: "Show your first day again" })).toBeVisible();
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/overview$/);
 });
 
 // #1413, the owner's Ready feedback: Ada, Acme's Admin, at step 4 of 4, her path not done. Your sessions, its h2 and

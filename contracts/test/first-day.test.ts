@@ -12,7 +12,10 @@ describe("FirstDayStartBody", () => {
       githubConnected: true,
       reposChosen: false,
       invited: true,
+      findingsSeen: false,
+      inviteSkipped: false,
     };
+    expect(FirstDayStartBody.parse(body)).toEqual(body);
     expect(FirstDayStartBody.safeParse({ ...body, catalogueOn: true }).success).toBe(false);
   });
 });

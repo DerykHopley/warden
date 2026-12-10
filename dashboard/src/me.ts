@@ -61,14 +61,32 @@ export async function fetchFirstDay(getToken: GetToken): Promise<FirstDayResult>
 export type FirstDaySaveResult = ({ kind: "saved" } & FirstDayBody) | TeamRefusal | Refused;
 
 /** `PUT /api/me/first-day`: hides the first-day section (true) or brings it back (false). */
-export async function setFirstDayDismissed(
+export function setFirstDayDismissed(
   getToken: GetToken,
   dismissed: boolean,
 ): Promise<FirstDaySaveResult> {
-  const res = await callWarden(getToken, "/api/me/first-day", {
-    method: "PUT",
-    body: { dismissed },
-  });
+  return changeFirstDay(getToken, { dismissed });
+}
+
+/**
+ * One of the person's own first-day facts (#1533), set once and kept: they opened the Findings page (the server sets it
+ * only once the Team has had a Scan), or, an Admin, they skipped inviting.
+ */
+export type FirstDayFact = "findingsSeen" | "inviteSkipped";
+
+/** `PUT /api/me/first-day` with `{ [fact]: true }`. */
+export function setFirstDayFact(
+  getToken: GetToken,
+  fact: FirstDayFact,
+): Promise<FirstDaySaveResult> {
+  return changeFirstDay(getToken, { [fact]: true });
+}
+
+async function changeFirstDay(
+  getToken: GetToken,
+  change: Record<string, boolean>,
+): Promise<FirstDaySaveResult> {
+  const res = await callWarden(getToken, "/api/me/first-day", { method: "PUT", body: change });
   if (!(res instanceof Response)) return res;
   const refused = teamRefusal(res);
   if (refused !== undefined) return refused;

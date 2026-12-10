@@ -42,6 +42,8 @@ const NO_START: FirstDayStartBody = {
   githubConnected: false,
   reposChosen: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 
 /** The Overview of a Team that has started nothing, with `fields` over it. */

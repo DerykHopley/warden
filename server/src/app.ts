@@ -380,18 +380,35 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     } satisfies FirstDayBody);
   });
 
-  // A person hides or shows their own first-day section. Any other field in the body is ignored.
+  // A person hides or shows their own first-day section, or sets one of their own facts (#1533): `findingsSeen` once
+  // the Team has had a Scan (before that, nothing to set, still a 200), and `inviteSkipped` for an Admin only. Any
+  // other field in the body is ignored.
   app.put("/api/me/first-day", requireRole("member"), async (c) => {
     // A body that isn't JSON parses as undefined, which the schema refuses like a missing `dismissed`.
     const parsed = FirstDayChangeBody.safeParse(await c.req.json().catch(() => undefined));
-    if (!parsed.success) return c.json({ error: "Send JSON with dismissed as true or false" }, 400);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error:
+            "Send JSON with dismissed as true or false, findingsSeen as true, or inviteSkipped as true",
+        },
+        400,
+      );
+    }
+    const { dismissed, findingsSeen, inviteSkipped } = parsed.data;
+    // Refused whole, so a hide sent beside it isn't stored either.
+    if (inviteSkipped && c.get("role") !== "admin") return c.json({ error: ROLE_TOO_LOW }, 403);
     const team = c.get("team");
+    const userId = c.get("session").userId;
     // Read before the write, so a failed read leaves nothing stored behind its 500.
     const privacyTier = await deps.privacyTierOf(team);
-    const result = await deps.members.setFirstDayDismissed({
+    // The members module sets `findingsSeen` only if the Team has had a Repo Scan, checked in the same write.
+    const result = await deps.members.changeFirstDay({
       team,
-      userId: c.get("session").userId,
-      dismissed: parsed.data.dismissed,
+      userId,
+      ...(dismissed === undefined ? {} : { dismissed }),
+      ...(findingsSeen ? { findingsSeen } : {}),
+      ...(inviteSkipped ? { inviteSkipped } : {}),
     });
     // The leave step dropped them while their session token still holds the Team.
     if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
@@ -401,7 +418,12 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   // Each check every Role's first day needs (`FirstDayStartBody`, #1336). A Member already reads each fact through the
   // Repos, installations and members reads, so every Role may read it.
   app.get("/api/me/first-day/start", requireRole("member"), async (c) =>
-    c.json((await deps.firstDayStartOf(c.get("team"))) satisfies FirstDayStartBody),
+    c.json(
+      (await deps.firstDayStartOf(
+        c.get("team"),
+        c.get("session").userId,
+      )) satisfies FirstDayStartBody,
+    ),
   );
 
   // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team

@@ -1,5 +1,6 @@
 // Which Scans are Repo Scans (#1324), written once for every read that asks whether one has run: What Warden checked
-// (`lastScanCoverage`), the Overview's latest Scan (`readOverview`) and the first day's start (`createFirstDayStart`).
+// (`lastScanCoverage`), the Overview's latest Scan (`readOverview`), the first day's start (`createFirstDayStart`), and
+// the person's Findings seen, set only after one (`changeFirstDay`, #1533).
 import { sql, type RawBuilder, type SqlBool } from "kysely";
 
 /**

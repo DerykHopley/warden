@@ -19,7 +19,7 @@ import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import type { HeaderStart } from "./first-day.ts";
-import { adminHeaderShows, firstDayPath, pageReached } from "./first-day-path.ts";
+import { firstDayHeaderShows } from "./first-day-path.ts";
 import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
@@ -197,7 +197,8 @@ export type PageProps = {
    */
   refreshStart?: () => void;
   /**
-   * The Team's first-day start as the shell read it while the person's first day shows (#945, #1378), so Me's
+   * The Team's first-day start as the shell read it while the person's first day shows (#945, #1378), with the person's
+   * own two facts beside the Team's: they opened the Findings, and, an Admin, they skipped inviting (#1533). Me's
    * first-day path opens on the same answer as the header, with no read of its own (#1358): null until it answers and
    * while the shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
    */
@@ -252,19 +253,6 @@ const PAGES: (Page & {
     alsoAt: { [DEVICE_APPROVAL_PAGE]: { Page: DeviceApprovalPage, label: "Approve a laptop" } },
   },
 ];
-
-/**
- * Whether the header shows `page` while the person's first day shows, over the start read (null until it answers):
- * an Admin's by `adminHeaderShows`; a Member's and a Lead's, the pages their path has reached (#1379), as #1376's
- * established rule would never trim a Team that always has a second person. With no Role yet, Me only.
- */
-function firstDayHeaderShows(page: string, role: Role | null, start: HeaderStart | null): boolean {
-  if (role === null) return page === ME_PAGE;
-  if (role === "member" || role === "lead") {
-    return pageReached(page, start === null ? null : firstDayPath(role, start), true);
-  }
-  return adminHeaderShows(page, start);
-}
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
 const currentPath = () => withoutTrailingSlash(location.pathname);
@@ -403,9 +391,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const { openFloating, uncover } = panelState;
 
   // While anyone's first day shows (#945, #1379), the header shows the pages their first-day path has reached (spec
-  // #1275, story 5), from what the Team has started: an Admin's by `adminHeaderShows` (Findings once the Team has one,
-  // #951, and every page for a Team already in use, #1376), a Member's and a Lead's by `pageReached` (Findings and Me
-  // until the Team's first Scan, then every page). Pages read it again after a change that may move the path on
+  // #1275, story 5), from what the Team has started (`firstDayHeaderShows`): an Admin's by `adminHeaderShows` (Findings
+  // once the Team has one, #951, and every page for a Team already in use, #1376), a Member's and a Lead's Findings and
+  // Me until the Team's first Scan, then every page, whether or not they've opened the Findings yet (#1533). Pages read
+  // it again after a change that may move the path on
   // (`refreshStart`). Until /api/me first answers, and until the start is read, only Me, so links are only ever added
   // as the shell opens; a refused read shows every page, as does a Team switch while /api/me answers again. Me's
   // first-day path opens on the same answer (`firstDayStart`), so the start is read once (#1358, #1378).

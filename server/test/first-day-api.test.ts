@@ -2,13 +2,15 @@
 // person's first, `GET /api/me/first-day` ends it and answers whether the first-day section is hidden with the Team's
 // Privacy tier, and `PUT /api/me/first-day` hides it or brings it back. Each person and each Team keep their own.
 // Through the real app on the suite's shared database, each case with Teams of its own.
-import { FirstDayBody, MeBody, NoTeamBody, type Role } from "@warden/contracts";
+import { randomUUID } from "node:crypto";
+import { FirstDayBody, FirstDayStartBody, MeBody, NoTeamBody, type Role } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
+import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
 import { createMembers, type Members } from "../src/members.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
@@ -103,6 +105,42 @@ const storedPlace = (team: string, userId: string) =>
     return row.place;
   });
 
+/** The 400 a change body PUT can't read answers, whatever field is wrong. */
+const CHANGE_REFUSED =
+  "Send JSON with dismissed as true or false, findingsSeen as true, or inviteSkipped as true";
+
+/** The rows holding either of the person's own two facts (#1533), read as the Team. */
+const facts = (team: string) =>
+  withTeam(team, async (tx) => {
+    const { rows } = await sql<{
+      user_id: string;
+      findings_seen_at: Date | null;
+      invite_skipped_at: Date | null;
+    }>`select user_id, findings_seen_at, invite_skipped_at from first_days
+       where findings_seen_at is not null or invite_skipped_at is not null
+       order by user_id`.execute(tx);
+    return rows;
+  });
+
+/** What `as`'s own first day reads (`GET /api/me/first-day/start`). */
+const startOf = async (as: string, team: string) => {
+  const res = await read(as, team, `${PATH}/start`);
+  expect(res.status).toBe(200);
+  return FirstDayStartBody.parse(res.body);
+};
+
+/** The Team's first Repo Scan, a Patch one that found nothing. */
+const scan = (team: string) =>
+  createFindings({ withTeam, moveRules: {} }).reconcile({
+    id: `scan-${randomUUID()}`,
+    team,
+    module: "patch",
+    started_at: "2026-12-01T09:00:00Z",
+    assets: [{ kind: "product", ref: "prod_search" }],
+    rules: ["patch/known-cve"],
+    observations: [],
+  });
+
 /** A Team whose people (its Admin, and these) were stored before first days existed: none has a first-day row. */
 const teamOf = (people: [userId: string, role: Role][] = []) =>
   newTeam(withTeam, [[ADMIN, "admin"], ...people]);
@@ -193,8 +231,115 @@ describe("PUT /api/me/first-day: hiding the first-day section and bringing it ba
     const res = await change("user_grace", team, '{"dismissed": tru');
 
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: "Send JSON with dismissed as true or false" });
+    expect(res.body).toEqual({ error: CHANGE_REFUSED });
     expect(await rows(team)).toEqual(before);
+  });
+});
+
+describe("PUT /api/me/first-day: findingsSeen, the person opening the Findings page (#1533)", () => {
+  it("does nothing before the Team's first Scan, answering 200, and sets the time once it has had one", async () => {
+    const team = await teamOf([["user_lead", "lead"]]);
+
+    const early = await change("user_lead", team, { findingsSeen: true });
+    expect(firstDay(early)).toEqual({ dismissed: false, privacyTier: "details" });
+    expect(await facts(team)).toEqual([]);
+    expect((await startOf("user_lead", team)).findingsSeen).toBe(false);
+
+    await scan(team);
+    firstDay(await change("user_lead", team, { findingsSeen: true }));
+
+    expect(await facts(team)).toMatchObject([
+      { user_id: "user_lead", findings_seen_at: expect.any(Date), invite_skipped_at: null },
+    ]);
+    expect((await startOf("user_lead", team)).findingsSeen).toBe(true);
+  });
+
+  it("keeps the first time on a repeat", async () => {
+    const team = await teamOf([["user_mae", "member"]]);
+    await scan(team);
+    firstDay(await change("user_mae", team, { findingsSeen: true }));
+    const [first] = await facts(team);
+
+    firstDay(await change("user_mae", team, { findingsSeen: true }));
+
+    expect((await facts(team))[0]!.findings_seen_at).toEqual(first!.findings_seen_at);
+  });
+
+  it("is the person's own: another person in the Team still reads findingsSeen false", async () => {
+    const team = await teamOf([
+      ["user_lead", "lead"],
+      ["user_mae", "member"],
+    ]);
+    await scan(team);
+
+    firstDay(await change("user_lead", team, { findingsSeen: true }));
+
+    expect((await startOf("user_lead", team)).findingsSeen).toBe(true);
+    expect((await startOf("user_mae", team)).findingsSeen).toBe(false);
+  });
+
+  it("leaves a hidden first day hidden, and answers it so", async () => {
+    const team = await teamOf([["user_mae", "member"]]);
+    await scan(team);
+    await change("user_mae", team, { dismissed: true });
+
+    expect(firstDay(await change("user_mae", team, { findingsSeen: true })).dismissed).toBe(true);
+    expect(firstDay(await read("user_mae", team)).dismissed).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ["false", false],
+    ["a string", "yes"],
+  ])("refuses findingsSeen as %s with 400, writing nothing", async (_what, value) => {
+    const team = await teamOf([["user_mae", "member"]]);
+    await scan(team);
+
+    const res = await change("user_mae", team, { findingsSeen: value });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: CHANGE_REFUSED });
+    expect(await facts(team)).toEqual([]);
+  });
+});
+
+describe("PUT /api/me/first-day: inviteSkipped, an Admin's It's just me for now (#1533)", () => {
+  it("sets it for an Admin, keeps the first time on a repeat, and the start reads it", async () => {
+    const team = await teamOf();
+
+    expect(firstDay(await change(ADMIN, team, { inviteSkipped: true }))).toEqual({
+      dismissed: false,
+      privacyTier: "details",
+    });
+    const [first] = await facts(team);
+    expect(first).toMatchObject({ user_id: ADMIN, invite_skipped_at: expect.any(Date) });
+    firstDay(await change(ADMIN, team, { inviteSkipped: true }));
+
+    expect((await facts(team))[0]!.invite_skipped_at).toEqual(first!.invite_skipped_at);
+    expect(await startOf(ADMIN, team)).toMatchObject({ invited: false, inviteSkipped: true });
+  });
+
+  it.each<Role>(["lead", "member"])(
+    "answers a %s 403 with the usual refusal, writing nothing",
+    async (role) => {
+      const team = await teamOf([["user_person", role]]);
+
+      const res = await change("user_person", team, { inviteSkipped: true, dismissed: true });
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: "Your Role can't do this" });
+      expect(await facts(team)).toEqual([]);
+      expect((await startOf("user_person", team)).inviteSkipped).toBe(false);
+    },
+  );
+
+  it("refuses inviteSkipped as false with 400, writing nothing", async () => {
+    const team = await teamOf();
+
+    const res = await change(ADMIN, team, { inviteSkipped: false });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: CHANGE_REFUSED });
+    expect(await facts(team)).toEqual([]);
   });
 });
 
@@ -304,10 +449,7 @@ describe("/api/me/first-day: who may ask", () => {
       const members: Members = {
         ...real,
         firstDay: async (team, userId) => (await drop(userId), real.firstDay(team, userId)),
-        setFirstDayDismissed: async (change) => (
-          await drop(change.userId),
-          real.setFirstDayDismissed(change)
-        ),
+        changeFirstDay: async (change) => (await drop(change.userId), real.changeFirstDay(change)),
       };
       const { app: dropping } = testApp({ publicPem, withTeam, members });
 

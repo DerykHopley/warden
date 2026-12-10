@@ -466,6 +466,18 @@ export const RUTH: Person = {
   email: "ruth@creators.test",
 };
 
+/**
+ * A second person on the Team creators list, in no Team and none of the Discord fake's people: e2e/me.spec.ts's alone,
+ * whose one new Team's Admin skips inviting on her first-day path (#1533). Ruth's Teams count against her own creation
+ * limit, so this test never takes one of hers.
+ */
+export const MARLYN: Person = {
+  userId: "user_e2e_marlyn",
+  firstName: "Marlyn",
+  lastName: "Wescoff",
+  email: "marlyn@creators.test",
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 

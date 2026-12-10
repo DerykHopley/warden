@@ -17,6 +17,8 @@ const AT_STEP_3: FirstDayStartBody = {
   reposChosen: true,
   scanRun: false,
   invited: false,
+  findingsSeen: false,
+  inviteSkipped: false,
 };
 const SCANNED: FirstDayStartBody = { ...AT_STEP_3, scanRun: true };
 
@@ -75,6 +77,8 @@ describe("the line under the steps (story 13, #1401)", () => {
     reposChosen: false,
     scanRun: false,
     invited: false,
+    findingsSeen: false,
+    inviteSkipped: false,
   };
   const ALL_DONE: FirstDayStartBody = {
     ...NOTHING,
@@ -136,5 +140,86 @@ describe("the line under the steps (story 13, #1401)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "You're set up" })).toBeInTheDocument();
     expect(line()).toEqual(SHOWN);
     expect(within(steps()).getAllByRole("listitem")).toHaveLength(4);
+  });
+});
+
+// #1533: a Member's and a Lead's step 1 waits on the Team's first Scan; an Admin's step 4 can be skipped.
+describe("a waiting step and a skipped one (#1533)", () => {
+  const START: FirstDayStartBody = { ...AT_STEP_3, productAdded: false, reposChosen: false };
+
+  function renderFor(role: Role, start: FirstDayStartBody, parts: Record<string, StepParts> = {}) {
+    render(
+      <FirstDayPath
+        role={role}
+        path={firstDayPath(role, start)}
+        reposChosen={start.reposChosen}
+        headingRef={createRef<HTMLHeadingElement>()}
+        busy={false}
+        line={null}
+        onHide={() => {}}
+        parts={parts}
+      />,
+    );
+  }
+  const card = () => screen.getByRole("heading", { level: 3 }).closest("section")!;
+
+  it("opens a Member's path at step 2 before a Scan; step 1 says it waits, with a secondary button and no Back", async () => {
+    renderFor("member", START);
+    expect(cardTitle()).toBe("Link your laptop");
+    expect(screen.queryByRole("button", { name: /^Back to step/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^See your Team's Findings/ }));
+
+    expect(within(card()).getByText("Step 1 of 2 · waiting")).toBeInTheDocument();
+    expect(within(card()).getByText("Waiting on your Admin's first Scan.")).toBeInTheDocument();
+    const button = within(card()).getByRole("link", { name: "See your Team's Findings" });
+    expect(button).toHaveClass("secondary");
+    expect(button).not.toHaveClass("primary");
+    // Back goes where the path opens, step 2, never to the waiting step.
+    await userEvent.click(within(card()).getByRole("button", { name: "Back to step 2" }));
+    expect(cardTitle()).toBe("Link your laptop");
+    expect(screen.queryByRole("heading", { name: "You're set up" })).not.toBeInTheDocument();
+  });
+
+  it("opens at step 1 once a Scan ran, with its primary button and no waiting line, until Findings are opened", () => {
+    renderFor("lead", { ...START, scanRun: true });
+    expect(cardTitle()).toBe("See your Team's Findings");
+    expect(within(card()).getByText("Step 1 of 2")).toBeInTheDocument();
+    expect(within(card()).queryByText(/Waiting on|Nothing to see yet/)).not.toBeInTheDocument();
+    expect(within(card()).getByRole("link", { name: "See your Team's Findings" })).toHaveClass(
+      "primary",
+    );
+    expect(screen.queryByRole("heading", { name: "You're set up" })).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin It's just me for now beside Invite on People, which presses the step's skip", async () => {
+    const pressed: string[] = [];
+    renderFor(
+      "admin",
+      { ...START, githubConnected: true, reposChosen: true, scanRun: true },
+      { invite: { skip: { label: "It's just me for now", onPress: () => pressed.push("skip") } } },
+    );
+    expect(cardTitle()).toBe("Invite your Team");
+    const actions = within(card()).getByRole("link", { name: "Invite on People" }).parentElement!;
+
+    const skip = within(actions).getByRole("button", { name: "It's just me for now" });
+    expect(skip).toHaveClass("secondary");
+    await userEvent.click(skip);
+
+    expect(pressed).toEqual(["skip"]);
+  });
+
+  it("marks a skipped step 4 done with · skipped in the column, and shows You're set up", () => {
+    renderFor("admin", {
+      ...START,
+      githubConnected: true,
+      reposChosen: true,
+      scanRun: true,
+      inviteSkipped: true,
+    });
+    const step4 = screen.getByRole("button", { name: /^Invite your Team/ });
+    expect(step4).toHaveTextContent(/^Invite your Team · skipped \(done\)$/);
+    expect(screen.getByRole("heading", { level: 3, name: "You're set up" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "It's just me for now" })).not.toBeInTheDocument();
   });
 });
