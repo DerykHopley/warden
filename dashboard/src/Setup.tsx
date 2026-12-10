@@ -49,6 +49,7 @@ import {
 import { HOOK_ANCHOR } from "./hook.ts";
 import { HookSection } from "./HookSection.tsx";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
+import { lastScanWords } from "./last-scan-words.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { LaptopProfilesSection } from "./LaptopProfilesSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
@@ -148,9 +149,14 @@ const READ_WORDS: AppWords = {
     `GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and link it to ${team}.`,
 };
 
-/** The read app's words while the Team has a linked installation (#969): the install link adds another account. */
+/**
+ * The read app's words while the Team has a linked installation (#969): the install link adds another account, and a
+ * 503 means this Warden lost the app's settings, not that GitHub was never set up (#1538).
+ */
 const READ_WORDS_LINKED: AppWords = {
   ...READ_WORDS,
+  notSetUp:
+    "This Warden has lost its GitHub app settings, so another account can't be added. Whoever runs this Warden adds them again, with the steps below.",
   install: "Install the GitHub app on another account",
 };
 
@@ -256,11 +262,23 @@ type AppProps = PageProps & {
   heading: RefObject<HTMLHeadingElement | null>;
 };
 
-/** An app's how-to for an Admin, under the install link: told whether this Warden has no settings for the app. */
-type HowTo = (props: { notSetUp: boolean }) => ReactNode;
+/** An app's how-to for an Admin, under the install link: told whether it opens by itself. */
+type HowTo = (props: { startsOpen: boolean }) => ReactNode;
+
+/** Whether the Team has a linked installation of an app, or "loading" while that's still asked (#1538). */
+type HasLinked = boolean | "loading";
 
 /** An app's section on Setup: its words, and its how-to when it has one. */
-type AppSectionProps = AppProps & { HowTo?: HowTo; onAnswered: OnAnswered };
+type AppSectionProps = AppProps & {
+  HowTo?: HowTo;
+  onAnswered: OnAnswered;
+  /**
+   * Whether the Team has a linked installation of the app; none when omitted. With one, the app's 503 means this Warden
+   * lost its settings: `words` say so, and the how-to stays closed until opened (#1538). Until it's known, a 503 shows
+   * the asking line, so its line and the how-to don't change under the reader.
+   */
+  hasLinked?: HasLinked;
+};
 
 /** An Admin's install link, and the app's how-to when it has one; a Lead or a Member reads who does this instead. */
 function AppSection(props: AppSectionProps) {
@@ -321,10 +339,11 @@ function AppNotReady({
   );
 }
 
-function InstallLink({ HowTo, onAnswered, ...props }: AppSectionProps) {
+function InstallLink({ HowTo, onAnswered, hasLinked = false, ...props }: AppSectionProps) {
   const { result, retry, takesRetrysPlace } = useGitHubApp(props);
   const answered = result === "loading" ? null : result;
   useReportAnswered(answered !== null, props.words.section, onAnswered);
+  const notSetUp = answered?.kind === "not-set-up";
   return (
     <>
       {answered?.kind === "app" ? (
@@ -334,24 +353,29 @@ function InstallLink({ HowTo, onAnswered, ...props }: AppSectionProps) {
           </a>
         </p>
       ) : (
-        <AppNotReady result={result} retry={retry} words={props.words} />
+        <AppNotReady
+          result={notSetUp && hasLinked === "loading" ? "loading" : result}
+          retry={retry}
+          words={props.words}
+        />
       )}
-      {HowTo !== undefined && <HowTo notSetUp={answered?.kind === "not-set-up"} />}
+      {HowTo !== undefined && <HowTo startsOpen={notSetUp && hasLinked === false} />}
     </>
   );
 }
 
 /**
- * An app's how-to disclosure: its three numbered steps under `summary`. It starts open on a Warden with no settings
- * for the app, closed otherwise, and stays as the person leaves it until they leave the page.
+ * An app's how-to disclosure: its three numbered steps under `summary`. It opens by itself once `startsOpen` (on a
+ * Warden with no settings for the app, and no linked installation of it), is closed otherwise, and stays as the person
+ * leaves it until they leave the page.
  */
 function HowToSteps({
   summary,
-  notSetUp,
+  startsOpen,
   children,
 }: {
   summary: string;
-  notSetUp: boolean;
+  startsOpen: boolean;
   children: ReactNode;
 }) {
   // null until the person (or the 503 opening it) toggles it.
@@ -362,7 +386,7 @@ function HowToSteps({
     <HowToDisclosure
       summary={summary}
       summaryId={summaryId}
-      open={open ?? notSetUp}
+      open={open ?? startsOpen}
       onToggle={setOpen}
     >
       <ol aria-labelledby={summaryId}>{children}</ol>
@@ -449,9 +473,9 @@ function KeysStep({
  * write app's. Its permissions are the ones Guard's link check holds an installation to (`READ_ONLY` in the server's
  * Guard routes).
  */
-function ReadAppHowTo({ notSetUp }: { notSetUp: boolean }) {
+function ReadAppHowTo({ startsOpen }: { startsOpen: boolean }) {
   return (
-    <HowToSteps summary="How to set up the read-only app" notSetUp={notSetUp}>
+    <HowToSteps summary="How to set up the read-only app" startsOpen={startsOpen}>
       <RegisterStep app={READ_APP} register=":" webhooks="Warden takes no webhooks.">
         <p>Repository permissions, these two and nothing else:</p>
         <ul>
@@ -484,9 +508,9 @@ function ReadAppHowTo({ notSetUp }: { notSetUp: boolean }) {
 /**
  * The write app's how-to (#224, story 16): register it on GitHub, give Warden its keys, then install and link it.
  */
-function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
+function WriteAppHowTo({ startsOpen }: { startsOpen: boolean }) {
   return (
-    <HowToSteps summary="How to set up the write app" notSetUp={notSetUp}>
+    <HowToSteps summary="How to set up the write app" startsOpen={startsOpen}>
       <RegisterStep
         app={WRITE_APP}
         register=". Register it as a second app, apart from the read-only one:"
@@ -531,7 +555,8 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
  * show (#413), then the next step, then the install link or who installs it (#969). With none, the install link comes
  * first, and the installations' waiting line or refusal stays under it (and under an Admin's how-to); none linked shows
  * no line, as the Repos section already says when no repos are linked. Each part keeps its place in the tree, so the
- * install link and its how-to aren't asked again when the answer moves the linked lines above them.
+ * install link and its how-to aren't asked again when the answer moves the linked lines above them. With one linked,
+ * the read app's 503 says this Warden lost its settings, and its how-to doesn't open by itself (#1538).
  */
 function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
@@ -558,6 +583,7 @@ function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
         {...props}
         words={linked.length > 0 ? READ_WORDS_LINKED : READ_WORDS}
         HowTo={ReadAppHowTo}
+        hasLinked={result === "loading" ? "loading" : linked.length > 0}
       />
       {linked.length === 0 && (
         <ReadNotReady call={installations} loading="Loading the Team's GitHub link…" />
@@ -639,22 +665,6 @@ function InstallationLines<R extends { kind: string }, Line extends { installati
       ))}
     </>
   );
-}
-
-/** A repo's last Scan, in the row beside its ref (story 2). */
-function lastScanWords(scan: ScanBody | null): string {
-  if (scan === null) return "Never scanned";
-  switch (scan.state) {
-    case "queued":
-      return "Queued";
-    case "running":
-      return "Running";
-    // A done or failed Scan always has an ended_at; its queued_at only stands in for the type.
-    case "done":
-      return `Done, ${dayAndTimeWords(scan.ended_at ?? scan.queued_at)}`;
-    case "failed":
-      return `Failed, ${dayAndTimeWords(scan.ended_at ?? scan.queued_at)}`;
-  }
 }
 
 /** The list with `scan` as the last Scan of each repo it names: what a 202 started, before the list is read again. */
@@ -779,7 +789,7 @@ function RepoList({
         {listed.repos.map((repo) => (
           <li key={repo.asset.ref}>
             <span className="repo-ref">{repo.asset.ref}</span>
-            <span className="repo-scan muted">{lastScanWords(repo.last_scan)}</span>
+            <span className="repo-scan muted">{lastScanWords(repo.last_scan, me.role)}</span>
           </li>
         ))}
       </ul>
