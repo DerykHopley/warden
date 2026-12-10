@@ -8,7 +8,7 @@ import { tokenColours } from "./token.ts";
 /** The `--fg` and `--muted` colour tokens as the page computes them, each as `rgb(…)`. */
 export const labelColours = async (page: Page) => {
   const token = await tokenColours(page, ["--fg", "--muted"]);
-  return { fg: token["--fg"]!, muted: token["--muted"]! };
+  return { fg: token["--fg"], muted: token["--muted"] };
 };
 
 /**

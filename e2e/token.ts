@@ -4,7 +4,11 @@
 import type { Page } from "@playwright/test";
 
 /** Each of `names` as the page computes it in `property`, by name. */
-const tokens = (page: Page, names: string[], property: "color" | "fontFamily") =>
+const tokens = <N extends string>(
+  page: Page,
+  names: readonly N[],
+  property: "color" | "fontFamily",
+): Promise<Record<N, string>> =>
   page.evaluate(
     ({ names, property }) =>
       Object.fromEntries(
@@ -16,17 +20,18 @@ const tokens = (page: Page, names: string[], property: "color" | "fontFamily") =
           probe.remove();
           return [name, value];
         }),
-      ) as Record<string, string>,
+      ) as Record<N, string>,
     { names, property },
   );
 
 /** Each colour token in `names` as the page computes it, as `rgb(…)`, by name. */
-export const tokenColours = (page: Page, names: string[]) => tokens(page, names, "color");
+export const tokenColours = <N extends string>(page: Page, names: readonly N[]) =>
+  tokens(page, names, "color");
 
 /** A colour token as the page computes it, as `rgb(…)`. */
-export const tokenColour = async (page: Page, name: string) =>
-  (await tokens(page, [name], "color"))[name]!;
+export const tokenColour = async <N extends string>(page: Page, name: N): Promise<string> =>
+  (await tokens(page, [name], "color"))[name];
 
 /** A font token as the page computes it, as its family list. */
-export const tokenFont = async (page: Page, name: string) =>
-  (await tokens(page, [name], "fontFamily"))[name]!;
+export const tokenFont = async <N extends string>(page: Page, name: N): Promise<string> =>
+  (await tokens(page, [name], "fontFamily"))[name];
