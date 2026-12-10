@@ -588,6 +588,9 @@ export function MePage({
   // step 2 card while their path shows (#1378), and an Admin's Connect step under Your sessions (#1214).
   const [sessionsAnswered, setSessionsAnswered] = useState(false);
   const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
+  // A Member's or a Lead's laptop connected but not linked, from Your sessions' answer (#1535): their step 2's Connect
+  // step says so too (#1551). An Admin's Connect step, under Your sessions, doesn't read it.
+  const [laptopConnected, setLaptopConnected] = useState(false);
   useLandOnAnchor(
     shown !== null &&
       (!firstDayShown || pathStart !== null) &&
@@ -663,7 +666,12 @@ export function MePage({
                     />
                   )}
                   {shown.hasLaptopProfile && me.team !== null && (
-                    <ConnectStep team={me.team} headingRef={connectRef} inPath />
+                    <ConnectStep
+                      team={me.team}
+                      headingRef={connectRef}
+                      inPath
+                      connected={laptopConnected}
+                    />
                   )}
                 </>
               ),
@@ -716,6 +724,7 @@ export function MePage({
               admin={me.role === "admin"}
               hasOwnDevice={ownLaptop.hasDevice}
               onAnswered={onSessionsAnswered}
+              onConnectedNotLinked={setLaptopConnected}
             />
           )}
           {(adminLinkStep || adminConnect !== null) && (
@@ -939,16 +948,20 @@ function ConnectStep({
   team,
   headingRef,
   inPath = false,
+  connected = false,
 }: {
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
   inPath?: boolean;
+  /** A Device of the person's own with no link (#1551): the step opens by saying so, and keeps the commands. */
+  connected?: boolean;
 }) {
   const ownId = useId();
   const headingId = inPath ? ownId : CONNECT_LAPTOP_ANCHOR;
   const Heading = inPath ? "h4" : "h3";
   return (
     <>
+      {connected && <p>{CONNECTED_NOT_LINKED_STEP}</p>}
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
       <Heading id={headingId} ref={headingRef} tabIndex={-1}>
         Connect your laptop
@@ -1007,6 +1020,9 @@ const NOT_JUDGED_YET = "Not judged yet";
 /** Your sessions' line for a person whose own laptop is connected, a Device of theirs, with no link (#1224, #1535). */
 const CONNECTED_NOT_LINKED =
   "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.";
+/** The same line in a Member's or a Lead's step 2, without what it means for Your sessions (#1551). */
+const CONNECTED_NOT_LINKED_STEP =
+  "Your laptop is connected, but its user name isn't linked to you yet.";
 
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
@@ -1059,6 +1075,7 @@ function YourSessions({
   admin,
   hasOwnDevice,
   onAnswered,
+  onConnectedNotLinked,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
@@ -1075,6 +1092,11 @@ function YourSessions({
   hasOwnDevice: boolean;
   /** Called once the read answers, whatever it answers: Me lands on an anchor under the list only then (#1214). */
   onAnswered: () => void;
+  /**
+   * Called with whether the answer says the person has a Device of their own and no link, and again whenever that
+   * changes: a Member's or a Lead's step 2 says so too (#1551). False until it answers, and when it's refused.
+   */
+  onConnectedNotLinked: (connected: boolean) => void;
 }) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
@@ -1085,6 +1107,10 @@ function YourSessions({
   useEffect(() => {
     if (answered) onAnswered();
   }, [answered, onAnswered]);
+  const connectedNotLinked = answer !== null && !answer.linked && answer.hasDevice;
+  useEffect(() => {
+    onConnectedNotLinked(connectedNotLinked);
+  }, [connectedNotLinked, onConnectedNotLinked]);
 
   // The focus is an id, found in each answer, so the card never shows a copy older than the list.
   const [focusedId, setFocusedId] = useState<string | null>(null);

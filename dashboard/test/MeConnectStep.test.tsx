@@ -383,6 +383,62 @@ describe("Your sessions, not linked, for a Member or a Lead whose laptop is conn
   );
 });
 
+// The same connected, unlinked laptop in the path's step 2 (#1551): the Connect step opens with the connected line, above
+// its heading and the commands, so it doesn't read as if nothing were connected. The commands stay, as a second login
+// with a user name is how a person links; the heading stays, as Guard's step and `#connect-laptop` lead to it.
+describe("step 2's Connect step for a Member or a Lead whose laptop is connected (#1551)", () => {
+  const CONNECTED_LINE = "Your laptop is connected, but its user name isn't linked to you yet.";
+
+  /** Renders Me as `role` with a Laptop profile, the first day shown, and the sessions answer's `hasDevice`. */
+  function renderStep2(role: Role, hasDevice: boolean) {
+    renderMe(
+      {
+        myLaptopProfile: () => json(200, HAS_PROFILE),
+        mySessions: () => json(200, { ...NOT_LINKED, hasDevice }),
+      },
+      { team: "org_a" },
+      role,
+    );
+  }
+  /** Whether `a` comes before `b` in the page. */
+  const before = (a: Node, b: Node) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it.each<[string, Role]>([
+    ["a Member", "member"],
+    ["a Lead", "lead"],
+  ])(
+    "shows %s with a Device of their own and no link the connected line in step 2, above the Connect step's heading and commands",
+    async (_, role) => {
+      renderStep2(role, true);
+      const card = await stepCard();
+
+      const line = await card.findByText(CONNECTED_LINE);
+      const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+      const commands = card.getByRole("list", { name: "Connect your laptop" });
+      expect(before(line, heading)).toBe(true);
+      expect(before(line, commands)).toBe(true);
+      expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
+      // Still not linked, so step 2 isn't Done.
+      expect(card.getByText("Step 2 of 2 · optional")).toBeInTheDocument();
+    },
+  );
+
+  it("shows a Member with no Device of their own step 2 as before, with no connected line", async () => {
+    renderStep2("member", false);
+    const card = await stepCard();
+
+    await within(await yourSessions()).findByText(
+      "Connect your laptop in Your first day to see your sessions here.",
+    );
+    expect(
+      card.getByRole("heading", { level: 4, name: "Connect your laptop" }),
+    ).toBeInTheDocument();
+    expect(card.getByText("guard-local login --team org_a")).toBeInTheDocument();
+    expect(card.queryByText(/is connected/)).not.toBeInTheDocument();
+  });
+});
+
 // An Admin's Connect step (#1214): under Your sessions, in the card of its own, whenever they have a Laptop profile, so
 // Guard's "Connect your laptop" step in Your modules always lands on it. The typed-link part keeps #945's rule.
 describe("an Admin's Connect step, under Your sessions", () => {
