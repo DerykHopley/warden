@@ -313,6 +313,55 @@ test("Grace's step 2 shows Connect your laptop when her first sessions read is r
   }
 });
 
+/** How long the #1591 case holds Your sessions' read: past step 2's wait for it (READ_WAIT_MS, 1 s, #1588). */
+const HELD_SESSIONS_MS = 2_500;
+
+test("Grace opens /me#connect-laptop at 390px with a slow sessions read: step 2's card comes into view before it answers, and stays put when it does (#1591)", async ({
+  page,
+  signIn,
+}) => {
+  await showFirstDay(page);
+  await findingsSeen(page);
+  let sessionsAnswered = false;
+  await page.route("**/api/me/sessions", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await new Promise((resolve) => setTimeout(resolve, HELD_SESSIONS_MS));
+    await route.fallback();
+  });
+  await signIn(GRACE, ACME);
+  // A narrow, short window, so step 2's card starts below it: Me opened at its top doesn't show it.
+  await page.setViewportSize({ width: 390, height: 700 });
+  const answered = page
+    .waitForResponse(
+      (res) =>
+        res.request().method() === "GET" && new URL(res.url()).pathname === "/api/me/sessions",
+    )
+    .then((res) => {
+      sessionsAnswered = true;
+      return res;
+    });
+  await page.goto("/me#connect-laptop");
+
+  // The Connect step shows once the wait for the sessions runs out, and the page lands on its card then: at its top, a
+  // little of the card shows at the window's bottom, so the scroll, not the card in view, is what says it landed.
+  const step = step2(page);
+  await expect(step.heading).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(sessionsAnswered, "the sessions read answered before the page landed").toBe(false);
+  await expect(step.card).toBeInViewport();
+  const windowTop = (card: HTMLElement | SVGElement) => card.getBoundingClientRect().top;
+  const before = await step.card.evaluate(windowTop);
+
+  await (await answered).finished();
+  await expect(
+    page.getByRole("region", { name: "Your sessions" }).getByText("Loading your sessions…"),
+  ).toHaveCount(0);
+  const after = await step.card.evaluate(windowTop);
+  expect(Math.abs(after - before), `the card moved from ${before} to ${after}`).toBeLessThanOrEqual(
+    1,
+  );
+});
+
 /** Guard's card in Me's Your modules. */
 const guardCard = (page: Page) =>
   page.getByRole("region", { name: "Your modules" }).getByRole("region", { name: "Guard" });
