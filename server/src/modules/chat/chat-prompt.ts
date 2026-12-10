@@ -4,6 +4,7 @@
 // the Judge's prompt escapes events, so no record text or question can close its tag or open another. The record is
 // untrusted data: repo files, package names and an Agent session's masked events.
 import {
+  SAFEAGENTS_FLAGGED_RULE,
   STATUS_WORDS,
   type Finding,
   type Location,
@@ -218,6 +219,18 @@ function cutLongest(
   return kept;
 }
 
+/**
+ * What a session Finding's events are (#1445): the ones the Judge relied on, or for a SafeAgents-flagged Finding the
+ * checks Warden found itself over the events it read, never the model's choice (#1078).
+ */
+function eventsLine(finding: Finding, cited: number, read: number): string {
+  if (finding.rule_id !== SAFEAGENTS_FLAGGED_RULE) {
+    return `Agent events: the ${cited} the Judge relied on, of the ${read} it read`;
+  }
+  const checks = cited === 1 ? "flagged SafeAgents check" : "flagged SafeAgents checks";
+  return `Agent events: the ${cited} ${checks} Warden found itself, not the Judge, of the ${read} events Warden read`;
+}
+
 /** A record line's label (`Title: ` and the like), which a cut keeps. */
 const labelOf = (line: string) => line.indexOf(": ") + 2;
 
@@ -239,7 +252,7 @@ export function chatPrompt(record: ChatRecord, question: string): { system: stri
       session === undefined
         ? []
         : [
-            `Agent events: the ${events.length} the Judge relied on, of the ${session.events_read} it read` +
+            eventsLine(finding, events.length, session.events_read) +
               (kept < events.length ? `; the ${events.length - kept} oldest left out to fit` : ""),
             ...events.slice(events.length - kept).map(eventTag),
           ];
