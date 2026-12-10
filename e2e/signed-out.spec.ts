@@ -2,6 +2,7 @@
 // installs sees, changes and sends where, and signs in with Discord or email from there. No one is signed in: each
 // test is tagged as signing in itself, and signs no one in. The Clerk stand-in records each `sso` call on
 // `window.__WARDEN_E2E_SSO_CALLS__`; a real Discord round trip is a live-only preview step (slice 6).
+import type { Page } from "@playwright/test";
 import { INSTALL_CARDS } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expectSmallLabel, labelColours } from "./label-look.ts";
@@ -98,6 +99,33 @@ for (const colorScheme of ["light", "dark"] as const) {
     );
   }
 }
+
+/** Where the bar's shield sits in the window: its top and left. */
+const shieldAt = async (page: Page) => {
+  const box = await page.getByRole("banner").locator(".shield-mark").boundingBox();
+  return { top: box!.y, left: box!.x };
+};
+
+// The bar is the landing page's (#1536), so going from the landing to Sign in, its shield stays where it was (#1643):
+// under 640px the landing's bar is two rows, and its mark sits in the first.
+test(
+  "going from the landing page to Sign in, the bar's shield stays in place at each width",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      const landing = await shieldAt(page);
+      await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Sign in to Warden", exact: true }),
+      ).toBeVisible();
+      const signIn = await shieldAt(page);
+      expect(signIn.top, `${width}px`).toBeCloseTo(landing.top, 0);
+      expect(signIn.left, `${width}px`).toBeCloseTo(landing.left, 0);
+    }
+  },
+);
 
 // Spec #1448, story 11 (#1489): each install card's terms wear the app's Small label, as the rest of the app's labels
 // do, over their words as written. Token values are resolved in the page, so the test follows the scheme.
