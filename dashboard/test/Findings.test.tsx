@@ -1451,6 +1451,14 @@ describe("the first day's Findings seen (#1533)", () => {
       expect(callsTo("/api/me/first-day")).toHaveLength(0);
     });
 
+    // The Team check is the send's: with nothing due, the start read is the page's only extra call.
+    it("makes no Team check for a send that isn't due", async () => {
+      hidden({ findingsSeen: true });
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
+      await screen.findByRole("table", { name: "All Findings" });
+      expect(callsTo("/api/me")).toHaveLength(0);
+    });
+
     it("sends nothing, and reads no start, when the Findings read fails", async () => {
       hidden({}, () => json(500, { error: "Internal Server Error" }));
       expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
@@ -1458,7 +1466,7 @@ describe("the first day's Findings seen (#1533)", () => {
       expect(callsTo("/api/me/first-day")).toHaveLength(0);
     });
 
-    it("sends nothing when its start read is refused", async () => {
+    it("sends nothing when its start read doesn't answer", async () => {
       openWith(null, { reads: false, ownStart: () => json(500, { error: "Down" }) });
       await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).toHaveLength(1));
       expect(await screen.findByRole("table", { name: "All Findings" })).toBeInTheDocument();

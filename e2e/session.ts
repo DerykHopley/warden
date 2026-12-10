@@ -161,8 +161,9 @@ export const GRETE: Person = {
 /**
  * A sixth Team for spec #341's Control card (e2e/control-card.spec.ts): one Repo Asset, `FIR_REPO`, and a Guard Scan
  * of it under both of 1.3.3's Rules with one Open `guard/unapproved-ai-tool` Finding, so 1.3.3 is Partly evidenced.
- * Its review and its Finding's False positive can't be undone, so no other spec reads Fir's Controls or Findings;
- * e2e/me.spec.ts reads its Lead's Me, and its Member Joan's (#1553).
+ * Its review and its Finding's False positive can't be undone, so only one other spec reads Fir: e2e/me.spec.ts, which
+ * reads its Lead Grete's Me, and signs in as its Member Joan to open Fir's Findings with her first day hidden (#1553).
+ * That test reads the list and changes no Finding, but leaves Joan's findingsSeen set, so her step 1 is done after it.
  */
 export const FIR = {
   id: "org_e2e_fir",
