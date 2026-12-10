@@ -109,13 +109,15 @@ export type MeSession = z.infer<typeof MeSession>;
  * `GET /api/me/sessions` (People spec #561, story 8): whether the person has linked a laptop user name in their Team,
  * their own sessions (the ones under their pseudonym, before or after the link), newest first, at most
  * MY_SESSIONS_LIMIT, `more` when they have more than that, and every Finding, of any Status, on a listed session. No
- * link answers `linked: false` with empty lists.
+ * link answers `linked: false` with empty lists. `hasDevice`, in every answer, is whether the person asking has a
+ * Device of their own in the Team, linked or not (#1535): another person's never counts.
  */
 export const MeSessionsBody = z.strictObject({
   linked: z.boolean(),
   sessions: z.array(MeSession),
   more: z.boolean(),
   findings: z.array(Finding),
+  hasDevice: z.boolean(),
 });
 export type MeSessionsBody = z.infer<typeof MeSessionsBody>;
 

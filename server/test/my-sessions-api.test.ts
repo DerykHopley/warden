@@ -19,11 +19,12 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
-import { createMembers, type ClerkOrganizations } from "../src/members.ts";
+import { createMembers, linkVerified, type ClerkOrganizations } from "../src/members.ts";
 import {
   createAgentSessions,
   type AgentSessionTables,
 } from "../src/modules/guard/agent-sessions.ts";
+import { createDevices } from "../src/modules/guard/devices.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
@@ -72,6 +73,7 @@ type App = Hono<AppEnv>;
  */
 function sessionsApp(clerk: ClerkOrganizations = noClerk): App {
   const agentSessions = createAgentSessions({ withTeam });
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
   const logger = createLogger(() => {});
   return testApp({
     publicPem,
@@ -87,9 +89,10 @@ function sessionsApp(clerk: ClerkOrganizations = noClerk): App {
         logger,
       }),
       agentSessionRoutes({
-        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+        findings,
         agentSessions,
         members: createMembers({ withTeam, clerkOrganizations: clerk, logger }),
+        devices: createDevices({ withTeam, linkVerified, findings }),
       }),
     ],
   }).app;
@@ -326,7 +329,13 @@ describe("GET /api/me/sessions: no link, no Team, no session", () => {
     const res = await call(app, key, "GET", PATH, { as: ALICE, teamId: id });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ linked: false, sessions: [], findings: [], more: false });
+    expect(res.body).toEqual({
+      linked: false,
+      sessions: [],
+      findings: [],
+      more: false,
+      hasDevice: false,
+    });
   });
 
   it("answers 200 linked: true with empty lists to a linked person with no sessions yet", async () => {
@@ -337,7 +346,13 @@ describe("GET /api/me/sessions: no link, no Team, no session", () => {
     const res = await call(app, key, "GET", PATH, { as: ALICE, teamId: id });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ linked: true, sessions: [], findings: [], more: false });
+    expect(res.body).toEqual({
+      linked: true,
+      sessions: [],
+      findings: [],
+      more: false,
+      hasDevice: false,
+    });
   });
 
   it("answers 403 no_team after the leave step drops the person", async () => {

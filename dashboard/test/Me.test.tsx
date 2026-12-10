@@ -47,7 +47,13 @@ const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z", verif
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
-const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
+const NOT_LINKED: MeSessionsBody = {
+  linked: false,
+  sessions: [],
+  more: false,
+  findings: [],
+  hasDevice: false,
+};
 
 /** GET /api/team/laptop-profiles for a Team with none. */
 const NO_LAPTOP_PROFILES = { profiles: [], assignments: [], standingAcceptances: [] };
@@ -2756,7 +2762,7 @@ const linkedWith = (
   sessions: MeSession[],
   findings: Finding[] = [],
   more = false,
-): MeSessionsBody => ({ linked: true, sessions, more, findings });
+): MeSessionsBody => ({ linked: true, sessions, more, findings, hasDevice: true });
 
 const yourSessions = () => screen.findByRole("region", { name: "Your sessions" });
 /** Each listed session's record, as its term and value pairs. */
