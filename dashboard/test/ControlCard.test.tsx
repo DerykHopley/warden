@@ -1,9 +1,10 @@
 // The Control card (spec #341, slices 7a and 7b; docs/design.md: Control detail card): its header, its foot with the
 // Catalogue's credit and licence, the Verdict with its review state and reason, the evidence with its Open Findings as
-// links, the reviews, and each answer its read can get; then the review form a Lead or an Admin confirms or overrides with, one review per
-// submit, each answer its POST can get, and a Member's line. It renders ControlCard alone with spy props, Warden's
-// server faked. The reason's, the evidence's and the review lines' words, and the POST's mapping, are tested below the
-// card (vouch.test.ts): here the card shows them; selecting a Control on the Overview, in Overview.test.tsx.
+// links, the reviews, and each answer its read can get; then the review form a Lead or an Admin confirms or overrides
+// with, one review per submit, each answer its POST can get, and a Member's line. It renders ControlCard alone with spy
+// props, Warden's server faked. The reason's, the evidence's and the review lines' words, and the POST's mapping, are
+// tested below the card (vouch.test.ts): here the card shows them; selecting a Control on the Overview, in
+// Overview.test.tsx.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ControlDetail, ControlReview, Role } from "@warden/contracts";
@@ -115,7 +116,6 @@ describe("the card's foot (#1541)", () => {
     expect(title.nextElementSibling).toBe(verdict);
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(title, verdict)).toBe(true);
     expect(follows(verdict, reviewRow)).toBe(true);
     expect(follows(reviewRow, line)).toBe(true);
     expect(line.parentElement?.lastElementChild).toBe(line);

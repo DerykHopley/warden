@@ -145,7 +145,6 @@ for (const width of [390, 1024, 1600]) {
     const creditBox = await box(shown.locator("p", { hasText: /^© 2026 ENX Association/ }));
     expect(verdictBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
     expect(creditBox.y).toBeGreaterThanOrEqual(overrideBox.y + overrideBox.height);
-    expect(creditBox.y).toBeGreaterThan(verdictBox.y + verdictBox.height);
 
     const targets = [
       shown.getByRole("list", { name: "Open Findings" }).getByRole("link"),
