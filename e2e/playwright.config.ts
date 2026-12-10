@@ -6,7 +6,7 @@
 // One project per run: each run's global setup seeds one database, and some tests change its data and put it back
 // (e2e/decisions.spec.ts decides on Bluebird's Findings). Two projects in one run would race on the same rows, so a
 // run that doesn't name exactly one project is refused. To try another browser, run it on its own:
-// `pnpm --filter @warden/e2e exec playwright test --project firefox`.
+// `pnpm --filter @warden/e2e exec playwright test --project=firefox`, with the `=` (#1511).
 import { defineConfig, devices } from "@playwright/test";
 
 /** The projects a `playwright test` command line names: `--project a b` and `--project=a` alike, as Playwright reads them. */
@@ -25,7 +25,8 @@ function projectsNamed(argv: readonly string[]): string[] {
 const isWorker = process.env.TEST_WORKER_INDEX !== undefined;
 if (!isWorker && process.argv[2] === "test" && projectsNamed(process.argv).length !== 1) {
   throw new Error(
-    "Run one browser project per invocation (--project chromium, firefox or webkit): the projects share one " +
+    "Run one browser project per invocation (--project=chromium, --project=firefox or --project=webkit; keep the =, " +
+      "as --project without it reads the files after it as project names): the projects share one " +
       "seeded database, and some tests change its data. See the comment at the top of e2e/playwright.config.ts.",
   );
 }
