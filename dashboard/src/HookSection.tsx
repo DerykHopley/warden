@@ -354,16 +354,26 @@ function HookSettings({
           {tierRefusal}
         </p>
       )}
-      <h3 id={blockHeadingId}>Managed-settings block</h3>
-      <pre className="hook-block" aria-labelledby={blockHeadingId}>
-        {block}
-      </pre>
-      <div className="hook-copy">
-        <button type="button" className="secondary" onClick={() => void copyText("block", block)}>
-          Copy block
-        </button>
-        {copyLine("block", block)}
-      </div>
+      {/* With no token, the block could only hold the placeholder, which can't work: it shows once one is issued
+          (#1538), so the placeholder's "rotate" shows only while a token exists that this page doesn't hold. */}
+      {settings.token !== null && (
+        <>
+          <h3 id={blockHeadingId}>Managed-settings block</h3>
+          <pre className="hook-block" aria-labelledby={blockHeadingId}>
+            {block}
+          </pre>
+          <div className="hook-copy">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void copyText("block", block)}
+            >
+              Copy block
+            </button>
+            {copyLine("block", block)}
+          </div>
+        </>
+      )}
     </div>
   );
 }
