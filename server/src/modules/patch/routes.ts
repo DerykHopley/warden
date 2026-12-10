@@ -83,10 +83,7 @@ const ProductChange = ProductInput.transform(({ dependencies, ...product }): Pro
   dependencies.forEach(({ framework, version }, i) => {
     const known = FRAMEWORKS.get(framework);
     if (known === undefined) {
-      refuse(
-        ["dependencies", i, "framework"],
-        `"${framework}" isn't a framework Patch knows: GET /api/patch/frameworks lists them`,
-      );
+      refuse(["dependencies", i, "framework"], `"${framework}" isn't a Dependency Patch knows`);
     }
     if (version === null) return;
     if (/\s/.test(version)) {

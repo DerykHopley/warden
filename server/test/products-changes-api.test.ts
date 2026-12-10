@@ -307,6 +307,29 @@ describe("a body Patch doesn't take", () => {
     });
   }
 
+  // #1572: the form shows these words, so they name a Dependency, as the glossary does, and no API path.
+  it.each([
+    [
+      "a Dependency Patch doesn't know",
+      dependency({ framework: "nope" }),
+      `dependencies.0.framework: "nope" isn't a Dependency Patch knows`,
+    ],
+    [
+      "a Dependency listed twice",
+      {
+        ...otherApp,
+        dependencies: [otherApp.dependencies[0]!, otherApp.dependencies[0]!],
+      },
+      "dependencies.1.framework: the same Dependency as dependencies[0]: each Dependency is listed once",
+    ],
+  ])("answers %s 400 in the Dependency words", async (_input, body, error) => {
+    const teamId = await team();
+
+    const answer = await create(teamId, body);
+
+    expect(answer).toMatchObject({ status: 400, body: { error } });
+  });
+
   it("answers a PUT the same parser refuses 400 too, and the Product is unchanged", async () => {
     const teamId = await team();
     const product = await created(teamId);

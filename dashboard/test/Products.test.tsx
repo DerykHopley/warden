@@ -580,9 +580,15 @@ describe("ProductsPage's Product form", () => {
 
   it.each([
     [
-      "a 400 shows the server's words",
+      "a 400 shows the server's words, naming dependencies.0.version as the row on screen",
       refusesWith(400, "dependencies.0.version: a version has no spaces in it, such as 1.4.0"),
-      "dependencies.0.version: a version has no spaces in it, such as 1.4.0",
+      "Dependency 1: a version has no spaces in it, such as 1.4.0",
+    ],
+    // #1572: a stored Dependency that has since left Patch's list comes back on Edit then Save.
+    [
+      "a 400 about dependencies.0.framework names the row on screen",
+      refusesWith(400, `dependencies.0.framework: "nope" isn't a Dependency Patch knows`),
+      `Dependency 1: "nope" isn't a Dependency Patch knows`,
     ],
     // A name no listed Product has: a listed one's 409 shows under Name instead (#1542).
     [

@@ -164,15 +164,20 @@ function withSaved(old: ProductsView | "loading", saved: Product): ProductsView 
 }
 
 /**
- * A 400's words with each `repo_urls.N` named as the row on screen ("Repo URL 3"): the server counts the Repo URLs
- * sent from 0, and a blank row on screen wasn't sent.
+ * A 400's words with each `repo_urls.N` and `dependencies.N.<field>` named as the row on screen ("Repo URL 3",
+ * "Dependency 1"): the server counts the rows sent from 0, a blank Repo URL row on screen wasn't sent, and every
+ * Dependency row is. A path with no row on screen stays as sent.
  */
 function onScreen(error: string, draft: ProductDraft): string {
   const rows = sentRows(draft);
-  return error.replace(/\brepo_urls\.(\d+)\b/g, (words, sent: string) => {
-    const row = rows[Number(sent)];
-    return row === undefined ? words : `Repo URL ${row + 1}`;
-  });
+  return error
+    .replace(/\brepo_urls\.(\d+)\b/g, (words, sent: string) => {
+      const row = rows[Number(sent)];
+      return row === undefined ? words : `Repo URL ${row + 1}`;
+    })
+    .replace(/\bdependencies\.(\d+)\.[a-z_]+\b/g, (words, sent: string) =>
+      Number(sent) < draft.dependencies.length ? `Dependency ${Number(sent) + 1}` : words,
+    );
 }
 
 const REFUSED = "Warden refused this change.";
