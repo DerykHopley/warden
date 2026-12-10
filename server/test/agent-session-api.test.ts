@@ -11,8 +11,9 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
-import { createMembers } from "../src/members.ts";
+import { createMembers, linkVerified } from "../src/members.ts";
 import { createAgentSessions } from "../src/modules/guard/agent-sessions.ts";
+import { createDevices } from "../src/modules/guard/devices.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
@@ -55,6 +56,7 @@ afterAll(() => pool.end());
 /** The app with the hook endpoint and the session record's route, as the start-up file mounts them. */
 function app() {
   const agentSessions = createAgentSessions({ withTeam });
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
   return testApp({
     publicPem,
     withTeam,
@@ -67,13 +69,14 @@ function app() {
         logger: createLogger(() => {}),
       }),
       agentSessionRoutes({
-        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+        findings,
         agentSessions,
         members: createMembers({
           withTeam,
           clerkOrganizations: noClerk,
           logger: createLogger(() => {}),
         }),
+        devices: createDevices({ withTeam, linkVerified, findings }),
       }),
     ],
   }).app;

@@ -2,7 +2,8 @@
 // in, in the typed-link form's place, with this server's origin and their Team's id filled in. Grace has Acme's
 // profile, given in the global setup (`seedGraceLaptopProfile`); Ada, Acme's Admin, has none. Another spec may link
 // Grace's laptop first (device-login.spec.ts), so this passes either way. The step's words, its states and the
-// refusals are MeConnectStep.test.tsx's.
+// refusals are MeConnectStep.test.tsx's. Grace's own laptop logged in with no user name is a Device of hers with no
+// link, which Your sessions names rather than telling her to connect it (#1535).
 //
 // Guard's card in an Admin's Your modules has a 5th step, their own laptop (#1214): Emmy, Maple's Admin, holds
 // `MAPLE_LAPTOPS` (the global setup's `seedMapleLaptopProfile`), so hers is "Connect your laptop", Done once she logs a
@@ -93,6 +94,48 @@ test("Grace, given a Laptop profile, sees the Connect step's two commands for Ac
     await expectTargets([device]);
   }
   await expectRings(page, [device]);
+});
+
+test("Grace logs her laptop in with no user name, hides her first day, and on a reload Your sessions says her laptop is connected but not linked (#1535)", async ({
+  page,
+  signIn,
+  request,
+  baseURL,
+}) => {
+  // Her laptop logs in to Acme over HTTP, as `guard-local login` calls it, sending no user name, and she approves its
+  // code as /device would: a Device of hers, with no link.
+  const started = await startLogin(request, baseURL!, ACME);
+  const token = await sessionToken(await signingKey(), baseURL!, GRACE, ACME, "member");
+  const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { userCode: started.user_code },
+  });
+  expect(approved.status()).toBe(204);
+  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
+  // Her first day hidden, as Hide does: the global setup stores it hidden already, so this keeps it so.
+  const hidden = await request.put(new URL("/api/me/first-day", baseURL).toString(), {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { dismissed: true },
+  });
+  expect(hidden.ok()).toBe(true);
+
+  await signIn(GRACE, ACME);
+  await page.goto("/me");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show your first day again" })).toBeVisible();
+  const sessions = page.getByRole("region", { name: "Your sessions" });
+  await expect(
+    sessions.getByText(
+      "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(sessions.getByText(/connect your laptop there/)).toHaveCount(0);
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSidewaysScroll(page);
+  }
 });
 
 /** Guard's card in Me's Your modules. */
