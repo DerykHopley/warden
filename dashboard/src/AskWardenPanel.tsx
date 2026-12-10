@@ -16,6 +16,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Finding, Role } from "@warden/contracts";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import {
@@ -594,14 +595,31 @@ export function AskWardenPanel(props: {
   }, [open]);
   // A mouse press in a body Tab passes over doesn't focus it, as on a body with no tabindex: Tab then goes on from where
   // the person clicked, to the Message input, not (in Firefox) to the page's header. The press takes the tabindex off
-  // until the button comes up, wherever it does.
+  // until the button comes up, wherever it does. The press listens for that itself, not from an effect: Firefox sends a
+  // tap's mouseup straight after its mousedown, before an effect would be set up (#1239). It takes the tabindex off at
+  // once (flushSync), before the browser focuses what was pressed: Firefox's tap renders nothing between its mousedown
+  // and mouseup, so the body would be focused with its tabindex on, and Tab would leave it for the page's header.
   const [pressed, setPressed] = useState(false);
-  useEffect(() => {
-    if (!pressed) return;
-    const released = () => setPressed(false);
+  const endPress = useRef<(() => void) | null>(null);
+  const press = () => {
+    endPress.current?.();
+    flushSync(() => setPressed(true));
+    const released = () => {
+      document.removeEventListener("mouseup", released, true);
+      endPress.current = null;
+      setPressed(false);
+    };
+    endPress.current = released;
     document.addEventListener("mouseup", released, true);
-    return () => document.removeEventListener("mouseup", released, true);
-  }, [pressed]);
+  };
+  // A panel that goes mid-press stops listening for the button.
+  useEffect(
+    () => () => {
+      const end = endPress.current;
+      if (end !== null) document.removeEventListener("mouseup", end, true);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -728,7 +746,7 @@ export function AskWardenPanel(props: {
         ref={bodyRef}
         tabIndex={skipsBody && !pressed ? -1 : undefined}
         onMouseDown={() => {
-          if (skipsBody) setPressed(true);
+          if (skipsBody) press();
         }}
       >
         {context.focus !== null && (

@@ -940,6 +940,29 @@ describe("the chat, with a Finding in focus", () => {
     expect(body.scrollTop).toBe(1008);
   });
 
+  it("a press in the body leaves no mouseup listener on the page when the panel goes before the button comes up", async () => {
+    // jsdom lays nothing out: the body says it's 900px tall and 0px high, so it overflows and Tab passes over it.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const shown = await openWithFocus(() => answerStream().response);
+    const body = panel().querySelector(".panel-body")!;
+    await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+
+    fireEvent.mouseDown(body);
+    const listening = added.mock.calls.filter(([type]) => type === "mouseup").map(([, l]) => l);
+    expect(listening).toHaveLength(1);
+    shown.unmount();
+
+    const stopped = removed.mock.calls.filter(
+      ([type, l]) => type === "mouseup" && l === listening[0],
+    );
+    expect(stopped).toHaveLength(1);
+  });
+
   it("while /api/me names another Team, asks nothing and says Warden's server isn't answering", async () => {
     let switched = false;
     const meNow = (team: string) => meIn(team, "member", { userId: "user_grace" })();
