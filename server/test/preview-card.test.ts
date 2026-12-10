@@ -2,12 +2,12 @@
 // tags, `og:image` and `og:url` made absolute from the origin the request reached, and the image is a 1200×630 PNG
 // served from that origin. The dashboard's real index.html and committed image, in a throwaway folder as a build has
 // them, so a tag dropped from the page fails here.
-import { copyFileSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { testApp, testKey } from "./helpers.ts";
+import { FRONTEND_API_HOST, testApp, testKey } from "./helpers.ts";
 
 const DASHBOARD = fileURLToPath(new URL("../../dashboard/", import.meta.url));
 const ORIGIN = "https://preview.warden.test";
@@ -146,5 +146,72 @@ describe("the preview card for shared links", () => {
       height: 630,
     });
     expect(bytes.equals(readFileSync(join(DASHBOARD, "public", "preview-card.png")))).toBe(true);
+  });
+});
+
+// The filled page's content depends on the request's Host, so a shared cache keyed on the path alone could hand one
+// Host's page to another (#1584): the page says `Vary: Host` and `Cache-Control: no-cache`, and nothing else does.
+describe("the origin-filled page's caching headers", () => {
+  // The CSP as it was before #1584, written out, so a change to it fails here.
+  const CSP =
+    "default-src 'self'; " +
+    `script-src 'self' https://${FRONTEND_API_HOST} https://challenges.cloudflare.com https://*.protect.clerk.com; ` +
+    `connect-src 'self' https://${FRONTEND_API_HOST} https://*.protect.clerk.com:*; ` +
+    "img-src 'self' https://img.clerk.com data:; " +
+    "worker-src 'self' blob:; " +
+    "style-src 'self' 'unsafe-inline'; " +
+    "frame-src 'self' https://challenges.cloudflare.com https://*.protect.clerk.com; " +
+    "form-action 'self'; " +
+    "base-uri 'self'; " +
+    "object-src 'none'; " +
+    "frame-ancestors 'none'";
+
+  /** A built dashboard with one hashed asset, as `vite build` names them. */
+  function dashboardWithAsset(): string {
+    const dir = builtDashboard();
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets", "index-Bx7f3kQ2.js"), "console.log('warden');\n");
+    return dir;
+  }
+
+  const varyNames = (res: Response) =>
+    (res.headers.get("vary") ?? "").split(",").map((name) => name.trim().toLowerCase());
+
+  it.each<[string, string, RequestInit]>([
+    ["GET /", `${ORIGIN}/`, {}],
+    ["HEAD /", `${ORIGIN}/`, { method: "HEAD" }],
+    ["Range GET /", `${ORIGIN}/`, { headers: { Range: "bytes=0-99" } }],
+    ["GET /overview, a route that falls back to the page", `${ORIGIN}/overview`, {}],
+    ["GET / with a Host that fails the origin check", "http://not_plain.warden.test/", {}],
+  ])("%s sends Vary: Host and Cache-Control: no-cache", async (_name, url, init) => {
+    const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
+    const res = await app.request(url, init);
+    expect(res.status).toBe(200);
+    expect(varyNames(res)).toContain("host");
+    expect(res.headers.get("cache-control")).toBe("no-cache");
+  });
+
+  it.each(["/assets/index-Bx7f3kQ2.js", "/preview-card.png"])(
+    "%s keeps its caching headers: no Cache-Control and no Vary: Host",
+    async (path) => {
+      const { app } = testApp({ publicPem, dashboardDir: dashboardWithAsset() });
+      const res = await app.request(`${ORIGIN}${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBeNull();
+      expect(varyNames(res)).not.toContain("host");
+    },
+  );
+
+  it("an API answer gains no Vary: Host", async () => {
+    const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
+    const res = await app.request(`${ORIGIN}/api/no-such-route`);
+    expect(res.status).toBe(404);
+    expect(varyNames(res)).not.toContain("host");
+  });
+
+  it("the page's Content-Security-Policy is unchanged", async () => {
+    const { app } = testApp({ publicPem, dashboardDir: builtDashboard() });
+    const res = await app.request(`${ORIGIN}/`);
+    expect(res.headers.get("content-security-policy")).toBe(CSP);
   });
 });
