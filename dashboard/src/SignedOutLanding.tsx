@@ -67,11 +67,12 @@ export const LANDING_VIDEO = {
 export const SIGN_IN_CHOICE = "/?sign-in=choose";
 
 /**
- * What Warden catches, between the totals and the modules (#1528): the owner's approved words of 2026-12-10, each an
- * example of a real Rule, trimmed to what Warden backs today (the ticket's decided comment): secrets by pattern, not
- * passwords; `.env` reads; a Patch Finding names the fixing version, as Patch opens no Fix PR; Vouch judges the VDA ISA
- * Controls its Rules cover. Each item is its bold lead, then the rest of its line. README.md's "What Warden catches"
- * carries the same list.
+ * What Warden catches, between the totals and the modules (#1528): the owner's approved words of 2026-12-10, the first
+ * five each an example of a real Rule and the last Vouch's Verdicts, trimmed to what Warden backs today (the ticket's
+ * decided comment): secrets by pattern, not passwords; `.env` reads; a KEV-listed CVE's priority is Urgent on its card,
+ * though lists sort by Severity; a Patch Finding names the fixing version, as Patch opens no Fix PR; Vouch judges the
+ * VDA ISA Controls its Rules cover. Each item is its bold lead, then the rest of its line. README.md's "What Warden
+ * catches" carries the same list.
  */
 const CATCHES = [
   {
@@ -92,7 +93,7 @@ const CATCHES = [
   },
   {
     lead: "A Dependency with a known security hole",
-    rest: ", flagged first when attackers are already using it, with the version that fixes it when one is known.",
+    rest: ", marked Urgent when attackers are already using it, with the version that fixes it when one is known.",
   },
   {
     lead: "Gaps before a TISAX audit",

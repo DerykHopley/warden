@@ -71,7 +71,7 @@ const CATCHES = [
   ],
   [
     "A Dependency with a known security hole",
-    ", flagged first when attackers are already using it, with the version that fixes it when one is known.",
+    ", marked Urgent when attackers are already using it, with the version that fixes it when one is known.",
   ],
   [
     "Gaps before a TISAX audit",

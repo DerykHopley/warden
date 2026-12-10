@@ -34,12 +34,13 @@ used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 - **An AI agent that can read your .env files of secrets**, and could send them anywhere.
 - **An AI agent that sent a secret off the machine, or ran a script downloaded from the internet**, spotted in its
   session afterwards.
-- **A Dependency with a known security hole**, flagged first when attackers are already using it, with the version
+- **A Dependency with a known security hole**, marked Urgent when attackers are already using it, with the version
   that fixes it when one is known.
 - **Gaps before a TISAX audit**: of the VDA ISA Controls Warden's checks cover, which you can already prove and which
   still need work.
 
-Each line is one example of a Rule Warden checks today; [What Warden checks](docs/rules.md) lists every Rule.
+The first five lines are each one example of a Rule Warden checks today, and [What Warden checks](docs/rules.md) lists
+every Rule. The last is Vouch's Verdicts on VDA ISA Controls, worked out from those Rules' Findings.
 
 ## What Warden reads and keeps
 
