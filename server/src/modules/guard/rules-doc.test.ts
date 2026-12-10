@@ -77,7 +77,7 @@ function tableRows(doc: string): Row[] {
 }
 
 /** The doc's rows by id: the last row for an id wins, so `duplicateRows` refuses a second one. */
-const rows = (doc: string) => new Map(tableRows(doc).map((row) => [row.id, row]));
+const rowsById = (doc: string) => new Map(tableRows(doc).map((row) => [row.id, row]));
 
 /** The ids with more than one row. */
 const duplicateRows = (doc: string) => {
@@ -96,7 +96,7 @@ const fixPrAnswer = (cell: string) => cell.split(":")[0]!.trim();
 
 /** The Rules the doc has no row for. */
 const missingRules = (doc: string) => {
-  const listed = rows(doc);
+  const listed = rowsById(doc);
   return RULE_IDS.filter((id) => !listed.has(id));
 };
 
@@ -109,7 +109,7 @@ const unknownRules = (doc: string) => [
 
 /** The Rules whose row has no example, or a Fix PR answer other than the code's. */
 const wrongExampleOrFixPr = (doc: string) => {
-  const listed = rows(doc);
+  const listed = rowsById(doc);
   return RULE_IDS.filter((id) => {
     const row = listed.get(id);
     return (
@@ -147,7 +147,7 @@ describe("docs/rules.md, What Warden checks", () => {
   });
 
   it("gives each Rule the title its Findings show", () => {
-    const doc = rows(readDoc());
+    const doc = rowsById(readDoc());
     const wrong = TITLED.filter((rule) => doc.get(rule.ruleId)?.title !== rule.title).map(
       (rule) => `${rule.ruleId}: ${JSON.stringify(doc.get(rule.ruleId)?.title)}`,
     );
@@ -165,13 +165,16 @@ describe("docs/rules.md, What Warden checks", () => {
     expect(unknownRules(doc)).toEqual(["guard/gone-rule"]);
   });
 
-  it("has one row per Rule, and names a duplicate", () => {
+  it("has one row per Rule", () => {
+    expect(duplicateRows(readDoc())).toEqual([]);
+  });
+
+  it("names a Rule with a second row", () => {
     const doc = readDoc().replace(
       `| \`${SECRET_IN_REPO}\``,
       `| \`${SECRET_IN_REPO}\` | A wrong title | x | Yes |\n| \`${SECRET_IN_REPO}\``,
     );
 
-    expect(duplicateRows(readDoc())).toEqual([]);
     expect(duplicateRows(doc)).toEqual([SECRET_IN_REPO]);
   });
 
@@ -184,7 +187,11 @@ describe("docs/rules.md, What Warden checks", () => {
     expect(wrongExampleOrFixPr(doc)).toEqual([PERMISSION_SKIP]);
   });
 
-  it("has each Rule's row under its section, and names a row under another", () => {
+  it("has each Rule's row under its section", () => {
+    expect(misplacedRows(readDoc())).toEqual([]);
+  });
+
+  it("names a Rule whose row is under another section", () => {
     const lines = readDoc().split("\n");
     const rowOf = (id: string) => lines.find((line) => line.startsWith(`| \`${id}\``))!;
     const moved = (id: string, after: string) =>
@@ -192,7 +199,6 @@ describe("docs/rules.md, What Warden checks", () => {
         line === rowOf(id) ? [] : line === rowOf(after) ? [line, rowOf(id)] : [line],
       );
 
-    expect(misplacedRows(readDoc())).toEqual([]);
     expect(misplacedRows(moved(SECRET_IN_REPO, UNAPPROVED_AI_TOOL).join("\n"))).toEqual([
       SECRET_IN_REPO,
     ]);
