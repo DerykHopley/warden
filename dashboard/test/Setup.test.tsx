@@ -465,6 +465,7 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
   describe("with the read app answering 503 (#1538)", () => {
     const LOST =
       "This Warden has lost its GitHub app settings, so another account can't be added. Whoever runs this Warden adds them again, with the steps below.";
+    const NOT_SET_UP = "GitHub isn't set up on this Warden.";
     const { summary, howTo } = howToIn(github, "How to set up the read-only app");
 
     it("tells an Admin under the linked line that this Warden lost its GitHub app settings, not that GitHub isn't set up, with the how-to closed, which they can open", async () => {
@@ -477,7 +478,7 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
         NEXT_STEP,
         LOST,
       ]);
-      expect(screen.queryByText("GitHub isn't set up on this Warden.")).toBeNull();
+      expect(screen.queryByText(NOT_SET_UP)).toBeNull();
       expect(howTo()).not.toHaveAttribute("open");
 
       await userEvent.click(summary());
@@ -503,7 +504,6 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
     // A refused installations read means Warden doesn't know whether the Team has one linked, so the 503 claims neither
     // line, and the how-to doesn't open by itself (#1577).
     describe("while the installations read is refused (#1577)", () => {
-      const NOT_SET_UP = "GitHub isn't set up on this Warden.";
       /** The 503's line, either one, and the asking line it shows while the installations are still read. */
       const expectNoAppLine = () => {
         expect(github().queryByText(NOT_SET_UP)).toBeNull();
@@ -532,15 +532,19 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
         },
       );
 
-      it("after a Retry that answers with a linked installation, shows the linked line and the lost-settings line, the how-to still closed", async () => {
+      /** An Admin's Setup with the read app's 503 in and the installations unanswered, then a Retry `then` answers. */
+      const retryAnswering = async (then: () => Response) => {
         let answer: () => Response = notAnswering;
         renderSetup("admin", { githubApp: notSetUp, installations: () => answer() });
         await github().findByText("Warden's server isn't answering");
         await ANSWERED_BY.writeApp();
-        expectNoAppLine();
 
-        answer = linkedOf(42);
+        answer = then;
         await userEvent.click(github().getByRole("button", { name: "Retry" }));
+      };
+
+      it("after a Retry that answers with a linked installation, shows the linked line and the lost-settings line, the how-to still closed", async () => {
+        await retryAnswering(linkedOf(42));
 
         await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
         expect(await github().findByText(LOST)).toBeInTheDocument();
@@ -549,15 +553,7 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       });
 
       it("after a Retry that answers with none linked, says GitHub isn't set up and opens the how-to", async () => {
-        let answer: () => Response = notAnswering;
-        renderSetup("admin", { githubApp: notSetUp, installations: () => answer() });
-        await github().findByText("Warden's server isn't answering");
-        await ANSWERED_BY.writeApp();
-        expectNoAppLine();
-        expect(howTo()).not.toHaveAttribute("open");
-
-        answer = () => json(200, { installations: [] });
-        await userEvent.click(github().getByRole("button", { name: "Retry" }));
+        await retryAnswering(() => json(200, { installations: [] }));
 
         expect(await github().findByText(NOT_SET_UP)).toBeInTheDocument();
         expect(github().queryByText(LOST)).toBeNull();

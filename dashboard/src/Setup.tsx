@@ -13,6 +13,7 @@ import {
   MAX_SCAN_ASSETS,
   startsScans,
   type ListedRepoBody,
+  type ReadInstallationBody,
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
@@ -44,6 +45,7 @@ import {
   tooManyTries,
   WRITE_ANCHOR,
   WRITE_APP,
+  type InstallationsResult,
   type WardenApp,
 } from "./github-setup.ts";
 import { HOOK_ANCHOR } from "./hook.ts";
@@ -266,20 +268,20 @@ type AppProps = PageProps & {
 type HowTo = (props: { startsOpen: boolean }) => ReactNode;
 
 /**
- * Whether the Team has a linked installation of an app, "loading" while that's still asked (#1538), or "unknown" when
- * the ask was refused (#1577).
+ * What's known of the Team's linked installations of an app: "linked" with one or more, "none" with none, "loading"
+ * while that's still asked (#1538), or "unknown" when the ask was refused (#1577).
  */
-type HasLinked = boolean | "loading" | "unknown";
+type HasLinked = "linked" | "none" | "loading" | "unknown";
 
 /** An app's section on Setup: its words, and its how-to when it has one. */
 type AppSectionProps = AppProps & {
   HowTo?: HowTo;
   onAnswered: OnAnswered;
   /**
-   * Whether the Team has a linked installation of the app; none when omitted. With one, the app's 503 means this Warden
-   * lost its settings: `words` say so, and the how-to stays closed until opened (#1538). Until it's known, a 503 shows
-   * the asking line, so its line and the how-to don't change under the reader. When the ask was refused, a 503 shows
-   * no line and the how-to stays closed: Warden can't say which line is true (#1577).
+   * What's known of the Team's linked installations of the app; "none" when omitted. With one, the app's 503 means this
+   * Warden lost its settings: `words` say so, and the how-to stays closed until opened (#1538). Until it's known, a 503
+   * shows the asking line, so its line and the how-to don't change under the reader. When the ask was refused, a 503
+   * shows no line and the how-to stays closed: Warden can't say which line is true (#1577).
    */
   hasLinked?: HasLinked;
 };
@@ -343,11 +345,12 @@ function AppNotReady({
   );
 }
 
-function InstallLink({ HowTo, onAnswered, hasLinked = false, ...props }: AppSectionProps) {
+function InstallLink({ HowTo, onAnswered, hasLinked = "none", ...props }: AppSectionProps) {
   const { result, retry, takesRetrysPlace } = useGitHubApp(props);
   const answered = result === "loading" ? null : result;
   useReportAnswered(answered !== null, props.words.section, onAnswered);
-  const notSetUp = answered?.kind === "not-set-up";
+  // A 503 shows by what's known of a linked installation, worked out here once; null for any other answer.
+  const notSetUp = answered?.kind === "not-set-up" ? hasLinked : null;
   return (
     <>
       {answered?.kind === "app" ? (
@@ -356,14 +359,14 @@ function InstallLink({ HowTo, onAnswered, hasLinked = false, ...props }: AppSect
             {props.words.install}
           </a>
         </p>
-      ) : notSetUp && hasLinked === "unknown" ? null : (
+      ) : notSetUp === "unknown" ? null : (
         <AppNotReady
-          result={notSetUp && hasLinked === "loading" ? "loading" : result}
+          result={notSetUp === "loading" ? "loading" : result}
           retry={retry}
           words={props.words}
         />
       )}
-      {HowTo !== undefined && <HowTo startsOpen={notSetUp && hasLinked === false} />}
+      {HowTo !== undefined && <HowTo startsOpen={notSetUp === "none"} />}
     </>
   );
 }
@@ -565,9 +568,7 @@ function WriteAppHowTo({ startsOpen }: { startsOpen: boolean }) {
  */
 function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
-  const { result } = installations;
-  const linked =
-    result !== "loading" && result.kind === "installations" ? result.installations : [];
+  const { linked, hasLinked } = linkedIn(installations.result);
   return (
     <>
       {linked.length > 0 && (
@@ -588,19 +589,24 @@ function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
         {...props}
         words={linked.length > 0 ? READ_WORDS_LINKED : READ_WORDS}
         HowTo={ReadAppHowTo}
-        hasLinked={
-          result === "loading"
-            ? "loading"
-            : result.kind === "installations"
-              ? linked.length > 0
-              : "unknown"
-        }
+        hasLinked={hasLinked}
       />
       {linked.length === 0 && (
         <ReadNotReady call={installations} loading="Loading the Team's GitHub link…" />
       )}
     </>
   );
+}
+
+/** The installations' read: the linked ones it answered (none while loading or refused), and what that says of them. */
+function linkedIn(result: InstallationsResult | "loading"): {
+  linked: ReadInstallationBody[];
+  hasLinked: HasLinked;
+} {
+  if (result === "loading") return { linked: [], hasLinked: "loading" };
+  if (result.kind !== "installations") return { linked: [], hasLinked: "unknown" };
+  const linked = result.installations;
+  return { linked, hasLinked: linked.length > 0 ? "linked" : "none" };
 }
 
 /** The Team's write grants, shown to every Role; who granted each (a Clerk user id) isn't shown. */
