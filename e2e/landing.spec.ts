@@ -5,6 +5,7 @@
 // records each `sso` call on `window.__WARDEN_E2E_SSO_CALLS__`; signing in is the stand-in's session set before the
 // next load, at the address the sign-in would come back to.
 import type { Page } from "@playwright/test";
+import { README_KEEPS_URL } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expectSmallLabel, labelColours } from "./label-look.ts";
 import { expect, GRACE, SIGNS_IN_ITSELF, test } from "./session.ts";
@@ -83,7 +84,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         const totals = page.getByRole("region", { name: "Warden so far" });
         await expect(totals.getByRole("term")).toHaveText(TOTALS.map(([name]) => name!));
         await expect(totals.getByRole("definition")).toHaveText(TOTALS.map(([, value]) => value!));
-        await expect(totals.getByText("Live totals, December 2026 · in beta")).toBeVisible();
+        await expect(totals.getByText("Totals as of December 2026 · in beta")).toBeVisible();
+        // Typed in by hand until #1285, so never called live (#1521).
+        await expect(page.locator("body")).not.toContainText("Live totals");
 
         const modules = page
           .getByRole("navigation", { name: "Warden", exact: true })
@@ -102,6 +105,75 @@ for (const colorScheme of ["light", "dark"] as const) {
     },
   );
 }
+
+// #1521: under Scan your repos, what access Warden takes and what it keeps, in the owner's words of 2026-12-10, with a
+// link to the README's section, as the first-day path's keeps line has.
+test(
+  "the hero says what access Warden takes under the two buttons, with a 44px link to What Warden reads and keeps",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      const at = `at ${width}px`;
+
+      const line = page.getByText(
+        "Read-only access to the Repos you pick · keeps no copy of your code · Fix PRs only if you add a separate app.",
+        { exact: true },
+      );
+      await expect(line, at).toBeVisible();
+      const keeps = page.getByRole("link", { name: "What Warden reads and keeps", exact: true });
+      await expect(keeps, at).toBeVisible();
+      await expect(keeps, at).toHaveAttribute("href", README_KEEPS_URL);
+
+      // Under both buttons: its top below each button's bottom.
+      const lineTop = (await line.boundingBox())!.y;
+      for (const name of ["Scan your repos", "See how it works"]) {
+        const button = (await page.getByRole("link", { name, exact: true }).boundingBox())!;
+        expect(lineTop, `the line under ${name} ${at}`).toBeGreaterThanOrEqual(
+          button.y + button.height,
+        );
+      }
+
+      for (const text of [line, keeps]) {
+        const size = await text.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+        expect(size, at).toBeGreaterThanOrEqual(13);
+      }
+      await expectTargets([keeps]);
+      await expectRings(page, [keeps]);
+    }
+  },
+);
+
+// #1521: the example card says it's an example to sighted visitors too, with a tag beside its heading; its region keeps
+// the name a screen reader hears.
+test(
+  "the example card shows an Example tag beside its Findings heading, and its region is still named Example Findings",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      const at = `at ${width}px`;
+
+      const example = page.getByRole("region", { name: "Example Findings", exact: true });
+      const heading = example.getByRole("heading", { level: 2, name: "Findings", exact: true });
+      const tag = example.getByText("Example", { exact: true });
+      await expect(heading, at).toBeVisible();
+      await expect(tag, at).toBeVisible();
+
+      // Next to the heading: to its right, on its line.
+      const h2 = (await heading.boundingBox())!;
+      const pill = (await tag.boundingBox())!;
+      expect(pill.x, `the tag right of the heading ${at}`).toBeGreaterThanOrEqual(h2.x + h2.width);
+      const middle = pill.y + pill.height / 2;
+      expect(middle, `the tag on the heading's line ${at}`).toBeGreaterThan(h2.y);
+      expect(middle, `the tag on the heading's line ${at}`).toBeLessThan(h2.y + h2.height);
+    }
+  },
+);
 
 // Spec #1448, story 11 (#1489): the landing page as the app's own front page. Its labels wear the app's Small label,
 // monospace stays on code alone (the example card's Rule ids), and the totals sit in the ruled cells What Warden checked

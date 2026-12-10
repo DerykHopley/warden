@@ -2,6 +2,7 @@
 // ticket's first comment). Not the signed-in person's landing page (`landingPage`, landing.ts), which `/` opens once
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
+import { README_KEEPS_URL } from "./install-cards.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
@@ -16,8 +17,13 @@ export const LANDING_TOTALS = {
     { name: "Scans run", value: 26 },
     { name: "Findings raised", value: 74 },
   ],
-  line: "Live totals, December 2026 · in beta",
+  // Not "live": the numbers are typed in (#1521).
+  line: "Totals as of December 2026 · in beta",
 } as const;
+
+/** What Scan your repos lets Warden reach and keep, under it in the hero: the owner's words of 2026-12-10 (#1521). */
+const ACCESS_LINE =
+  "Read-only access to the Repos you pick · keeps no copy of your code · Fix PRs only if you add a separate app.";
 
 /**
  * Sign in's address: the signed-out overview at `/`, its Discord button and email link. `sign-in` is one of the
@@ -197,9 +203,16 @@ export function SignedOutLanding() {
                 See how it works
               </a>
             </p>
+            <p className="landing-access">
+              <span>{ACCESS_LINE}</span> <a href={README_KEEPS_URL}>What Warden reads and keeps</a>
+            </p>
           </div>
           <section className="landing-example" aria-label="Example Findings">
-            <h2>Findings</h2>
+            {/* The tag beside the h2, not in it, so the heading's name stays "Findings" (#1521). */}
+            <div className="landing-example-head">
+              <h2>Findings</h2>
+              <span className="landing-example-tag">Example</span>
+            </div>
             <p className="landing-example-sub">3 open · Level: Standard</p>
             <ul>
               {EXAMPLE_FINDINGS.map(({ severity, word, title, rule }) => (
