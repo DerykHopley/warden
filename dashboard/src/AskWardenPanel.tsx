@@ -477,6 +477,8 @@ const NOT_ASKED = { kind: "not-asked" } as const;
 
 /** What the person does that ends the chat's hold on its newest message after the panel opens. */
 const PERSON_ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+/** What ends a mouse press in the panel's body: the button coming up, or a drag of selected text ending (#1515). */
+const PRESS_ENDS = ["mouseup", "dragend"] as const;
 
 /** What Tab reaches: a link, an enabled form control, a summary, or anything with a tabindex of 0 or more. */
 const TABBABLE =
@@ -598,25 +600,27 @@ export function AskWardenPanel(props: {
   // until the button comes up, wherever it does. The press listens for that itself, not from an effect: Firefox sends a
   // tap's mouseup straight after its mousedown, before an effect would be set up (#1239). It takes the tabindex off at
   // once (flushSync), before the browser focuses what was pressed: Firefox's tap renders nothing between its mousedown
-  // and mouseup, so the body would be focused with its tabindex on, and Tab would leave it for the page's header.
+  // and mouseup, so the body would be focused with its tabindex on, and Tab would leave it for the page's header. A drag
+  // of selected text ends with dragend, not mouseup, so the press ends with whichever comes first (#1515).
   const [pressed, setPressed] = useState(false);
   const endPress = useRef<(() => void) | null>(null);
   const press = () => {
     endPress.current?.();
     flushSync(() => setPressed(true));
     const released = () => {
-      document.removeEventListener("mouseup", released, true);
+      for (const type of PRESS_ENDS) document.removeEventListener(type, released, true);
       endPress.current = null;
       setPressed(false);
     };
     endPress.current = released;
-    document.addEventListener("mouseup", released, true);
+    for (const type of PRESS_ENDS) document.addEventListener(type, released, true);
   };
-  // A panel that goes mid-press stops listening for the button.
+  // A panel that goes mid-press stops listening for the press's end.
   useEffect(
     () => () => {
       const end = endPress.current;
-      if (end !== null) document.removeEventListener("mouseup", end, true);
+      if (end === null) return;
+      for (const type of PRESS_ENDS) document.removeEventListener(type, end, true);
     },
     [],
   );

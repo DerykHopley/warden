@@ -940,28 +940,52 @@ describe("the chat, with a Finding in focus", () => {
     expect(body.scrollTop).toBe(1008);
   });
 
-  it("a press in the body leaves no mouseup listener on the page when the panel goes before the button comes up", async () => {
+  it("a drag that ends with dragend, not mouseup, puts the body's tabindex back (#1515)", async () => {
     // jsdom lays nothing out: the body says it's 900px tall and 0px high, so it overflows and Tab passes over it.
     vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
     onTestFinished(() => {
       vi.restoreAllMocks();
     });
-    const shown = await openWithFocus(() => answerStream().response);
+    await openWithFocus(() => answerStream().response);
     const body = panel().querySelector(".panel-body")!;
     await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
-    const added = vi.spyOn(document, "addEventListener");
-    const removed = vi.spyOn(document, "removeEventListener");
 
     fireEvent.mouseDown(body);
-    const listening = added.mock.calls.filter(([type]) => type === "mouseup").map(([, l]) => l);
-    expect(listening).toHaveLength(1);
-    shown.unmount();
+    expect(body).not.toHaveAttribute("tabindex");
+    fireEvent.dragEnd(body);
 
-    const stopped = removed.mock.calls.filter(
-      ([type, l]) => type === "mouseup" && l === listening[0],
-    );
-    expect(stopped).toHaveLength(1);
+    await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
   });
+
+  it.each([
+    ["mouseup", fireEvent.mouseUp],
+    ["dragend", fireEvent.dragEnd],
+    ["the panel going", null],
+  ] as const)(
+    "a press in the body leaves no mouseup or dragend listener on the page once it ends by %s (#1515)",
+    async (_end, fire) => {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+      });
+      const shown = await openWithFocus(() => answerStream().response);
+      const body = panel().querySelector(".panel-body")!;
+      await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
+      const added = vi.spyOn(document, "addEventListener");
+      const removed = vi.spyOn(document, "removeEventListener");
+      const ends = ["dragend", "mouseup"];
+
+      fireEvent.mouseDown(body);
+      const listening = added.mock.calls.filter(([type]) => ends.includes(type));
+      expect(listening.map(([type]) => type).sort()).toEqual(ends);
+      if (fire === null) shown.unmount();
+      else fire(body);
+
+      for (const [type, listener] of listening) {
+        expect(removed.mock.calls.filter(([t, l]) => t === type && l === listener)).toHaveLength(1);
+      }
+    },
+  );
 
   it("while /api/me names another Team, asks nothing and says Warden's server isn't answering", async () => {
     let switched = false;

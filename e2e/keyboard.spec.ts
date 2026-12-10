@@ -202,6 +202,23 @@ test("in the open panel, a click on a message and then Tab reaches the Message i
   await expect(panel.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+test("in the open panel, a drag of a message's text leaves the body out of the Tab order (#1515)", async ({
+  page,
+}) => {
+  const panel = await openOverflowingChat(page);
+
+  // A drag of selected text ends with dragend, not mouseup: the press must still end with it.
+  const message = panel.locator('.chat-message[data-from="person"]').last();
+  await message.click({ clickCount: 3 });
+  await message.dragTo(panel.getByRole("textbox", { name: "Message" }));
+  await expect(panel.locator(".panel-body")).toHaveAttribute("tabindex", "-1");
+  // Tab starts from Close Ask Warden, the control just before the body, so a stop on the body would be the next one.
+  await panel.getByRole("button", { name: "Close Ask Warden" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(panel.locator(".panel-body")).not.toBeFocused();
+  await expect(panel.getByRole("button", { name: "Clear the focus" })).toBeFocused();
+});
+
 test.describe("with touch", () => {
   test.use({ hasTouch: true });
 
