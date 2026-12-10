@@ -274,19 +274,15 @@ describe("SetupPage", () => {
     ]);
   });
 
-  it.each<[Role, string]>([
-    ["admin", "Scan now to try again."],
-    ["lead", "Scan now to try again."],
-    ["member", "A Lead or an Admin can scan again."],
-  ])(
-    "as %s, says a failed row's Scan ended, that Warden couldn't finish it, and %j, with nothing else in the row (#1538)",
-    async (role, next) => {
+  it.each<Role>(["admin", "lead", "member"])(
+    "as %s, says a failed row's Scan ended, that Warden couldn't finish it, and that Role's next step, with nothing else in the row (#1538)",
+    async (role) => {
       renderSetup(role, { repos: reposOf(repo("lib", "failed")) });
 
       const row = within(await repos().findByRole("list")).getByRole("listitem");
       expect([...row.children].map((part) => part.textContent)).toEqual([
         "https://github.com/acme/lib",
-        `Failed, ${dayAndTimeWords(ENDED)}. Warden couldn't finish this Scan. ${next}`,
+        failedWords(role),
       ]);
     },
   );

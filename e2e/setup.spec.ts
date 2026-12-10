@@ -367,12 +367,12 @@ test("an Admin with the write app sees its install link, and opens the how-to to
 });
 
 // #1538: a Team with a linked installation on a Warden that has lost the read app's settings (its route answers 503),
-// and a repo whose last Scan failed. The linked installation, the 503 and the repo are faked in the browser; the words
-// and the how-to's states are Setup.test.tsx's, so this measures the new lines at each width.
+// and a repo whose last Scan failed. The linked installation, the 503 and the repo are faked in the browser. The words
+// and the how-to's states are Setup.test.tsx's, so this only finds the new lines and measures them at each width.
 const LOST_SETTINGS =
   "This Warden has lost its GitHub app settings, so another account can't be added. Whoever runs this Warden adds them again, with the steps below.";
 for (const width of [390, 1024, 1600]) {
-  test(`at ${width}px, an Admin whose Warden lost its GitHub app settings sees it under the linked line, the how-to closed, and a failed Scan's next step, nothing scrolling sideways (#1538)`, async ({
+  test(`at ${width}px, the lost-settings line and a failed Scan's row wrap, nothing scrolling sideways (#1538)`, async ({
     page,
     signIn,
   }) => {
@@ -418,15 +418,9 @@ for (const width of [390, 1024, 1600]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/setup");
 
-    const github = page.getByRole("region", { name: "GitHub" });
-    await expect(github.getByText(/^GitHub is linked: installation 42, /)).toBeVisible();
-    const lost = github.getByText(LOST_SETTINGS);
+    const lost = page.getByRole("region", { name: "GitHub" }).getByText(LOST_SETTINGS);
     await expect(lost).toBeVisible();
-    await expect(page.getByText("GitHub isn't set up on this Warden.")).toHaveCount(0);
-    await expect(github.locator("details")).not.toHaveAttribute("open");
-    const failed = page
-      .getByRole("region", { name: "Repos" })
-      .getByText(/^Failed, .+\. Warden couldn't finish this Scan\. Scan now to try again\.$/);
+    const failed = page.getByRole("region", { name: "Repos" }).getByText(/^Failed, /);
     await expect(failed).toBeVisible();
 
     const clientWidth = await expectNoSidewaysScroll(page);
