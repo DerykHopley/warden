@@ -1,11 +1,11 @@
 // The Control card (spec #341, slices 7a and 7b; docs/design.md: Control detail card): the Control the Overview has
-// focused, in the Ask Warden panel. Its ref, question and Catalogue credit show at once, from the Overview's row; its
-// Verdict, evidence and reviews once GET /api/vouch/catalogues/:id/controls/:ref answers, a Product Asset named from
-// GET /api/products, as on Findings. A read newer than the row asks the Overview to read it again. Under Reviews, a Lead
-// or an Admin confirms or overrides the Verdict (POST .../reviews), one review per submit, with no Confirm while the
-// newest review of a reviewed Control is already one; a Member reads who reviews it. Every string from the server is
-// shown as text. The panel keys it by Catalogue and ref, so a new Control asks again, and the earlier ask's answer, or
-// a review's, shows on no card.
+// focused, in the Ask Warden panel. Its ref and question show at once, from the Overview's row, and so does the
+// Catalogue's credit and licence, one line at its foot (#1541); its Verdict, evidence and reviews once
+// GET /api/vouch/catalogues/:id/controls/:ref answers, a Product Asset named from GET /api/products, as on Findings. A
+// read newer than the row asks the Overview to read it again. Under Reviews, a Lead or an Admin confirms or overrides
+// the Verdict (POST .../reviews), one review per submit, with no Confirm while the newest review of a reviewed Control
+// is already one; a Member reads who reviews it. Every string from the server is shown as text. The panel keys it by
+// Catalogue and ref, so a new Control asks again, and the earlier ask's answer, or a review's, shows on no card.
 import {
   atLeast,
   FINDINGS_VIEW_DEFAULTS,
@@ -334,13 +334,6 @@ export function ControlCard(props: {
       <h3 id={titleId} ref={titleRef} className="detail-title" tabIndex={-1}>
         {control.question}
       </h3>
-      <p className="muted">{catalogue.credit}</p>
-      <p className="muted catalogue-licence">
-        Licence:{" "}
-        <a href={catalogue.licence_url} target="_blank" rel="noreferrer">
-          {catalogue.licence}
-        </a>
-      </p>
       {result === "loading" ? (
         <p className="muted">{CONTROL_LOADING}</p>
       ) : result.kind === "control" ? (
@@ -371,6 +364,13 @@ export function ControlCard(props: {
           </button>
         </p>
       )}
+      {/* Legal text a reviewer reads once: at the foot, so Confirm and Override stay near the Verdict (#1541). */}
+      <p className="muted catalogue-licence control-credit">
+        {catalogue.credit} · Licence:{" "}
+        <a href={catalogue.licence_url} target="_blank" rel="noreferrer">
+          {catalogue.licence}
+        </a>
+      </p>
     </section>
   );
 }
