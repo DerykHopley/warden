@@ -605,7 +605,7 @@ test(
 );
 
 test(
-  "the video keeps 16:9 at 390, 1024 and 1600px, across the page's column up to 1100px, centred",
+  "the video keeps 16:9 at 390, 1024 and 1600px, across the page's column up to 1100px, centred, with the band's heading on the modules' left edge",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
     for (const width of [390, 1024, 1600]) {
@@ -619,6 +619,13 @@ test(
       const column = width - 32;
       expect(box.width, `the video's width ${at}`).toBeCloseTo(Math.min(column, 1100), 0);
       expect(box.x + box.width / 2, `the video centred ${at}`).toBeCloseTo(width / 2, 0);
+      // Only the video is capped and centred: the band's heading starts on the page column's left edge, as Guard's does.
+      const bandHeading = (await videoBand(page).getByRole("heading", { level: 2 }).boundingBox())!;
+      const guardHeading = (await page.locator("#guard h2").boundingBox())!;
+      expect(bandHeading.x, `the band's heading on the modules' left edge ${at}`).toBeCloseTo(
+        guardHeading.x,
+        0,
+      );
       await expectNoSidewaysScroll(page);
     }
   },

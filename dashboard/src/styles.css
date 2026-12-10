@@ -1887,11 +1887,11 @@ html {
 /* The video band under the hero (#1568), See how it works' target: "Warden in 20 seconds" (--font-head, the modules'
    1.75rem) and its line in --muted, then the video, 16:9 across the page's column up to 1100px, centred, with --radius
    corners and a 1px --line border; under it "What the video shows" (a disclosure, its summary a 45px target with the
-   focus ring) and the music credit in --muted, 0.875rem, its licence link a 45px target. As a module, a jump lands
-   its top at the window's, its scroll margin taking back the 5px (--ring-reach) the page keeps clear for a ring. */
+   focus ring) and the music credit in --muted, 0.875rem, its licence link a 45px target. Only the video is capped and
+   centred: the heading, line, disclosure and credit keep the page column's left edge, as the hero and modules do. As a
+   module, a jump lands its top at the window's, its scroll margin taking back the 5px (--ring-reach) the page keeps
+   clear for a ring. */
 .landing-video {
-  max-width: 1100px;
-  margin: 0 auto;
   padding: 24px 0 56px;
   scroll-margin-top: calc(-1 * var(--ring-reach));
 }
@@ -1915,7 +1915,9 @@ html {
 .landing-video video {
   display: block;
   width: 100%;
+  max-width: 1100px;
   height: auto;
+  margin: 0 auto;
   aspect-ratio: 16 / 9;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2025,7 +2027,7 @@ html {
   text-align: center;
 }
 
-/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links and See how it works jump to: rows
+/* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links jump to: rows
    between line rules, as the totals strip, the heading (--font-head) and its one-line summary (--muted) over three
    bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
    heading is never under it; the section's top padding keeps the heading off the window's edge, so a jump lands the

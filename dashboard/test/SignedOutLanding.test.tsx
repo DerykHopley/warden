@@ -14,6 +14,7 @@ import {
 import { EMAIL_SIGN_IN } from "../src/SignedOutOverview.tsx";
 import {
   LANDING_TOTALS,
+  LANDING_VIDEO,
   SIGN_IN_CHOICE,
   SignedOutLanding,
   showsLandingBeforeClerk,
@@ -110,10 +111,10 @@ describe("the landing page", () => {
     const { container } = render(<SignedOutLanding />);
     expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
       "href",
-      "#see-how-it-works",
+      `#${LANDING_VIDEO.id}`,
     );
-    expect(container.querySelector("#see-how-it-works")).toHaveAccessibleName(
-      "Warden in 20 seconds",
+    expect(container.querySelector(`#${LANDING_VIDEO.id}`)).toHaveAccessibleName(
+      LANDING_VIDEO.heading,
     );
     const links = [...container.querySelectorAll("a")];
     expect(links.length).toBeGreaterThan(1);

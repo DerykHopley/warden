@@ -67,7 +67,7 @@ export const SIGN_IN_CHOICE = "/?sign-in=choose";
 
 /**
  * Each module's section under the totals, with the owner's approved copy (#1304, 2026-12-08), word for word. The nav
- * links to each by its id, and See how it works to the first.
+ * links to each by its id.
  */
 const MODULES = [
   {
