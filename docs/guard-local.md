@@ -238,3 +238,7 @@ curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninsta
 
 With nothing installed, it says there's nothing to remove. If the binary is gone but its service, config or state
 is still there, it lists what's left: install again, then uninstall.
+
+Uninstalling takes out only Guard Local's own hooks. A laptop that also has the agent hook's managed block (from the
+claude.ai admin console's managed settings, the MDM policy for Claude Code or `managed-settings.json`) keeps it: an
+Admin takes it out as [Turning the hook off](agent-hook.md#turning-the-hook-off) says.
