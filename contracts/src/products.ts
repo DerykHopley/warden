@@ -48,7 +48,7 @@ const Dependencies = z
         ctx.addIssue({
           code: "custom",
           path: [i, "framework"],
-          message: `the same framework as dependencies[${earlier}]: each framework is listed once`,
+          message: `the same Dependency as dependencies[${earlier}]: each Dependency is listed once`,
         });
     });
   });
