@@ -591,6 +591,10 @@ export function MePage({
   // A Member's or a Lead's laptop connected but not linked, from Your sessions' answer (#1535): their step 2's Connect
   // step says so too (#1551). An Admin's Connect step, under Your sessions, doesn't read it.
   const [connectedNotLinked, setConnectedNotLinked] = useState(false);
+  // Their step 2's Connect step waits for Your sessions' first answer, on Findings' bound (#1588): inside it, the line
+  // is there from the step's first paint (#1556); past it, the step shows without the line, which comes in under its
+  // heading once the answer lands (#1587). A new Team gets a wait of its own.
+  const { waiting: connectWaiting } = useBoundedWait(shown !== null && !sessionsAnswered, me.team);
   useLandOnAnchor(
     shown !== null &&
       (!firstDayShown || pathStart !== null) &&
@@ -649,8 +653,9 @@ export function MePage({
             },
             // A Member's and a Lead's step 2 (#1378): the link form, or with a Laptop profile the Connect step, in
             // the button's place, and what Warden collects about them in its What does this mean?. The Connect step
-            // waits for Your sessions' answer, whose connected line opens it (#1551), so the line is there from its
-            // first paint and nothing under it drops when the answer lands (#1556); a refused read shows it without.
+            // waits for Your sessions' answer, whose connected line sits under its heading (#1551, #1587), so the line
+            // is there from its first paint and nothing under it drops when the answer lands (#1556); a refused read
+            // shows it without. It waits at most READ_WAIT_MS, then shows without the line until the answer (#1588).
             "link-laptop": {
               action: (titleId) => (
                 <>
@@ -667,7 +672,7 @@ export function MePage({
                       titleId={titleId}
                     />
                   )}
-                  {shown.hasLaptopProfile && me.team !== null && sessionsAnswered && (
+                  {shown.hasLaptopProfile && me.team !== null && !connectWaiting && (
                     <ConnectStep
                       team={me.team}
                       headingRef={connectRef}
@@ -955,7 +960,7 @@ function ConnectStep({
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
   inPath?: boolean;
-  /** A Device of the person's own with no link (#1551): the step opens by saying so, and keeps the commands. */
+  /** A Device of the person's own with no link (#1551): the step says so under its heading, and keeps the commands. */
   connectedNotLinked?: boolean;
 }) {
   const ownId = useId();
@@ -963,11 +968,12 @@ function ConnectStep({
   const Heading = inPath ? "h4" : "h3";
   return (
     <>
-      {connectedNotLinked && <p className="connected-line">{CONNECTED_NOT_LINKED_STEP}</p>}
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
       <Heading id={headingId} ref={headingRef} tabIndex={-1}>
         Connect your laptop
       </Heading>
+      {/* Under the heading, so a later sessions answer that brings or takes the line never moves it (#1587). */}
+      {connectedNotLinked && <p className="connected-line">{CONNECTED_NOT_LINKED_STEP}</p>}
       <p>
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.

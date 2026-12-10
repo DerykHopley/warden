@@ -4496,15 +4496,11 @@ button.path-step[aria-current="step"] {
   border-radius: var(--radius);
 }
 
+/* The Connect step's paragraphs, the connected-not-linked line under its heading among them (#1551, #1587): 12px above
+   each, so the line sits 12px under the heading and the paragraph 12px under the line (#1557). */
 .path-action .link-form + .notice,
 .path-action > p {
   margin: 12px 0 0;
-}
-
-/* The connected-not-linked line opening step 2's Connect step (#1551): the step's 12px paragraph gap under it too, as
-   between the Connect step's heading and its paragraph, so it doesn't sit flush on the heading (#1557). */
-.path-action > .connected-line {
-  margin-bottom: 12px;
 }
 
 .path-action .connect-step {
