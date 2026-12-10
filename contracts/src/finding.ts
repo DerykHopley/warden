@@ -200,10 +200,13 @@ export const SecretEvidence = z
   });
 export type SecretEvidence = z.infer<typeof SecretEvidence>;
 
-/** One Agent event as the Judge read it, redacted. There is no field for the event's raw content. */
+/**
+ * One Agent event as it was read, redacted: by the Judge, or by Warden's own checks. There is no field for the event's
+ * raw content.
+ */
 export const MaskedAgentEvent = z
   .strictObject({
-    /** Its 0-based position among the events the Judge read. */
+    /** Its 0-based position among the events read. */
     seq: z.int().min(0),
     at: DateTime,
     /** The hook event name, such as `PreToolUse`. */
@@ -215,7 +218,8 @@ export const MaskedAgentEvent = z
   .readonly()
   .register(contractsRegistry, {
     id: "MaskedAgentEvent",
-    description: "One redacted Agent event the Judge relied on.",
+    description:
+      "One redacted Agent event a Finding cites: one the Judge relied on, or one Warden's own checks found.",
   });
 export type MaskedAgentEvent = z.infer<typeof MaskedAgentEvent>;
 
@@ -229,12 +233,15 @@ export const EventsHash = z
  */
 export const SAFEAGENTS_FLAGGED_RULE: RuleId = "guard/safeagents-flagged";
 
-/** What a Judge's Finding keeps of an Agent session after its events are dropped (ADR 0007, threat J8). */
+/**
+ * What an Agent session Finding keeps of its session after its events are dropped (ADR 0007, threat J8): the events the
+ * Judge relied on, or for a SafeAgents-flagged Finding the checks Warden found itself (#1445).
+ */
 export const SessionEvidence = z
   .strictObject({
     events: z.array(MaskedAgentEvent).min(1).max(50).readonly(),
     events_read: z.int().min(1),
-    /** `agentEventsHash()` of every redacted event the Judge read, in order. */
+    /** `agentEventsHash()` of every redacted event read (by the Judge, or by Warden's own checks), in order. */
     events_hash: EventsHash,
   })
   .superRefine((evidence, ctx) => {
@@ -257,14 +264,15 @@ export const SessionEvidence = z
         code: "custom",
         path: ["events_read"],
         message:
-          "events_read counts every event the Judge read: at least the events kept, and above the last seq",
+          "events_read counts every event read: at least the events kept, and above the last seq",
       });
     }
   })
   .readonly()
   .register(contractsRegistry, {
     id: "SessionEvidence",
-    description: "The masked events a Judge relied on, and a hash of all it read.",
+    description:
+      "The masked events a Finding cites (the ones the Judge relied on, or the ones Warden's own checks found), and a hash of every event read.",
   });
 export type SessionEvidence = z.infer<typeof SessionEvidence>;
 
@@ -324,7 +332,8 @@ function checkProblem(
     ctx.addIssue({
       code: "custom",
       path: ["evidence", "session"],
-      message: "an Agent session's evidence keeps the masked events the Judge relied on",
+      message:
+        "an Agent session's evidence keeps the masked events it cites: the ones the Judge relied on, or the ones Warden's own checks found",
     });
   }
   if (problem.evidence && !onSession && problem.evidence.session) {

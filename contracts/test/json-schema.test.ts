@@ -21,6 +21,17 @@ describe("the committed JSON Schema files", () => {
     }
   });
 
+  // A SafeAgents Finding cites the checks Warden found, not events the Judge relied on (#1445).
+  it("describe session evidence for both the Judge's Findings and Warden's own checks", async () => {
+    const { $defs } = JSON.parse((await renderJsonSchemas()).get("Finding.json")!);
+    expect($defs.SessionEvidence.description).toBe(
+      "The masked events a Finding cites (the ones the Judge relied on, or the ones Warden's own checks found), and a hash of every event read.",
+    );
+    expect($defs.MaskedAgentEvent.description).toBe(
+      "One redacted Agent event a Finding cites: one the Judge relied on, or one Warden's own checks found.",
+    );
+  });
+
   /** Whitespace beyond ASCII that the not-blank rule counts as blank: no-break space, ideographic space, BOM. */
   const UNICODE_BLANKS = [
     [0xa0],
