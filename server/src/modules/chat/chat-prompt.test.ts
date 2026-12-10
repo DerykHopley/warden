@@ -1,6 +1,12 @@
 // Ask Warden's prompt (spec #1072, slice 1a): the focused Finding's record as tagged, untrusted data in the user
 // message, the instructions alone in the system message, and a session's oldest events cut to fit the input budget.
-import { fingerprint, Finding, type MaskedAgentEvent, type Observation } from "@warden/contracts";
+import {
+  fingerprint,
+  Finding,
+  SAFEAGENTS_FLAGGED_RULE,
+  type MaskedAgentEvent,
+  type Observation,
+} from "@warden/contracts";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import { describe, expect, it } from "vitest";
 import { packRule } from "../guard/default-pack.ts";
@@ -65,6 +71,37 @@ describe("chatPrompt's record", () => {
       '<agent_event seq="4" at="2026-11-24T10:00:01Z" name="PostToolUse" tool="Bash">STRIPE_KEY=****a1b2</agent_event>',
     );
     expect(record).not.toContain("The Rule's fix");
+  });
+
+  it("says a Judge Finding's events are the ones the Judge relied on, of those it read (#1445)", () => {
+    const printed = DEMO_OBSERVATIONS.printed;
+    const finding = findingFrom(printed);
+
+    const record = recordIn(chatPrompt({ finding, assessment: null }, QUESTION).user);
+
+    expect(record).toContain(
+      `Agent events: the ${printed.evidence.session!.events.length} the Judge relied on, of the ${printed.evidence.session!.events_read} it read`,
+    );
+  });
+
+  it("says a SafeAgents Finding's events are the checks Warden found itself, never the Judge (#1445)", () => {
+    const printed = DEMO_OBSERVATIONS.printed;
+    const session = {
+      ...printed.evidence.session!,
+      events: [printed.evidence.session!.events[0]!],
+    };
+    const finding = findingFrom({
+      ...printed,
+      rule_id: SAFEAGENTS_FLAGGED_RULE,
+      evidence: { summary: "SafeAgents flagged 1 tool call in this session.", session },
+    });
+
+    const record = recordIn(chatPrompt({ finding, assessment: null }, QUESTION).user);
+
+    expect(record).toContain(
+      `Agent events: the 1 flagged SafeAgents check Warden found itself, not the Judge, of the ${session.events_read} events Warden read`,
+    );
+    expect(record).not.toContain("relied on");
   });
 });
 

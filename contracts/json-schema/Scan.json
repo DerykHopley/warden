@@ -162,7 +162,7 @@
     },
     "SessionEvidence": {
       "readOnly": true,
-      "description": "The masked events a Judge relied on, and a hash of all it read.",
+      "description": "The masked events a Finding cites (the ones the Judge relied on, or the ones Warden's own checks found), and a hash of every event read.",
       "type": "object",
       "properties": {
         "events": {
@@ -180,7 +180,7 @@
     },
     "MaskedAgentEvent": {
       "readOnly": true,
-      "description": "One redacted Agent event the Judge relied on.",
+      "description": "One redacted Agent event a Finding cites: one the Judge relied on, or one Warden's own checks found.",
       "type": "object",
       "properties": {
         "seq": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },

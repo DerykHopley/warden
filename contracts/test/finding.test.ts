@@ -13,7 +13,7 @@ import {
   sessionLocation,
   settingLocation,
 } from "./fixtures.ts";
-import { expectRefused } from "./refused.ts";
+import { expectIssueAt, expectRefused } from "./refused.ts";
 import { AWS_KEY } from "./secret-fixtures.ts";
 
 describe("Finding", () => {
@@ -186,6 +186,13 @@ describe("Finding", () => {
       Finding,
       { ...findingOfEachAssetKind.agent_session, evidence: { summary: "The agent printed .env" } },
       "session",
+    );
+    // A SafeAgents Finding cites the checks Warden found, not events the Judge relied on (#1445).
+    expectIssueAt(
+      Finding,
+      { ...findingOfEachAssetKind.agent_session, evidence: { summary: "The agent printed .env" } },
+      ["evidence", "session"],
+      /^an Agent session's evidence keeps the masked events it cites: the ones the Judge relied on, or the ones Warden's own checks found$/,
     );
     for (const value of [
       findingOfEachAssetKind.repo,
