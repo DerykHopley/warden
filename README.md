@@ -17,6 +17,8 @@ through tools; its eval ([report](docs/eval/chat-report.md)) checks one call aga
 **Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Sign-in is through Clerk, and
 you join a Team there by Invitation, so without one you may not get past sign-in.
 
+**Showcase:** [Warden on the Turing College showcase](https://showcase.turingcollege.com/project/8b59cfb1-ffde-4f3a-a28f-4a1ed3d3dea6).
+
 One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
 Sign-in is Clerk; the database is Postgres 17. It must offer the pgvector extension, kept for a later search but not
 used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
