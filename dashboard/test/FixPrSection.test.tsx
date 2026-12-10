@@ -580,8 +580,9 @@ describe("opening a Fix PR", () => {
       openFixPr: () => Promise.reject(new TypeError("Failed to fetch")),
     });
     await userEvent.click(await openButton(card));
-    expect(await card.findByRole("alert")).toHaveTextContent(
-      "Warden's server didn't answer, so a Fix PR may have been opened. Open a Fix PR again: it gives back the one already open.",
+    const alert = await card.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Warden's server didn't answer, so a Fix PR may have been opened. Warden looked again: if it was, it shows here.",
     );
     await vi.waitFor(() =>
       expect(callsTo(FIX_PR_PATH).filter(([, init]) => init?.method !== "POST")).toHaveLength(2),
