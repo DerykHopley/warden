@@ -1,6 +1,6 @@
 // The Products page (stories 1 and 2, read half): the Team's Products with their Repo URLs and dependencies, the same
 // for every Role, with nothing to change them; and each answer the page's calls can get.
-import { act, render, screen, within } from "@testing-library/react";
+import { act, getRoles, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -400,31 +400,31 @@ describe("ProductsPage's Product form", () => {
 
   it("lists the frameworks by name in the API's order, never offering one picked in another row", async () => {
     await openAdd();
-    const addFramework = () => form().getByRole("button", { name: "Add a framework" });
+    const addFramework = () => form().getByRole("button", { name: "Add a Dependency" });
 
     await userEvent.click(addFramework());
-    const first = form().getByRole("combobox", { name: "Framework, Langflow" });
+    const first = form().getByRole("combobox", { name: "Dependency, Langflow" });
     expect(optionsOf(first)).toEqual(["Langflow", "LiteLLM", "LlamaIndex", "Ollama"]);
 
     await userEvent.click(addFramework());
-    const second = form().getByRole("combobox", { name: "Framework, LiteLLM" });
+    const second = form().getByRole("combobox", { name: "Dependency, LiteLLM" });
     expect(optionsOf(first)).toEqual(["Langflow", "LlamaIndex", "Ollama"]);
     expect(optionsOf(second)).toEqual(["LiteLLM", "LlamaIndex", "Ollama"]);
 
     await userEvent.selectOptions(second, "Ollama");
     expect(optionsOf(first)).toEqual(["Langflow", "LiteLLM", "LlamaIndex"]);
-    expect(form().getByRole("combobox", { name: "Framework, Ollama" })).toBe(second);
+    expect(form().getByRole("combobox", { name: "Dependency, Ollama" })).toBe(second);
 
     await userEvent.click(addFramework());
-    expect(form().getByRole("combobox", { name: "Framework, LiteLLM" })).toHaveValue("litellm");
+    expect(form().getByRole("combobox", { name: "Dependency, LiteLLM" })).toHaveValue("litellm");
     await userEvent.click(addFramework());
-    expect(form().getByRole("combobox", { name: "Framework, LlamaIndex" })).toBeInTheDocument();
-    expect(form().queryByRole("button", { name: "Add a framework" })).not.toBeInTheDocument();
+    expect(form().getByRole("combobox", { name: "Dependency, LlamaIndex" })).toBeInTheDocument();
+    expect(form().queryByRole("button", { name: "Add a Dependency" })).not.toBeInTheDocument();
   });
 
   it("starts a new framework row on Library, not internet-facing, with a blank version", async () => {
     await openAdd();
-    await userEvent.click(form().getByRole("button", { name: "Add a framework" }));
+    await userEvent.click(form().getByRole("button", { name: "Add a Dependency" }));
 
     expect(form().getByRole("textbox", { name: "Version, Langflow" })).toHaveValue("");
     const usage = form().getByRole("combobox", { name: "Usage, Langflow" });
@@ -461,8 +461,8 @@ describe("ProductsPage's Product form", () => {
       form().getByRole("textbox", { name: "Repo URL 2" }),
       "https://github.com/acme/docs",
     );
-    await userEvent.click(form().getByRole("button", { name: "Add a framework" }));
-    await userEvent.click(form().getByRole("button", { name: "Add a framework" }));
+    await userEvent.click(form().getByRole("button", { name: "Add a Dependency" }));
+    await userEvent.click(form().getByRole("button", { name: "Add a Dependency" }));
     await userEvent.type(form().getByRole("textbox", { name: "Version, LiteLLM" }), "1.2.3");
     await userEvent.selectOptions(
       form().getByRole("combobox", { name: "Usage, LiteLLM" }),
@@ -502,7 +502,7 @@ describe("ProductsPage's Product form", () => {
     expect(form().getByRole("textbox", { name: "Repo URL 2" })).toHaveValue(
       "https://github.com/acme/chat-infra",
     );
-    expect(form().getByRole("combobox", { name: "Framework, Langflow" })).toHaveValue("langflow");
+    expect(form().getByRole("combobox", { name: "Dependency, Langflow" })).toHaveValue("langflow");
     expect(form().getByRole("textbox", { name: "Version, Langflow" })).toHaveValue("1.4.0");
     expect(form().getByRole("combobox", { name: "Usage, Langflow" })).toHaveValue("self_hosted");
     expect(form().getByRole("checkbox", { name: "Internet-facing, Langflow" })).toBeChecked();
@@ -532,6 +532,50 @@ describe("ProductsPage's Product form", () => {
         ],
       },
     });
+  });
+
+  // #1530: the glossary's word. The legend names the group, so each row's field label is Name, not the legend again.
+  it("heads the rows Dependencies, each row's first field labelled Name and named Dependency, <name>", async () => {
+    await openEdit();
+
+    const group = form().getByRole("group", { name: "Dependencies" });
+    const select = within(group).getByRole("combobox", { name: "Dependency, Langflow" });
+    expect(select.closest("label")?.querySelector(".field-label")).toHaveTextContent(/^Name$/);
+    expect(within(group).getByRole("button", { name: "Add a Dependency" })).toBeInTheDocument();
+  });
+
+  /** Every element on the page whose text or accessible name holds "framework", in any case. */
+  function saysFramework(): string[] {
+    const page = document.body;
+    const named = Object.keys(getRoles(page)).flatMap((role) =>
+      within(page)
+        .queryAllByRole(role, { name: /framework/i, hidden: true })
+        .map((element) => `${role}: ${element.outerHTML}`),
+    );
+    return /framework/i.test(page.textContent ?? "") ? [page.textContent ?? "", ...named] : named;
+  }
+
+  it.each<[string, () => Promise<unknown>]>([
+    [
+      "with Add's form open on two rows",
+      async () => {
+        await openAdd();
+        await userEvent.click(form().getByRole("button", { name: "Add a Dependency" }));
+        await userEvent.click(form().getByRole("button", { name: "Add a Dependency" }));
+      },
+    ],
+    ["with Edit's form open", () => openEdit()],
+    [
+      "with the Dependency list failing",
+      async () => {
+        renderProducts("admin", { frameworks: failsWith(500, "Something went wrong") });
+        await screen.findByText("Couldn't load the Dependency list.");
+      },
+    ],
+  ])("says no framework in the list and its form %s", async (_case, shown) => {
+    await shown();
+    await screen.findByRole("heading", { level: 2, name: "Search" });
+    expect(saysFramework()).toEqual([]);
   });
 
   it.each([
@@ -934,34 +978,34 @@ describe("ProductsPage's Product form", () => {
       await escClosesTo("edit");
     });
 
-    it("Remove on a framework row puts focus on the next row's framework, else the one before, else Add a framework", async () => {
-      const framework = (name: string) =>
-        form().getByRole("combobox", { name: `Framework, ${name}` });
+    it("Remove on a Dependency row puts focus on the next row's Dependency, else the one before, else Add a Dependency", async () => {
+      const dependency = (name: string) =>
+        form().getByRole("combobox", { name: `Dependency, ${name}` });
 
       await openEdit();
       await enterOn(button("Remove Langflow"));
-      expect(framework("LiteLLM")).toHaveFocus();
+      expect(dependency("LiteLLM")).toHaveFocus();
       await escClosesTo("edit");
 
       await editAgain();
       await enterOn(button("Remove LiteLLM"));
-      expect(framework("Langflow")).toHaveFocus();
+      expect(dependency("Langflow")).toHaveFocus();
       await escClosesTo("edit");
 
       await editAgain();
       await userEvent.click(button("Remove LiteLLM"));
       await enterOn(button("Remove Langflow"));
-      expect(form().queryByRole("combobox", { name: /^Framework/ })).not.toBeInTheDocument();
-      expect(button("Add a framework")).toHaveFocus();
+      expect(form().queryByRole("combobox", { name: /^Dependency/ })).not.toBeInTheDocument();
+      expect(button("Add a Dependency")).toHaveFocus();
       await escClosesTo("edit");
     });
 
-    it("Add a framework adding the last framework puts focus on the new row's framework", async () => {
+    it("Add a Dependency adding the last Dependency puts focus on the new row's Dependency", async () => {
       await openAdd();
-      for (let i = 0; i < 3; i++) await userEvent.click(button("Add a framework"));
-      await enterOn(button("Add a framework"));
-      expect(form().queryByRole("button", { name: "Add a framework" })).not.toBeInTheDocument();
-      expect(form().getByRole("combobox", { name: "Framework, Ollama" })).toHaveFocus();
+      for (let i = 0; i < 3; i++) await userEvent.click(button("Add a Dependency"));
+      await enterOn(button("Add a Dependency"));
+      expect(form().queryByRole("button", { name: "Add a Dependency" })).not.toBeInTheDocument();
+      expect(form().getByRole("combobox", { name: "Dependency, Ollama" })).toHaveFocus();
       await escClosesTo("add");
     });
 
@@ -1311,7 +1355,7 @@ describe("ProductsPage's Product form", () => {
     });
     await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
 
-    expect(screen.getByText("Couldn't load the frameworks.")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the Dependency list.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add a Product" })).toBeDisabled();
     expect(product("Chat assistant").getByRole("button", { name: /^Edit/ })).toBeDisabled();
 
@@ -1320,7 +1364,7 @@ describe("ProductsPage's Product form", () => {
       expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled(),
     );
     expect(product("Chat assistant").getByRole("button", { name: /^Edit/ })).toBeEnabled();
-    expect(screen.queryByText("Couldn't load the frameworks.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the Dependency list.")).not.toBeInTheDocument();
     expect(dependencyRows("Chat assistant")[0]).toBe("Langflow 1.4.0 Self-hosted internet-facing");
   });
 
@@ -1330,7 +1374,7 @@ describe("ProductsPage's Product form", () => {
     const again = deferred<Response>();
     const answers = [() => json(500, { error: "Something went wrong" }), () => again.promise];
     renderProducts("admin", { frameworks: () => answers.shift()!() });
-    await screen.findByText("Couldn't load the frameworks.");
+    await screen.findByText("Couldn't load the Dependency list.");
     const retry = screen.getByRole("button", { name: "Retry" });
     const asks = () => callsTo("/api/patch/frameworks");
     expect(asks()).toHaveLength(1);
@@ -1357,7 +1401,7 @@ describe("ProductsPage's Product form", () => {
   async function retriedNames(again: () => Response | Promise<Response>) {
     const answers = [() => json(500, { error: "Something went wrong" }), again];
     renderProducts("admin", { frameworks: () => answers.shift()!() });
-    await screen.findByText("Couldn't load the frameworks.");
+    await screen.findByText("Couldn't load the Dependency list.");
     const retry = screen.getByRole("button", { name: "Retry" });
     act(() => retry.focus());
     await userEvent.keyboard("{Enter}");
@@ -1369,7 +1413,7 @@ describe("ProductsPage's Product form", () => {
     await retriedNames(() => json(200, { frameworks: FRAMEWORKS }));
     const add = screen.getByRole("button", { name: "Add a Product" });
     await vi.waitFor(() => expect(add).toBeEnabled());
-    expect(screen.queryByText("Couldn't load the frameworks.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the Dependency list.")).not.toBeInTheDocument();
     expect(add).toHaveFocus();
     expect(add.closest(".products-toolbar")).toContainElement(
       document.activeElement as HTMLElement,
@@ -1893,10 +1937,10 @@ describe("ProductsPage opened at a Product's anchor", () => {
   });
 });
 
-// #971: a new person couldn't tell what a Product is, or why it has both Repo URLs and frameworks.
+// #971: a new person couldn't tell what a Product is, or why it has both Repo URLs and Dependencies.
 describe("ProductsPage's line under its heading", () => {
   const EXPLAINER =
-    "A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to tie it to them, and the frameworks it uses with their versions: Warden checks those versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.";
+    "A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to tie it to them, and the Dependencies it uses with their versions: Warden checks those versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.";
 
   /** The element right under the "Products" heading: the line, muted. */
   function expectLineUnderHeading() {
