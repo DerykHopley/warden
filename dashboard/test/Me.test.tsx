@@ -291,7 +291,7 @@ describe("MePage", () => {
       within(block)
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
-    ).toEqual(["Vouch"]);
+    ).toEqual(["Vouch · audit readiness"]);
     expect(within(block).getByText("Set up")).toBeVisible();
   });
 
@@ -341,7 +341,7 @@ describe("an Admin's first day path (#1358)", () => {
       ]);
   /** A module's steps in its card: the step's text and its link. */
   const moduleSteps = (module: string) =>
-    within(within(yourModules()!).getByRole("region", { name: module }))
+    within(within(yourModules()!).getByRole("region", { name: new RegExp(`^${module} · `) }))
       .getAllByRole("listitem")
       .map((item) => [item.textContent, within(item).getByRole("link").getAttribute("href")]);
   /** What the card says: its kicker, its title, what you'll get (or Done.), and its one link. */
@@ -845,7 +845,11 @@ describe("an Admin's first day path (#1358)", () => {
 
     const block = await screen.findByRole("region", { name: "Your modules" });
     expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
+      [
+        "Guard · AI agent and repo checks",
+        "See what your AI coding agents and Repos are exposed to.",
+        "1 of 5 done",
+      ],
     ]);
     expect(before(screen.getByRole("button", { name: "Show your first day again" }), block)).toBe(
       true,
@@ -897,8 +901,8 @@ describe("an Admin's first day path (#1358)", () => {
     await yourSessions();
 
     expect(moduleCards().map(([name, , state]) => [name, state])).toEqual([
-      ["Guard", "2 of 5 done"],
-      ["Patch", "1 of 2 done"],
+      ["Guard · AI agent and repo checks", "2 of 5 done"],
+      ["Patch · vulnerable Dependencies (CVEs)", "1 of 2 done"],
     ]);
     expect(listReads()).toEqual([0, 0, 0, 0, 0]);
     expect(callsTo("/api/overview")).toHaveLength(1);
@@ -948,7 +952,10 @@ describe("an Admin's first day path (#1358)", () => {
     await screen.findByRole("region", { name: "Your modules" });
 
     // Vouch has no step Done, so its card doesn't show.
-    expect(moduleCards().map(([name]) => name)).toEqual(["Guard", "Patch"]);
+    expect(moduleCards().map(([name]) => name)).toEqual([
+      "Guard · AI agent and repo checks",
+      "Patch · vulnerable Dependencies (CVEs)",
+    ]);
     expect(moduleSteps("Guard").slice(0, 4)).toEqual([
       ["Connect GitHub Done", "/setup#setup-github"],
       ["Choose Repos Done", "/setup#setup-repos"],
@@ -975,7 +982,11 @@ describe("an Admin's first day path (#1358)", () => {
 
     expect(section).toBeVisible();
     expect(moduleCards()).toEqual([
-      ["Guard", "See what your AI coding agents and Repos are exposed to.", "2 of 5 done"],
+      [
+        "Guard · AI agent and repo checks",
+        "See what your AI coding agents and Repos are exposed to.",
+        "2 of 5 done",
+      ],
     ]);
     expect(before(within(section).getByRole("region", { name: "You're set up" }), block)).toBe(
       true,
@@ -1206,7 +1217,11 @@ describe("an Admin's first day path (#1358)", () => {
         await screen.findByRole("region", { name: "Your modules" });
         expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
         expect(moduleCards()).toEqual([
-          ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
+          [
+            "Guard · AI agent and repo checks",
+            "See what your AI coding agents and Repos are exposed to.",
+            "1 of 5 done",
+          ],
         ]);
         expect(moduleSteps("Guard")).toEqual([...TEAM_STEPS, pending]);
 
@@ -1979,12 +1994,12 @@ describe("You're set up (#1391)", () => {
         "Check each tool call your agents make on your Team's laptops, before it runs.",
       ],
       [
-        "Patch: add a Product",
+        "Patch · vulnerable Dependencies (CVEs): add a Product",
         "/products",
         "Know when software you ship has a known vulnerability.",
       ],
       [
-        "Vouch: turn on a Catalogue",
+        "Vouch · audit readiness: turn on a Catalogue",
         "/setup#setup-catalogues",
         "See how ready you are for an audit, like TISAX or ISO 27001.",
       ],

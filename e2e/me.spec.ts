@@ -771,8 +771,8 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
     "Let Warden open Fix PRs",
     "Turn on the agent hook",
     "Install Guard Local",
-    "Patch: add a Product",
-    "Vouch: turn on a Catalogue",
+    "Patch · vulnerable Dependencies (CVEs): add a Product",
+    "Vouch · audit readiness: turn on a Catalogue",
   ]);
   // Read with `evaluate` on the list, never `evaluateAll` on its links: `evaluateAll` finds them in the page's own world,
   // where naming the list and You're set up (their `aria-labelledby`, read as `ariaLabelledByElements`) crashes
@@ -798,7 +798,9 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
 
   // Your modules shows under You're set up, the first day still showing.
   const modules = page.getByRole("region", { name: "Your modules" });
-  await expect(modules.getByRole("heading", { level: 3, name: "Guard" })).toBeVisible();
+  await expect(
+    modules.getByRole("heading", { level: 3, name: "Guard · AI agent and repo checks" }),
+  ).toBeVisible();
   await expect(firstDay).toBeVisible();
   const below = await setUp.evaluate(
     (set, after) => (set.compareDocumentPosition(after!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
