@@ -6,7 +6,8 @@
 //
 // The page is always answered whole, as a 200: a Range request (some link-preview crawlers send one) would otherwise
 // get a part of the template, its placeholder unfilled, so the byte-range headers go. A HEAD gets the filled page's
-// length, the same as its GET. Every other header stays as `serveStatic` made it.
+// length, the same as its GET. It says `Vary: Host` and `Cache-Control: no-cache`, as its content depends on the Host
+// (#1584). Every other header stays as `serveStatic` made it.
 import { readFile } from "node:fs/promises";
 import type { Context, MiddlewareHandler } from "hono";
 import { ownOrigin, PLAIN_ORIGIN } from "./own-origin.ts";
@@ -57,6 +58,10 @@ export function fillOwnOrigin(): MiddlewareHandler {
     headers.delete("Content-Range");
     headers.delete("Accept-Ranges");
     headers.set("Content-Length", String(Buffer.byteLength(filled)));
+    // The page differs by Host, so a shared cache keyed on the path alone must not hand one Host's page to another
+    // (#1584), and must check back before reusing it. Every answer that serves the page gets both, whatever the Host.
+    headers.append("Vary", "Host");
+    headers.set("Cache-Control", "no-cache");
     // Cleared first: Hono's setter copies the old answer's headers over a new one, its old length too.
     c.res = undefined;
     c.res = new Response(c.req.method === "HEAD" ? null : filled, { status: 200, headers });
