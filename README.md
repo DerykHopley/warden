@@ -7,7 +7,9 @@ sessions for risky behaviour. The Judge is a language model: by default Warden r
 only to providers that keep no data (zero data retention), or a Team points it at a model it runs itself. Its eval
 ([report](docs/eval/report.md)) measures, on 36 labelled sessions, whether it flags the right Rules. Patch matches
 each Product's Dependencies against known vulnerabilities. A Scan raises Findings, one per problem on one Asset; for
-risky agent configuration, Warden can open a Fix PR that a person merges. Vouch turns Findings into a Verdict for each
+risky agent configuration, Warden can open a Fix PR that a person merges. Each Finding names the Rule that raised it,
+and [What Warden checks](docs/rules.md) lists every Rule, with an example and whether a Fix PR can fix it.
+Vouch turns Findings into a Verdict for each
 Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before the audit. Ask Warden, a chat panel
 beside every page, answers a person's questions about a Finding with a LangGraph agent that reads Warden's own records
 through tools; its eval ([report](docs/eval/chat-report.md)) checks one call against the agent on labelled questions.
@@ -104,6 +106,7 @@ The architecture map, the two eval reports and the cohort's feedback are also pu
 
 **Using Warden**
 
+- [What Warden checks](docs/rules.md): every Rule, with its title, an example and whether a Fix PR can fix it.
 - [Connecting GitHub](docs/connecting-github.md): link the Team's Repos, and grant write access for Fix PRs.
 - [Turning on the agent hook](docs/agent-hook.md): send each developer's Claude Code sessions to the Judge.
 - [Guard Local](docs/guard-local.md): Warden's service on a developer's laptop.
