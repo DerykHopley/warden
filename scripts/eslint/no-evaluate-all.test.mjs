@@ -20,7 +20,8 @@ ruleTester.run("no-evaluate-all", rule, {
       [...list.children].map((item) => item.textContent));`,
     "await expect(page.getByRole('list').getByRole('listitem')).toHaveText(['a', 'b']);",
     "const texts = await page.locator('li').allTextContents;",
-    "const x = someObject['evaluateAll'];",
+    // A computed name the rule can't read is left alone.
+    "await locator[method]((all) => all.length);",
   ],
   invalid: [
     {
@@ -43,6 +44,11 @@ const texts = await panel.locator(".chat-message").allTextContents();`,
     {
       // Optional chaining is the same call.
       code: "await maybe?.evaluateAll((all) => all.length);",
+      errors: [flagged("evaluateAll")],
+    },
+    {
+      // Bracket access is the same call.
+      code: "await someObject['evaluateAll']();",
       errors: [flagged("evaluateAll")],
     },
   ],
