@@ -142,7 +142,7 @@ export type StepParts = {
    * the start says it's Done).
    */
   noButton?: boolean;
-  /** Said after "Done." once the step is Done (What Warden checked's one line). */
+  /** Said after "Done." once the step is Done (the last Scan's counts in one sentence, `checkedLine`). */
   doneWords?: string;
   /**
    * The card stays on this step while it's where the path opens, even once the path's start moves on, for as long as

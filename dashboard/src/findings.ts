@@ -80,21 +80,56 @@ export function rulesByTopic(
   });
 }
 
-/**
- * What Warden checked's one line: "Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools. 6 passed,
- * 2 found something." with ", 1 not fully checked" before the full stop when some Rules are neither.
- */
-export function checkedLine(scan: LastScan): string {
-  const topics = rulesByTopic(scan).map(({ topic }) => TOPIC_WORDS[topic]);
+/** What Warden checked's counts of the last Scan: its four cells, and the Rules neither passed nor found. */
+export type CheckedTotals = {
+  repos: number;
+  rules: number;
+  /** Rules passed on every Repo. */
+  passed: number;
+  /** Rules found on any Repo. */
+  found: number;
+  /** Rules neither passed nor found: a skipped or part-read Repo is never passed. */
+  notFullyChecked: number;
+};
+
+export function checkedTotals(scan: LastScan): CheckedTotals {
   const found = scan.rules.filter(isFound).length;
   const passed = scan.rules.filter(isPassed).length;
-  const neither = scan.rules.length - found - passed;
+  return {
+    repos: scan.repos.length,
+    rules: scan.rules.length,
+    passed,
+    found,
+    notFullyChecked: scan.rules.length - found - passed,
+  };
+}
+
+/** "Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools." */
+function scanCounted(scan: LastScan): string {
+  const topics = rulesByTopic(scan).map(({ topic }) => TOPIC_WORDS[topic]);
   const inTopics = topics.length === 0 ? "" : ` in ${listed(topics)}`;
-  const notFully = neither === 0 ? "" : `, ${neither} not fully checked`;
-  return (
-    `Last Scan: ${counted(scan.repos.length, "Repo")}, ${counted(scan.rules.length, "Rule")}${inTopics}. ` +
-    `${passed} passed, ${found} found something${notFully}.`
-  );
+  return `Last Scan: ${counted(scan.repos.length, "Repo")}, ${counted(scan.rules.length, "Rule")}${inTopics}.`;
+}
+
+/**
+ * What Warden checked's line under its cells (spec #1448, story 8): "Last Scan: 1 Repo, 3 Rules in secrets and agent
+ * permissions.", then " 1 not fully checked." when some Rules are neither passed nor found, as that count has no cell.
+ */
+export function scanLine(scan: LastScan): string {
+  const { notFullyChecked } = checkedTotals(scan);
+  const notFully = notFullyChecked === 0 ? "" : ` ${notFullyChecked} not fully checked.`;
+  return `${scanCounted(scan)}${notFully}`;
+}
+
+/**
+ * The last Scan in one sentence, as Me's first-day path says it: "Last Scan: 3 Repos, 8 Rules in secrets, agent
+ * permissions and agent tools. 6 passed, 2 found something." with ", 1 not fully checked" before the full stop when
+ * some Rules are neither.
+ */
+export function checkedLine(scan: LastScan): string {
+  const { passed, found, notFullyChecked } = checkedTotals(scan);
+  const notFully = notFullyChecked === 0 ? "" : `, ${notFullyChecked} not fully checked`;
+  return `${scanCounted(scan)} ${passed} passed, ${found} found something${notFully}.`;
 }
 
 /**

@@ -26,6 +26,7 @@ import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
 import { DEVICE_APPROVAL_PAGE, firstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
+import { PageIcon, type PageIconName, ShieldMark } from "./marks.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
@@ -206,18 +207,20 @@ type Page = { path: string; label: string; Page: ComponentType<PageProps> };
  * person's landing page (`landingPage`). A page's `alsoAt` are pages at other paths that keep its header link current
  * (Setup's GitHub pages, where GitHub sends the person back; Me's device approval page, where a laptop sends them),
  * each named by its header entry's label unless it has its own (`label`, which the Ask Warden panel's view says).
- * Each later slice adds its page here.
+ * `icon` is the page icon before its link's label in the sidebar (spec #1448). Each later slice adds its page here.
  */
 const PAGES: (Page & {
+  icon: PageIconName;
   alsoAt?: Record<string, { Page: ComponentType<PageProps>; label?: string }>;
 })[] = [
-  { path: "/findings", label: "Findings", Page: FindingsPage },
-  { path: "/overview", label: "Overview", Page: OverviewPage },
-  { path: "/products", label: "Products", Page: ProductsPage },
-  { path: "/people", label: "People", Page: PeoplePage },
+  { path: "/findings", label: "Findings", icon: "findings", Page: FindingsPage },
+  { path: "/overview", label: "Overview", icon: "overview", Page: OverviewPage },
+  { path: "/products", label: "Products", icon: "products", Page: ProductsPage },
+  { path: "/people", label: "People", icon: "people", Page: PeoplePage },
   {
     path: "/setup",
     label: "Setup",
+    icon: "setup",
     Page: SetupPage,
     alsoAt: {
       [READ_APP.setupPath]: { Page: GitHubSetupPage },
@@ -229,6 +232,7 @@ const PAGES: (Page & {
   {
     path: ME_PAGE,
     label: "Me",
+    icon: "me",
     Page: MePage,
     alsoAt: { [DEVICE_APPROVAL_PAGE]: { Page: DeviceApprovalPage, label: "Approve a laptop" } },
   },
@@ -409,7 +413,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     ({ path }) => everyPage || firstDayHeaderShows(path, signedIn?.role ?? null, start.read),
   );
 
-  // The floating panel starts below the header, so the header's controls stay reachable while it floats.
+  // Under 900px the floating panel starts below the header, so the header's controls stay reachable while it floats;
+  // from 900px the header is a sidebar beside the panel, and the stylesheet sets the panel's top itself.
   const headerRef = useRef<HTMLElement>(null);
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   useEffect(() => {
@@ -419,9 +424,12 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  const frameStyle = (
-    headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
-  ) as CSSProperties | undefined;
+  // The panel's width sits on the frame (why: the `.app-frame` rule in styles.css): the width that shows, capped from
+  // 1100px so the page column keeps 390px (`panelShownWidth`, #1503).
+  const frameStyle = {
+    "--panel-width": `${panelState.shownWidth}px`,
+    ...(headerHeight === null ? {} : { "--header-height": `${headerHeight}px` }),
+  } as CSSProperties;
   // Whether the page asks the panel to wait (Me, while an Admin's first-day path shows; #945, #1358): the panel waits
   // until a Finding is focused.
   const [ownChat, setOwnChat] = useState(false);
@@ -430,6 +438,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     [openFloating, uncover],
   );
   const showsPage = signedIn !== null && !noTeam && page !== undefined;
+  // The active Team's name, once /api/me has answered for it: never another Team's beside this one's Role.
+  const teamName = signedIn && organization?.id === signedIn.team ? organization.name : null;
   const panelContext = pageContext ?? {
     view: page === undefined ? [] : [page.label],
     focus: null,
@@ -447,11 +457,14 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
       <div className="app-column">
         <header className="app-header" ref={headerRef}>
           <div className="app-header-inner">
-            <span className="brand">Warden</span>
+            <span className="brand">
+              <ShieldMark size={24} />
+              Warden
+            </span>
             {(me.result === "loading" || (signedIn && !noTeam)) && (
               <span className="team">
-                <span className="team-name">
-                  {signedIn && organization?.id === signedIn.team ? organization.name : "…"}
+                <span className="team-name" title={teamName ?? undefined}>
+                  {teamName ?? "…"}
                 </span>
                 <span className="role">{signedIn?.role ? ROLE_WORDS[signedIn.role] : "…"}</span>
               </span>
@@ -459,18 +472,25 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
             <div className="header-end">
               {!noTeam && (
                 <>
+                  {/* The sidebar's labels (from 900px; the top bar hides them). "Pages" is the nav's own name, so a
+                      screen reader isn't told it twice. */}
                   <nav className="page-links" aria-label="Pages">
-                    {headerPages.map(({ path, label }) => (
+                    <span className="side-label" aria-hidden="true">
+                      Pages
+                    </span>
+                    {headerPages.map(({ path, label, icon }) => (
                       <a
                         key={path}
                         href={path}
                         aria-current={page?.path === path ? "page" : undefined}
                       >
+                        <PageIcon name={icon} />
                         {label}
                       </a>
                     ))}
                   </nav>
                   <div className="switcher">
+                    <span className="side-label">Teams</span>
                     {switcher}
                     <a className="new-team" href={NEW_TEAM_PATH}>
                       New Team

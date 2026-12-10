@@ -558,10 +558,21 @@ describe("What Warden checked (spec #1275, story 10)", () => {
     });
     const region = await screen.findByRole("region", { name: "What Warden checked" });
 
+    // The four cells (spec #1448, story 8), each a name over its figure, then the Scan's line under them.
+    const cells = region.querySelectorAll("dl > div");
     expect(
-      within(region).getByText(
-        "Last Scan: 1 Repo, 3 Rules in secrets and agent permissions. 3 passed, 0 found something.",
-      ),
+      [...cells].map((cell) => [
+        cell.querySelector("dt")?.textContent,
+        cell.querySelector("dd")?.textContent,
+      ]),
+    ).toEqual([
+      ["Repos", "1"],
+      ["Rules", "3"],
+      ["Passed", "3"],
+      ["Found something", "0"],
+    ]);
+    expect(
+      within(region).getByText("Last Scan: 1 Repo, 3 Rules in secrets and agent permissions."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("No Findings yet: they appear after the first Scan or Spot run."),

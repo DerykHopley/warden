@@ -169,8 +169,8 @@ test("Ada, Acme's Admin with no Laptop profile, sees no Connect step (story 4)",
 });
 
 /**
- * What the ring round a step holds: the link's box (its padding included) and the "(optional)" after it, whether the
- * link draws a ring of its own, and how many lines the step's words take.
+ * What the ring round a step holds: the link's box (its padding included), one box per line the link sits on, and the
+ * "(optional)" after it, whether the link draws a ring of its own, and how many lines the step's words take.
  */
 const stepInside = (item: Locator) =>
   item.evaluate((li) => {
@@ -190,6 +190,7 @@ const stepInside = (item: Locator) =>
     range.setEnd(optional, optional.data.indexOf(")") + 1);
     return {
       link: box(link.getBoundingClientRect()),
+      linkLines: Array.from(link.getClientRects()).map(box),
       linkOutline: getComputedStyle(link).outlineStyle,
       optional: box(range.getBoundingClientRect()),
       lines: new Set(texts.flatMap((t) => rects(t).map((rect) => Math.round(rect.top)))).size,
@@ -208,8 +209,8 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Use a Laptop profile on 
   await expect(stepLink(item)).toHaveAttribute("href", "/setup#setup-laptop-profiles");
   await expectFloor(page, item);
 
-  // At 390px the step wraps: "(optional)" goes under the link's words. The ring, the item's, holds every line of it,
-  // and the link draws none of its own.
+  // At 390px the step wraps: "(optional)" goes under the link's words, or after the last of them where the link wraps
+  // itself, as the font sets it. The ring, the item's, holds every line of it, and the link draws none of its own.
   await page.setViewportSize({ width: 390, height: 900 });
   await expectRings(page, [item], stepLink);
   const grow = await ringGrow(item);
@@ -230,9 +231,12 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Use a Laptop profile on 
   // Tabbed to from the step before it, focus scrolls the step into view so its whole ring stops above the closed Ask
   // Warden strip across the window's bottom, not only the link: "(optional)", on the line under it, and the ring's
   // bottom edge were left under the strip (#1248). The page is scrolled so the link's last line sits just above the
-  // strip, its ring reaching under it, where the browser saw the link in view and didn't scroll.
+  // strip, its ring reaching under it, where the browser saw the link in view and didn't scroll: the strip's top midway
+  // between the link's bottom and the ring's, however far below the link the font leaves the ring (#1449).
   const stripTop = await windowBottomEdge(page);
-  await blurAndScrollBy(page, (await stepInside(item)).link.bottom - (stripTop - 4));
+  const midway = ((await stepInside(item)).link.bottom + (await ringBox(item, grow)).bottom) / 2;
+  await blurAndScrollBy(page, midway - stripTop);
+  // Preconditions, true by the scroll above, not the test's proof: they guard the setup if the layout moves.
   expect((await stepInside(item)).link.bottom, "the link, above the strip").toBeLessThan(stripTop);
   expect((await ringBox(item, grow)).bottom, "the ring, reaching under the strip").toBeGreaterThan(
     stripTop,
@@ -278,15 +282,28 @@ test("#1264: at 390px, Ada, Acme's Admin, clicks the bottom of the wrapped Use a
   await expect(link).toHaveAttribute("href", "/setup#setup-laptop-profiles");
   // In the window's middle, clear of the closed Ask Warden strip across its bottom.
   await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
-  // At 390px the step wraps, "(optional)" on the line under the link's words, inside the link's bottom padding: a click
-  // there, 2px above the bottom of the link's box (its padding included), over "(optional)", follows the link.
-  const { lines, link: box, optional } = await stepInside(item);
+  // At 390px the step wraps, "(optional)" on a line under one of the link's lines (its words', or its first where the
+  // link wraps itself, as the font sets it), inside that line's bottom padding: a click there, 2px above the bottom of
+  // that line's box (its padding included), over "(optional)", follows the link.
+  const { lines, linkLines, optional } = await stepInside(item);
   expect(lines).toBeGreaterThan(1);
-  expect(optional.top, "(optional), inside the link's padding").toBeLessThan(box.bottom - 2);
-  const left = Math.max(box.left, optional.left);
-  const right = Math.min(box.right, optional.right);
+  // The line whose bottom padding, 2px above its bottom, reaches over "(optional)"'s top: where the click lands.
+  const above = linkLines.find((line) => line.top < optional.top && line.bottom - 2 > optional.top);
+  if (!above) throw new Error("no line of the link has (optional) inside its bottom padding");
+  const left = Math.max(above.left, optional.left);
+  const right = Math.min(above.right, optional.right);
   expect(right).toBeGreaterThan(left);
-  await page.mouse.click((left + right) / 2, box.bottom - 2);
+  await page.mouse.click((left + right) / 2, above.bottom - 2);
+  await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
+
+  // #1264's own case: a click 2px above the bottom of the link's last line's box, in its bottom padding, follows the
+  // link too. With this font nothing sits under the last line, so the click above is the one that fails without the
+  // link's positioning; this one keeps the last line's padding a target, as docs/design.md's Your modules row says.
+  await page.goto("/me");
+  await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+  const last = (await stepInside(item)).linkLines.at(-1);
+  if (!last) throw new Error("the link has no line boxes");
+  await page.mouse.click((last.left + last.right) / 2, last.bottom - 2);
   await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
 });
 

@@ -998,7 +998,7 @@ function LaptopProfileForm(props: {
         {/* Only with a host: a profile with no Langfuse has no key, and a cleared host sends none (#1221). */}
         {hasHost(draft) && (
           <fieldset className="field">
-            <legend className="field-label">Application key</legend>
+            <legend className="group-label">Application key</legend>
             {props.keyStored && (
               <p className="muted form-note">
                 Leave both empty to keep the stored Application key.

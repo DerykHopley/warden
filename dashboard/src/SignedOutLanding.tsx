@@ -3,6 +3,7 @@
 // signed in. The visitor chooses: Sign in opens the signed-out overview, Sign up and Scan your repos open Clerk's
 // sign-in-or-up. Every other signed-out address keeps opening sign-in at once (`showsSignedOutLanding`).
 import { useLandOnAnchor } from "./land-on-anchor.ts";
+import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
 
 /**
@@ -131,18 +132,7 @@ export function SignedOutLanding() {
     <div className="landing">
       <header className="landing-bar">
         <span className="landing-mark">
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z" />
-            <path d="m9 12 2 2 4-4" />
-          </svg>
+          <ShieldMark />
           Warden
         </span>
         <AccountLinks shown="landing-account-narrow" />
@@ -193,7 +183,7 @@ export function SignedOutLanding() {
           </section>
         </section>
         <section className="landing-totals" aria-label="Warden so far">
-          <dl>
+          <dl className="ruled-cells">
             {LANDING_TOTALS.stats.map(({ name, value }) => (
               <div key={name}>
                 <dt>{name}</dt>
