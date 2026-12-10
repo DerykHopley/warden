@@ -830,6 +830,98 @@ test("an Admin whose four steps are Done sees You're set up with five Next items
   await expectRings(page, await next.all());
 });
 
+/** An Admin's path's start with every step Done and a Product added, so Patch's card shows on Your modules too. */
+const ADMIN_DONE_WITH_PRODUCT: FirstDayStartBody = {
+  ...ADMIN_STEP_4,
+  invited: true,
+  productAdded: true,
+};
+
+/**
+ * How many lines a part's text takes, and where its last line ends, read from the text's own boxes (a Range), not the
+ * part's: a Next item's link box is its 45px target, taller than its text.
+ */
+function textLines(part: Locator): Promise<{ lines: number; bottom: number }> {
+  return part.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    return {
+      lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
+      bottom: Math.max(...rects.map((rect) => rect.bottom)),
+    };
+  });
+}
+
+// #1619: the tagged module names (#1527) wrap at 390px, and a wrapped Next item kept no gap above its line, as its
+// text filled the 45px target that a one-line title sits centred in. Each item's gap, from its title's last line of
+// text to the line under it, is measured for Patch's (two lines) and Install Guard Local (one line).
+test("at 390px, a Next item whose title wraps keeps the same gap to its line as a one-line item (#1619)", async ({
+  page,
+  signIn,
+}) => {
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({ json: ADMIN_DONE_WITH_PRODUCT }),
+  );
+  await showFirstDay(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const nextList = firstDayPath(page).setUp.getByRole("list", { name: "Next, you could…" });
+  await expect(nextList.getByRole("link")).toHaveCount(5);
+  const item = async (title: string) => {
+    const listItem = nextList
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: title, exact: true }) });
+    const { lines, bottom } = await textLines(listItem.getByRole("link"));
+    const line = (await listItem.locator(":scope > p").boundingBox())!;
+    return { lines, gap: line.y - bottom };
+  };
+  const patch = await item("Patch · vulnerable Dependencies (CVEs): add a Product");
+  const guard = await item("Install Guard Local");
+  expect(patch.lines, "Patch's title wraps at 390px").toBeGreaterThan(1);
+  expect(guard.lines, "Install Guard Local's title takes one line").toBe(1);
+  expect(
+    Math.abs(patch.gap - guard.gap),
+    `Patch's gap ${patch.gap}px, Install Guard Local's ${guard.gap}px`,
+  ).toBeLessThanOrEqual(1);
+});
+
+// #1619: side by side at 1600px, Patch's tagged heading takes two lines and Guard's one; each card's first line under
+// its heading (what the module gives) still sits at the same y in both.
+test("at 1600px, Your modules' Guard and Patch cards line up their lines under the heading whatever its line count (#1619)", async ({
+  page,
+  signIn,
+}) => {
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({ json: ADMIN_DONE_WITH_PRODUCT }),
+  );
+  await showFirstDay(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const modules = page.getByRole("region", { name: "Your modules" });
+  const card = (heading: string) => modules.getByRole("region", { name: heading });
+  const guard = card("Guard · AI agent and repo checks");
+  const patch = card("Patch · vulnerable Dependencies (CVEs)");
+  await expect(guard).toBeVisible();
+  await expect(patch).toBeVisible();
+
+  const guardBox = (await guard.boundingBox())!;
+  const patchBox = (await patch.boundingBox())!;
+  expect(Math.abs(guardBox.y - patchBox.y), "the cards sit side by side").toBeLessThanOrEqual(1);
+  const lines = async (part: Locator) =>
+    (await textLines(part.getByRole("heading", { level: 3 }))).lines;
+  expect(await lines(patch), "Patch's heading wraps").toBe(2);
+  expect(await lines(guard), "Guard's heading takes one line").toBe(1);
+  const gives = async (part: Locator) => (await part.locator(".module-gives").boundingBox())!.y;
+  expect(Math.abs((await gives(guard)) - (await gives(patch)))).toBeLessThanOrEqual(1);
+  const state = async (part: Locator) => (await part.locator(".module-state").boundingBox())!.y;
+  expect(Math.abs((await state(guard)) - (await state(patch)))).toBeLessThanOrEqual(1);
+});
+
 // Spec #1275, story 13 (#1401): Ada, Acme's Admin, on a new Team's path, sees under her steps what Warden reads and
 // keeps, linked to the README's section on GitHub: left of the step card from 760px, above it under 760px. The path's
 // start is answered in the browser, nothing done; the test checks the link's address, never GitHub.
