@@ -4736,7 +4736,8 @@ button.path-step[aria-current="step"] {
 
 /* You're set up (story 12, #1391): a card under the step card once the path is done, with what's next by Role. Each
    Next item is a link in the accent colour, a 45px target as the step's button is (#1305), with its one muted line
-   under it. */
+   under it. The link's 10px padding above and below keeps a title that wraps (a tagged module's, at 390px) as far from
+   its line as a one-line title sits centred in its 45px (#1619). */
 .path-set-up {
   max-width: none;
   min-width: 0;
@@ -4769,6 +4770,7 @@ button.path-step[aria-current="step"] {
   display: inline-flex;
   align-items: center;
   min-height: 45px;
+  padding: 10px 0;
   color: var(--accent);
   border-radius: var(--radius);
   font-weight: 500;
@@ -4815,7 +4817,14 @@ button.text-button {
   gap: 16px;
 }
 
+/* Each card's four parts (heading, gives, state, steps) take a row of the cards' grid through a subgrid, so cards side
+   by side line up each part whatever its line count: a tagged heading that wraps moves every card's lines under it
+   alike (#1619). */
 .module-card {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  row-gap: 0;
   min-width: 0;
   max-width: none;
   padding: 20px;
