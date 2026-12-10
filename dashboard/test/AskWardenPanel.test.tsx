@@ -626,6 +626,23 @@ async function openWithFocus(chatAnswer: Routes["chatAnswer"]) {
   return shown;
 }
 
+/**
+ * Opens the chat as `openWithFocus` does, with a body that overflows, once Tab passes over it. jsdom lays nothing out:
+ * the body says it's 900px tall and 0px high, so it overflows, and a jump to its bottom edge shows in scrollTop.
+ */
+async function openOverflowingBody(
+  chatAnswer: Routes["chatAnswer"] = () => answerStream().response,
+) {
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const shown = await openWithFocus(chatAnswer);
+  const body = panel().querySelector(".panel-body")!;
+  await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
+  return { shown, body };
+}
+
 describe("the chat, with a Finding in focus", () => {
   it("shows Warden is reading, then each piece as it arrives, busy with Send disabled until done", async () => {
     const answer = answerStream();
@@ -869,13 +886,8 @@ describe("the chat, with a Finding in focus", () => {
   });
 
   it("an answer that ends while the panel is closed is scrolled into view when it opens again", async () => {
-    // jsdom lays nothing out: the chat's body says it's 900px tall, so a jump to its bottom edge shows in scrollTop.
-    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
     const answer = answerStream();
-    await openWithFocus(() => answer.response);
+    await openOverflowingBody(() => answer.response);
     await send("What is this?");
     answer.send({ type: "text", text: "lodash 4.17.20 " });
     await vi.waitFor(() => expect(linesOf(wardenMessage())).toEqual(["lodash 4.17.20 "]));
@@ -941,14 +953,7 @@ describe("the chat, with a Finding in focus", () => {
   });
 
   it("a drag that ends with dragend, not mouseup, puts the body's tabindex back (#1515)", async () => {
-    // jsdom lays nothing out: the body says it's 900px tall and 0px high, so it overflows and Tab passes over it.
-    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
-    await openWithFocus(() => answerStream().response);
-    const body = panel().querySelector(".panel-body")!;
-    await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
+    const { body } = await openOverflowingBody();
 
     fireEvent.mouseDown(body);
     expect(body).not.toHaveAttribute("tabindex");
@@ -964,13 +969,7 @@ describe("the chat, with a Finding in focus", () => {
   ] as const)(
     "a press in the body leaves no mouseup or dragend listener on the page once it ends by %s (#1515)",
     async (_end, fire) => {
-      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
-      onTestFinished(() => {
-        vi.restoreAllMocks();
-      });
-      const shown = await openWithFocus(() => answerStream().response);
-      const body = panel().querySelector(".panel-body")!;
-      await vi.waitFor(() => expect(body).toHaveAttribute("tabindex", "-1"));
+      const { shown, body } = await openOverflowingBody();
       const added = vi.spyOn(document, "addEventListener");
       const removed = vi.spyOn(document, "removeEventListener");
       const ends = ["dragend", "mouseup"];

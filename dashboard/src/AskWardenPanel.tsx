@@ -479,6 +479,14 @@ const NOT_ASKED = { kind: "not-asked" } as const;
 const PERSON_ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 /** What ends a mouse press in the panel's body: the button coming up, or a drag of selected text ending (#1515). */
 const PRESS_ENDS = ["mouseup", "dragend"] as const;
+/** Has `listener` hear each end of a press anywhere on the page, before the page's own listeners. */
+function hearPressEnds(listener: () => void) {
+  for (const type of PRESS_ENDS) document.addEventListener(type, listener, true);
+}
+/** Stops `listener` hearing the ends of a press: the pair of `hearPressEnds`. */
+function stopHearingPressEnds(listener: () => void) {
+  for (const type of PRESS_ENDS) document.removeEventListener(type, listener, true);
+}
 
 /** What Tab reaches: a link, an enabled form control, a summary, or anything with a tabindex of 0 or more. */
 const TABBABLE =
@@ -608,19 +616,18 @@ export function AskWardenPanel(props: {
     endPress.current?.();
     flushSync(() => setPressed(true));
     const released = () => {
-      for (const type of PRESS_ENDS) document.removeEventListener(type, released, true);
+      stopHearingPressEnds(released);
       endPress.current = null;
       setPressed(false);
     };
     endPress.current = released;
-    for (const type of PRESS_ENDS) document.addEventListener(type, released, true);
+    hearPressEnds(released);
   };
   // A panel that goes mid-press stops listening for the press's end.
   useEffect(
     () => () => {
       const end = endPress.current;
-      if (end === null) return;
-      for (const type of PRESS_ENDS) document.removeEventListener(type, end, true);
+      if (end !== null) stopHearingPressEnds(end);
     },
     [],
   );
