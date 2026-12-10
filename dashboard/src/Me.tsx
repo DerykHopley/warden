@@ -648,7 +648,9 @@ export function MePage({
               skip: { label: "It's just me for now", onPress: () => void skipInvite(), busy },
             },
             // A Member's and a Lead's step 2 (#1378): the link form, or with a Laptop profile the Connect step, in
-            // the button's place, and what Warden collects about them in its What does this mean?.
+            // the button's place, and what Warden collects about them in its What does this mean?. The Connect step
+            // waits for Your sessions' answer, whose connected line opens it (#1551), so the line is there from its
+            // first paint and nothing under it drops when the answer lands (#1556); a refused read shows it without.
             "link-laptop": {
               action: (titleId) => (
                 <>
@@ -665,7 +667,7 @@ export function MePage({
                       titleId={titleId}
                     />
                   )}
-                  {shown.hasLaptopProfile && me.team !== null && (
+                  {shown.hasLaptopProfile && me.team !== null && sessionsAnswered && (
                     <ConnectStep
                       team={me.team}
                       headingRef={connectRef}
@@ -961,7 +963,7 @@ function ConnectStep({
   const Heading = inPath ? "h4" : "h3";
   return (
     <>
-      {connectedNotLinked && <p>{CONNECTED_NOT_LINKED_STEP}</p>}
+      {connectedNotLinked && <p className="connected-line">{CONNECTED_NOT_LINKED_STEP}</p>}
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
       <Heading id={headingId} ref={headingRef} tabIndex={-1}>
         Connect your laptop

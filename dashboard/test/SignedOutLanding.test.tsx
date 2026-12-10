@@ -1,5 +1,7 @@
 // The landing page (#1284): what a signed-out visitor sees at `/`, from the owner's approved prototype. The page is
 // rendered alone; App.test.tsx covers where the app shows it, and e2e/landing.spec.ts what it does in a browser.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
@@ -31,6 +33,19 @@ describe("the landing page", () => {
           "Dependencies, then turns Findings into audit-ready evidence.",
       ),
     ).toHaveClass("landing-lede");
+  });
+
+  it("says the lede word for word in index.html's description and og:description, which a shared link shows (#1566)", () => {
+    render(<SignedOutLanding />);
+    const lede = document.querySelector(".landing-lede")?.textContent?.replace(/\s+/g, " ").trim();
+    const head = new DOMParser().parseFromString(
+      readFileSync(join(import.meta.dirname, "../index.html"), "utf8"),
+      "text/html",
+    ).head;
+    const content = (selector: string) => head.querySelector(selector)?.getAttribute("content");
+    expect(lede).toBeTruthy();
+    expect(content('meta[name="description"]')).toBe(lede);
+    expect(content('meta[property="og:description"]')).toBe(lede);
   });
 
   it("says in its New pill only what has shipped: Patch opens Fix PRs", () => {
@@ -171,20 +186,19 @@ describe("the landing page", () => {
     expect(order.slice(-5)).toEqual(["Warden so far", "guard", "patch", "vouch", "landing-band"]);
   });
 
-  it("shows three example Findings, one per severity, each with its word and a Default Pack Rule's id", () => {
+  // #1566: the hero's card is an example Agent session the Judge catches; e2e/landing.spec.ts reads its words and its
+  // moment in a browser.
+  it("shows the example Agent session's two Findings in the Start here cards' severity pills, each with its Rule id", () => {
     render(<SignedOutLanding />);
-    // Named apart from the Findings page for assistive tech; the card's visible heading stays "Findings".
-    const example = within(screen.getByRole("region", { name: "Example Findings" }));
-    expect(example.getByRole("heading", { level: 2, name: "Findings" })).toBeInTheDocument();
-    expect(example.getAllByRole("listitem")).toHaveLength(3);
-    expect(example.getByText("Critical")).toHaveClass("sev-pill", "sev-critical");
+    const example = within(screen.getByRole("region", { name: "Example Agent session" }));
+    expect(example.getByRole("heading", { level: 2, name: "Agent session" })).toBeInTheDocument();
     expect(example.getByText("High")).toHaveClass("sev-pill", "sev-high");
     expect(example.getByText("Medium")).toHaveClass("sev-pill", "sev-medium");
     expect(example.getAllByRole("code").map((code) => code.textContent)).toEqual([
-      "guard/secret-in-agent-settings",
-      "guard/permission-skip",
-      "patch/known-vulnerability",
+      "guard/agent-sends-secrets",
+      "guard/agent-reads-secrets",
     ]);
+    expect(screen.getByRole("button", { name: "Play again" })).toBeInTheDocument();
   });
 
   it("shows the four totals from LANDING_TOTALS, in order, under their line", () => {

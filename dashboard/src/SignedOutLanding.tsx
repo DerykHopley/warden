@@ -10,6 +10,7 @@ import {
   REPO_URL,
 } from "./install-cards.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
+import { LandingSession } from "./LandingSession.tsx";
 import { ShieldMark } from "./marks.tsx";
 import { EMAIL_SIGN_IN } from "./SignedOutOverview.tsx";
 
@@ -98,28 +99,6 @@ const ABOUT_LINKS = [
 function findModuleSection(anchor: string): HTMLElement | null {
   return MODULES.some(({ id }) => id === anchor) ? document.getElementById(anchor) : null;
 }
-
-/** The product card's example Findings, one per severity pill, each naming the Default Pack Rule that raises it. */
-const EXAMPLE_FINDINGS = [
-  {
-    severity: "critical",
-    word: "Critical",
-    title: "Secret in agent config",
-    rule: "guard/secret-in-agent-settings",
-  },
-  {
-    severity: "high",
-    word: "High",
-    title: "Permission skip in CLAUDE.md",
-    rule: "guard/permission-skip",
-  },
-  {
-    severity: "medium",
-    word: "Medium",
-    title: "lodash 4.17.20 · CVE-2021-23337",
-    rule: "patch/known-vulnerability",
-  },
-] as const;
 
 /**
  * Whether a signed-out visit to this address shows the landing page: only `/` itself, and not the sign-in's own
@@ -226,24 +205,7 @@ export function SignedOutLanding() {
               <span>{ACCESS_LINE}</span> <a href={README_KEEPS_URL}>What Warden reads and keeps</a>
             </p>
           </div>
-          <section className="landing-example" aria-label="Example Findings">
-            {/* The tag beside the h2, not in it, so the heading's name stays "Findings" (#1521). */}
-            <div className="landing-example-head">
-              <h2>Findings</h2>
-              <span className="landing-example-tag">Example</span>
-            </div>
-            <p className="landing-example-sub">3 open · Level: Standard</p>
-            <ul>
-              {EXAMPLE_FINDINGS.map(({ severity, word, title, rule }) => (
-                <li key={rule}>
-                  <span className={`sev-pill sev-${severity}`}>{word}</span>
-                  <span className="landing-example-title">{title}</span>
-                  <code>{rule}</code>
-                </li>
-              ))}
-            </ul>
-            <p className="landing-example-fixed">✓ Fix PR merged for 12 Findings this week</p>
-          </section>
+          <LandingSession />
         </section>
         <section className="landing-totals" aria-label="Warden so far">
           <dl className="ruled-cells">

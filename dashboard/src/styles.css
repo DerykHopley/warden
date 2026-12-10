@@ -1312,9 +1312,9 @@ html {
 /* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
    mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
    second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
-   example Findings card; then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
-   their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side, the
-   card turned a little, as in the prototype. Every link is a 44px target with the focus ring. */
+   example Agent session (#1566); then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
+   their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side.
+   Every link is a 44px target with the focus ring. */
 .landing {
   max-width: 1480px;
   margin: 0 auto;
@@ -1521,79 +1521,324 @@ html {
   border-radius: var(--radius);
 }
 
-.landing-example {
+/* The hero's example Agent session (#1566, the owner's "Session, caught" of 2026-12-10): a --panel card, beside the
+   hero from 1100px and under its buttons below, with Play again under it. Its final frame is the card at rest; the
+   moment (below) only plays up to it. */
+.landing-session-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   min-width: 0;
-  padding: 20px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
 }
 
-/* The card's h2 "Findings" and, beside it, the Example tag (#1521) in the landing pill's "New" look. */
-.landing-example-head {
+.landing-session {
+  align-self: stretch;
+  min-width: 0;
+  padding: 22px 24px 24px;
+  background: var(--panel);
+  color: var(--panel-fg);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 48px -24px color-mix(in srgb, var(--panel) 75%, transparent);
+}
+
+/* The h2 "Agent session" and, at the row's end, the Example tag (#1521): a round tag on the panel's colours, outlined
+   in --panel-line (borders and rules on the panel, never a fill) with --panel-fg text. */
+.landing-session-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin: 0 0 4px;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--panel-line);
 }
 
-.landing-example h2 {
+.landing-session h2 {
   margin: 0;
   font-family: var(--font-head);
   font-weight: 500;
   font-size: 1.375rem;
 }
 
-.landing-example-tag {
-  padding: 2px 8px;
+.landing-session-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--panel-line);
   border-radius: 999px;
-  background: var(--chip);
-  color: var(--fg);
+  color: var(--panel-fg);
   font-family: var(--font-body);
   font-weight: 500;
   font-size: 0.75rem;
 }
 
-.landing-example-sub {
-  margin: 0 0 16px;
-  color: var(--muted);
-  font-size: 0.8125rem;
+.landing-session-meta {
+  margin: 6px 0 0;
+  color: var(--panel-muted);
+  font-size: 0.875rem;
 }
 
-.landing-example ul {
+/* The steps in mono: each tool's name in --panel-muted in a column of its own, then what it ran, wrapping inside it. */
+.landing-session-steps {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.landing-session-steps li {
+  display: grid;
+  grid-template-columns: 4.2em minmax(0, 1fr);
+  gap: 10px;
+}
+
+.landing-session-tool,
+.landing-session-hidden {
+  color: var(--panel-muted);
+}
+
+.landing-session-cmd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A flagged step's 2px underline in its Rule's Severity colour, drawn as a background so it can grow left to right,
+   and cloned onto each line the step wraps to. The panel stays dark in both schemes, and the light scheme's --sev-high
+   and --sev-med are dark too (for text on --bg), about 2.6:1 on it: so here both schemes take the dark scheme's values,
+   over 3:1 on --panel (token-contrast.test.ts holds them to those values and that floor). */
+.landing-session-flag {
+  --sev-high: #e9a25a;
+  --sev-med: #cfa964;
+  padding-bottom: 2px;
+  background-image: linear-gradient(var(--landing-flag), var(--landing-flag));
+  background-repeat: no-repeat;
+  background-position: 0% 100%;
+  background-size: 100% 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.landing-session-flag-high {
+  --landing-flag: var(--sev-high);
+}
+
+.landing-session-flag-medium {
+  --landing-flag: var(--sev-med);
+}
+
+.landing-session-caught {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--panel-line);
+}
+
+.landing-session-judge {
+  margin: 0;
+  color: var(--panel-muted);
+  font-size: 0.9375rem;
+}
+
+/* The Findings: one grid whose rows share its columns (subgrid), so both pills sit in one column and the titles line
+   up; each Rule id in mono under its title. */
+.landing-session-findings {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.landing-example li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-bottom: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 0.8125rem;
+.landing-session-findings li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 2px;
+  align-items: baseline;
 }
 
-.landing-example-title {
+.landing-session-findings .sev-pill {
+  justify-self: start;
+}
+
+.landing-session-title {
   min-width: 0;
+  font-size: 1.0625rem;
   overflow-wrap: anywhere;
 }
 
-.landing-example code {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 0.6875rem;
+.landing-session-findings code {
+  grid-column: 2;
+  color: var(--panel-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
-.landing-example-fixed {
-  margin: 12px 0 0;
-  color: var(--ok);
-  font-size: 0.75rem;
+.landing-session-fix {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+}
+
+.landing-session-fix p {
+  margin: 0;
+}
+
+.landing-session-cause {
+  color: var(--panel-muted);
+  font-size: 0.875rem;
+}
+
+.landing-session-pr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--panel-fg);
+  font-weight: 600;
+}
+
+.landing-session-pr svg {
+  flex: none;
+}
+
+/* Play again: a text button under the card, a 44px target with the landing's focus ring. */
+.landing-replay {
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.landing-replay:hover {
+  color: var(--fg);
+}
+
+.landing-replay:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The moment, played once when the card first comes into view and again on Play again, in about 5 seconds: the steps
+   arrive one by one, a caret blinks after the last, the Judge's line comes in, the flagged steps are underlined left to
+   right, the two Findings land, then the fix box. Each arrival is a short exponential ease-out (opacity, an 8px rise,
+   a slight blur clearing). A part not yet arrived is see-through and drawn at no size (`scale: 0`, held until its
+   arrival starts by landing-held), so nothing of it shows, while it keeps its place in the layout and in the
+   accessibility tree: a screen reader reads the whole card whatever the moment is doing. Under reduced motion none of
+   this applies: the card shows its final frame at once, and Play again is hidden. */
+@media (prefers-reduced-motion: no-preference) {
+  .landing-session[data-moment="waiting"] .landing-session-arrive {
+    opacity: 0;
+    scale: 0;
+  }
+
+  .landing-session[data-moment="playing"] .landing-session-arrive {
+    animation:
+      landing-arrive 0.6s cubic-bezier(0.16, 1, 0.3, 1) var(--landing-at) both,
+      landing-held 0s var(--landing-at) both;
+  }
+
+  .landing-session[data-moment="playing"] .landing-session-flag {
+    animation: landing-underline 0.7s cubic-bezier(0.16, 1, 0.3, 1) var(--landing-at) both;
+  }
+
+  .landing-session[data-moment="playing"] .landing-session-caret::after {
+    content: "";
+    display: inline-block;
+    width: 0.55em;
+    height: 1.05em;
+    margin-left: 2px;
+    vertical-align: -2px;
+    background: var(--panel-muted);
+    opacity: 0;
+    animation: landing-caret 0.8s steps(1, end) 1.6s 4;
+  }
+
+  .landing-session-steps li:nth-child(1) {
+    --landing-at: 0.2s;
+  }
+
+  .landing-session-steps li:nth-child(2) {
+    --landing-at: 0.7s;
+  }
+
+  .landing-session-steps li:nth-child(3) {
+    --landing-at: 1.2s;
+  }
+
+  .landing-session-judge {
+    --landing-at: 2.3s;
+  }
+
+  .landing-session-steps li:nth-child(1) .landing-session-flag {
+    --landing-at: 2.8s;
+  }
+
+  .landing-session-steps li:nth-child(2) .landing-session-flag {
+    --landing-at: 3.1s;
+  }
+
+  .landing-session-findings li:nth-child(1) {
+    --landing-at: 3.5s;
+  }
+
+  .landing-session-findings li:nth-child(2) {
+    --landing-at: 3.8s;
+  }
+
+  .landing-session-fix {
+    --landing-at: 4.5s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-replay {
+    display: none;
+  }
+}
+
+@keyframes landing-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(3px);
+  }
+}
+
+/* Until its arrival starts, a part is drawn at no size; from then on, at its own. */
+@keyframes landing-held {
+  from {
+    scale: 0;
+  }
+}
+
+@keyframes landing-underline {
+  from {
+    background-size: 0 2px;
+  }
+}
+
+@keyframes landing-caret {
+  0% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
 }
 
 @media (min-width: 1100px) {
@@ -1601,10 +1846,47 @@ html {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
     padding: 56px 0 64px;
   }
+}
 
-  .landing-example {
-    transform: perspective(1200px) rotateY(-10deg) rotateX(4deg);
-  }
+/* The preview card for shared links (#1566, preview-card.tsx): 1200×630 on --bg, the mark, the headline and its line
+   on the left, the example session's still card on the right, in the light scheme. Not part of the app. */
+.preview-card {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 560px;
+  gap: 56px;
+  align-items: center;
+  width: 1200px;
+  height: 630px;
+  padding: 48px 64px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.preview-card .landing-mark {
+  margin: 0;
+  font-size: 1.75rem;
+}
+
+/* Two lines, as docs/design.md's Landing page row says: "Secure agents." and "Secure business.", each whole, so the
+   size is the largest at which "Secure business." fits the words' 456px column. */
+.preview-card .landing-headline {
+  margin: 28px 0 24px;
+  font-size: 3.625rem;
+  white-space: nowrap;
+}
+
+/* The card keeps its own height here; on the landing it stretches across its column. */
+.preview-card .landing-session {
+  align-self: center;
+}
+
+.preview-card-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.375rem;
+  line-height: 1.45;
 }
 
 /* The totals strip: ruled cells (above) between the strip's own top and bottom rules, four a row from 640px of the
@@ -4223,6 +4505,12 @@ button.path-step[aria-current="step"] {
 .path-action .link-form + .notice,
 .path-action > p {
   margin: 12px 0 0;
+}
+
+/* The connected-not-linked line opening step 2's Connect step (#1551): the step's 12px paragraph gap under it too, as
+   between the Connect step's heading and its paragraph, so it doesn't sit flush on the heading (#1557). */
+.path-action > .connected-line {
+  margin-bottom: 12px;
 }
 
 .path-action .connect-step {

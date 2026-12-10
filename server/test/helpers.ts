@@ -825,6 +825,8 @@ const noSessionTasks: SessionTasks = { currentTask: clerkRefuses };
  */
 export function testApp(options: {
   publicPem: string;
+  /** The built dashboard's folder; by default `dashboardDir()`'s two stand-in files. */
+  dashboardDir?: string;
   checkHealth?: () => Promise<HealthBody>;
   withTeam?: WithTeam;
   clerkOrganizations?: ClerkOrganizations;
@@ -943,7 +945,7 @@ export function testApp(options: {
       checkHealth: options.checkHealth ?? (async () => healthy),
       frontendApiHost: FRONTEND_API_HOST,
       authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
-      dashboardDir: dashboardDir(),
+      dashboardDir: options.dashboardDir ?? dashboardDir(),
       pseudonymOf: options.pseudonymOf,
       privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
       laptopProfiles: laptopProfiles ?? { exists: noDatabase },
