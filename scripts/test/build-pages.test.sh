@@ -144,6 +144,26 @@ check("the dot plot: each row's hover names its run and model and both precision
 check("the dot plot: a legend names both marks",
       "dev precision</span>" in jhtml and "held-out precision</span>" in jhtml)
 
+# The narrow dot plot (#1434), the one a screen under 640px shows: 420 wide, each run's name on its own line above its
+# models, the models by their last word, so its marks fit a 390px screen beside their labels. Its marks are placed by
+# the same code as the wide plot's, checked above.
+narrow = between(jhtml, '<svg class="chart-svg dots-narrow"')
+check("the narrow dot plot: 420 wide", 'viewBox="0 0 420 ' in narrow, narrow[:120])
+check("the narrow dot plot: a row per run and model (9)", narrow.count('class="dot-row"') == 9)
+heads = re.findall(r'<text class="lab dot-run" x="0" y="([\d.]+)"[^>]*>([^<]*)</text>', narrow)
+check("the narrow dot plot: each run's name in full, once, on its own line",
+      [h for _, h in heads] == list(dict.fromkeys(r["run"] for r in rows)), heads)
+models = re.findall(r'<g class="dot-row"><title>[^<]*</title><rect x="0" y="([\d.]+)"[^>]*/><text [^>]*>([^<]*)</text>', narrow)
+check("the narrow dot plot: each model by its last word, clear of the axis",
+      [m for _, m in models] == ["qwen3.8", "glimmer"] * 3 + ["haiku", "sonnet", "opus"]
+      and all(len(m) * 7.5 <= 80 - 10 for _, m in models), models)
+check("the narrow dot plot: each run's name above its first model, never on its line",
+      all(float(hy) <= float(my) for (hy, _), (my, _) in zip(heads, [models[i] for i in (0, 2, 4, 6)])),
+      (heads, models))
+nheight = float(re.search(r'viewBox="0 0 420 ([\d.]+)"', narrow).group(1))
+check("the narrow dot plot: its height holds its last row and the axis",
+      float(models[-1][0]) + 28 + 30 <= nheight, (models[-1], nheight))
+
 # The heatmap: one SVG per metric, 5 Rules by 9 columns, each cell's hover holding its TP, FP and FN.
 for metric in ("precision", "recall"):
     svg = between(jhtml, f'<svg class="chart-svg rules-{metric}"')
@@ -178,6 +198,16 @@ grid = between(chtml, '<div class="chart chart-cases">')
 check("the case grid: a row per case with a line (24)", grid.count('class="case-row"') == len(drawn) == 24)
 check("the case grid: a column per run and model (9)", grid.count('class="case-col"') == len(chat["columns"]) == 9)
 check("the case grid: 9 columns at today's width", '<svg class="chart-svg cases" viewBox="0 0 860 ' in grid)
+# A run tried on two models is one run: its columns share one run label centred over them, so no two run labels read
+# the same and a phone reader tells the runs apart with no hover (#1434).
+runs = [c["run"] for c in chat["columns"]]
+groups = [r for k, r in enumerate(runs) if k == 0 or runs[k - 1] != r]
+run_labels = re.findall(r'<g class="case-run"><title>([^<]*)</title><text class="lab" x="([\d.]+)"[^>]*>([^<]*)</text>', grid)
+check("the case grid: one run label per run, in order (8)",
+      [t for t, _, _ in run_labels] == groups and len(groups) == 8, run_labels)
+check("the case grid: no two run labels read the same", len({s for _, _, s in run_labels}) == len(run_labels), run_labels)
+check("the case grid: paid-model-choice's two columns share its label, in full, centred over both",
+      ("paid-model-choice", "440", "paid-model-choice") in run_labels, run_labels)
 kinds = {"pass": "pass", "fail": "fail", "error": "error", None: "absent", "not graded": "ungraded"}
 want = [kinds[o] for c in drawn for o in c["outcomes"]]
 got = re.findall(r'<g class="case-cell case-(\w+)">', grid)
@@ -196,6 +226,23 @@ for page in judge-eval.html ask-warden-eval.html; do
 done
 assert_line "the stylesheet: the switch shows Recall on its radio, with no script" \
   "#rules-recall:checked ~ .chart-recall" "$(cat "$scratch/site/style.css")"
+# Under 640px (docs/design.md, Layout) the narrow dot plot shows instead of the wide one, at no smaller a scale than
+# the wide one's narrowest (640px for 860): 313px for 420 (#1434).
+python3 - "$scratch/site/style.css" <<'PY' || fail "the stylesheet doesn't swap the dot plots under 640px"
+import re, sys
+css = open(sys.argv[1]).read()
+def rule(where, sel):
+    found = re.search(re.escape(sel) + r"\s*\{([^}]*)\}", where)
+    return found.group(1) if found else ""
+phone = re.search(r"@media \(max-width: 639px\) \{(.*?)\n\}", css, re.S)
+phone = phone.group(1) if phone else ""
+ok = ("display: none" in rule(css.split("@media (max-width")[0], ".chart-dots-narrow")
+      and "display: none" in rule(phone, ".chart-dots-wide")
+      and "display: block" in rule(phone, ".chart-dots-narrow")
+      and "min-width: 313px" in rule(css, ".chart-svg.dots-narrow"))
+if ok: print("ok: the stylesheet: under 640px the narrow dot plot shows, not the wide one, at least 313px wide")
+sys.exit(0 if ok else 1)
+PY
 python3 "$root/scripts/design-lint.py" "$build" >/dev/null 2>&1 ||
   fail "build-pages.mjs: a colour outside the tokens"
 pass "build-pages.mjs: no colour outside the tokens"
@@ -400,9 +447,10 @@ assert_line "the grid fixture: the note names the case with no line" \
 assert_line "the grid fixture: a held-out case marked" "x&lt;y&amp;z ◆</text>" "$fchat"
 # fixture_charts_hold: the fixture's charts sit where they should and draw what their data says, past three traps:
 # a "Run list" heading before the first "Run:" one, a precision that rounds up to 1, and strata out of order.
-python3 - "$scratch/charts-site/judge-eval.html" "$scratch/charts-site/ask-warden-eval.html" <<'PY' ||
+python3 - "$scratch/charts-site/judge-eval.html" "$scratch/charts-site/ask-warden-eval.html" \
+  "$scratch/site/judge-eval.html" "$scratch/site/style.css" <<'PY' ||
 import re, sys
-judge, chat = (open(path).read() for path in sys.argv[1:])
+judge, chat, site_judge, site_css = (open(path).read() for path in sys.argv[1:])
 def check(what, ok, got=""):
     if not ok:
         print(f"FAIL: {what}" + (f"\n--- got\n{got}" if got != "" else ""), file=sys.stderr)
@@ -419,11 +467,54 @@ check("the heatmap: a precision that rounds to 1 shows 1 on --chip, as an exact 
 check("the heatmap: a precision below 1 shows two places on a shade of --s1",
       cells[0][0] == "guard/r&lt;1&gt;&amp;" and cells[0][1].startswith("color-mix(in oklab, var(--s1)")
       and cells[0][2] == "0.50", cells)
-# design.md's 4.5:1 text floor: --fg on at most 64% of --s1 holds it in both themes (light 4.89:1, dark 4.61:1).
+# design.md's 4.5:1 text floor: the deepest shade is 64% of --s1, and --fg on it holds the floor (computed below).
 shades = [int(m) for m in re.findall(r'var\(--s1\) (\d+)%', judge)]
 check("the heatmap: no shade past 64% of --s1", shades != [] and max(shades) <= 64, shades)
 inks = re.findall(r'<g class="rule-cell">.*?<text [^>]*style="fill:([^;"]*)', judge, re.S)
 check("the heatmap: every value in --fg", inks != [] and set(inks) == {"var(--fg)"}, inks)
+# The ratio itself (#1434): --fg on each fill a heatmap cell takes, on this fixture (its 0.50 is the deepest shade)
+# and on the repo's own page, mixed in oklab as the browser mixes it, from the site's own tokens, light and dark.
+def theme(dark):
+    block = (re.search(r"@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}", site_css) if dark
+             else re.search(r"^:root\s*\{([^}]*)\}", site_css, re.M))
+    return dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;", block.group(1)))
+def linear(hex_colour):
+    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+            for c in (b / 255 for b in bytes.fromhex(hex_colour[1:]))]
+def oklab(rgb):
+    r, g, b = rgb
+    l, m, s = (v ** (1 / 3) for v in (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+                                      0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+                                      0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+def from_oklab(lab):
+    L, a, b = lab
+    l, m, s = ((L + 0.3963377774 * a + 0.2158037573 * b) ** 3, (L - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+               (L - 0.0894841775 * a - 1.2914855480 * b) ** 3)
+    rgb = (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+           -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+           -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+    return [min(1, max(0, v)) for v in rgb]
+def fill_rgb(fill, tokens):
+    mix = re.fullmatch(r"color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)", fill)
+    if not mix: return linear(tokens[re.fullmatch(r"var\((--[\w-]+)\)", fill).group(1)])
+    p = int(mix.group(2)) / 100
+    a, b = oklab(linear(tokens[mix.group(1)])), oklab(linear(tokens[mix.group(3)]))
+    return from_oklab([p * x + (1 - p) * y for x, y in zip(a, b)])
+luminance = lambda rgb: 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+def ratio(a, b):
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+fills = sorted({f for page in (judge, site_judge)
+                for f in re.findall(r'<g class="rule-cell"><title>[^<]*</title><rect [^>]* fill="([^"]*)"', page)})
+check("the heatmap: its fills include the deepest shade, 64%", any(" 64%" in f for f in fills), fills)
+low = [(name, f, round(ratio(linear(t["--fg"]), fill_rgb(f, t)), 2))
+       for name, t in (("light", theme(False)), ("dark", theme(True))) for f in fills]
+check("the heatmap: --fg on every cell's fill holds 4.5:1, light and dark", all(r >= 4.5 for _, _, r in low),
+      [x for x in low if x[2] < 4.5] or low)
+print("   deepest shade's ratio: " + ", ".join(f"{n} {r}" for n, f, r in low if " 64%" in f))
 svg = chat[chat.find('<svg class="chart-svg cases"'):]
 svg = svg[:svg.find("</svg>")]
 headers = re.findall(r'font-weight="600">([^<]*)</text>', svg)
