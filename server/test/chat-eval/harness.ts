@@ -1163,9 +1163,8 @@ type Grading = {
  * `answer` graded against `record` by `grading`'s grader, and `checks` passed again with its verdict: the line's pass,
  * its grader field and its error (a failed or invalid grader call's). The grader field is the verdict, or, when the call
  * failed, which Anthropic key it was on (`grader_anthropic_key`, #1129) and its cost (`grader_cost_usd`, #1371) for an
- * `anthropic` grader, else empty. A refused
- * answer (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's
- * own fault.
+ * `anthropic` grader, else empty. A refused answer (`null`) makes no grader call. A ModelCallFailed is the case's error;
+ * anything else thrown is the harness's own fault.
  */
 async function gradeCase(
   { grader, model, tally, keys }: Grading,

@@ -597,6 +597,21 @@ describe("renderChatReport: the summary", () => {
       },
     );
 
+    it("books a failed grader call that cost nothing under no key, its line's cost all under openrouter (#1371 review)", () => {
+      // It failed before any priced reply, on a key that paid for nothing else in the file.
+      const lines = fullFile(CASES, (c) => ({
+        model: OSS,
+        provider: "openrouter" as const,
+        ...(c === failed
+          ? graderFailed({ cost_usd: 0.003, grader_anthropic_key: "backup", grader_cost_usd: 0 })
+          : graded),
+      }));
+
+      expect(costWith(lines, OSS)).toBe(
+        `openrouter $${(0.003 * n + 0.003).toFixed(4)}, anthropic $${(0.001 * n).toFixed(4)}`,
+      );
+    });
+
     it("books a failed regrade under its grader's key, not as a failed grader call (regrade)", () => {
       const lines = [
         ...fullFile(CASES, () => graded),

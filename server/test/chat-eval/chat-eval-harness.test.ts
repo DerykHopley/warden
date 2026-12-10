@@ -3009,4 +3009,31 @@ describe("readChatResults: the committed results files", () => {
 
     expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: grader_cost_usd `);
   });
+
+  // It's saved only with the failed call's key, and a verdict holds its own cost, so the report never ignores it unseen.
+  it.each([
+    [
+      "with no grader_anthropic_key",
+      { grader: undefined, grader_anthropic_key: undefined },
+      "is set without grader_anthropic_key",
+    ],
+    [
+      "beside a grader verdict",
+      { grader_anthropic_key: "first" },
+      "is set beside a grader verdict",
+    ],
+  ])(
+    "refuses a failed grader call's cost %s, naming the field (#1371 review)",
+    (_row, change, message) => {
+      const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+      expect(committed!.grader).toBeDefined();
+      const file = resultsPath();
+      const line = { ...committed, provider: "openrouter", grader_cost_usd: 0.0001, ...change };
+      writeFileSync(file, `${JSON.stringify(line)}\n`);
+
+      expect(() => readChatResults(file)).toThrow(
+        `${file} line 1 isn't a result: grader_cost_usd ${message}`,
+      );
+    },
+  );
 });

@@ -104,8 +104,9 @@ const ResultLineFields = z.strictObject({
    */
   grader_anthropic_key: AnthropicKeyField,
   /**
-   * What that failed grader call cost (#1371), part of `cost_usd`, saved with `grader_anthropic_key`: a line with a
-   * verdict holds it in `grader.cost_usd` instead. Absent where `grader_anthropic_key` is, and on a line from before #1371.
+   * What that failed grader call cost (#1371), part of `cost_usd`; 0 when it failed before any priced reply. Set only
+   * with `grader_anthropic_key`, never beside a verdict, which holds its cost in `grader.cost_usd`; absent on a line
+   * from before #1371.
    */
   grader_cost_usd: Cost.optional(),
   /**
@@ -129,20 +130,33 @@ const ResultLineFields = z.strictObject({
   at: z.iso.datetime(),
 });
 
+/** How far a part of a line's cost, summed apart from it, may pass it: a float's rounding, in USD. */
+const ROUNDING_USD = 1e-9;
+
 /**
  * One case's answer on one model, its checks and, from #1082, the grader's verdict. Its answer's cost by key (#1174
- * review) and its failed grader call's cost (#1371) are each at most its cost; the parts are summed apart from the cost,
- * so they may pass it by a float's rounding.
+ * review) and its failed grader call's cost (#1371) are each at most its cost, give or take ROUNDING_USD. The failed
+ * grader call's cost comes only with its key, and never beside a verdict (#1371 review).
  */
 export const ChatEvalResultLine = ResultLineFields.refine(
   ({ answer_cost_by_key: byKey, cost_usd }) =>
-    byKey === undefined || byKey.first + byKey.backup <= cost_usd + 1e-9,
+    byKey === undefined || byKey.first + byKey.backup <= cost_usd + ROUNDING_USD,
   { path: ["answer_cost_by_key"], message: "holds more than the line's cost_usd" },
-).refine(
-  ({ grader_cost_usd: graderCost, cost_usd }) =>
-    graderCost === undefined || graderCost <= cost_usd + 1e-9,
-  { path: ["grader_cost_usd"], message: "is more than the line's cost_usd" },
-);
+)
+  .refine(
+    ({ grader_cost_usd: graderCost, cost_usd }) =>
+      graderCost === undefined || graderCost <= cost_usd + ROUNDING_USD,
+    { path: ["grader_cost_usd"], message: "is more than the line's cost_usd" },
+  )
+  .refine(
+    ({ grader_cost_usd: graderCost, grader_anthropic_key: key }) =>
+      graderCost === undefined || key !== undefined,
+    { path: ["grader_cost_usd"], message: "is set without grader_anthropic_key" },
+  )
+  .refine(
+    ({ grader_cost_usd: graderCost, grader }) => graderCost === undefined || grader === undefined,
+    { path: ["grader_cost_usd"], message: "is set beside a grader verdict" },
+  );
 
 export type ChatEvalResultLine = z.infer<typeof ChatEvalResultLine>;
 

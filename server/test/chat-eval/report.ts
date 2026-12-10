@@ -531,10 +531,11 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
     } else if (line.error !== null && line.checks !== null && line.grader === undefined) {
       const regraded = line.answer !== null && answered?.has(line.answer);
       if (regraded) add(failedGraderKey ?? REGRADE, line.cost_usd);
-      // The failed grader call's own cost (#1371): that part is its key's, the rest the answer's.
+      // The failed grader call's own cost (#1371): that part is its key's, the rest the answer's. A call that failed
+      // before any priced reply cost nothing, so it books nothing, rather than showing its key at $0.00.
       else if (failedGraderKey !== undefined && line.grader_cost_usd !== undefined) {
         add(paidKey(line), line.cost_usd - line.grader_cost_usd);
-        add(failedGraderKey, line.grader_cost_usd);
+        if (line.grader_cost_usd > 0) add(failedGraderKey, line.grader_cost_usd);
       }
       // One key paid for both its answer and its failed grader call, so the one amount is that key's.
       else if (failedGraderKey !== undefined && failedGraderKey === paidKey(line))
