@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -26,6 +27,7 @@ import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED } from "./api.t
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
 import { DevicesSection } from "./DevicesSection.tsx";
+import { onEscape } from "./form-focus.ts";
 import { fetchLaptopProfilesInTeam, type LaptopProfilesResult } from "./laptop-profiles.ts";
 import {
   changeMemberLaptopProfileInTeam,
@@ -56,6 +58,12 @@ import {
 
 /** One row's change in flight (the Role chosen) or the message its last change left. */
 type RowState = { pending?: Role; message?: string };
+
+/** A Role as the Role confirm's question says it: "Make <name> an Admin?" (#1537). */
+const A_ROLE: Record<Role, string> = { admin: "an Admin", lead: "a Lead", member: "a Member" };
+
+/** Whether a pick makes someone an Admin or stops them being one: it asks first; a Lead or Member change doesn't. */
+const asksFirst = (from: Role, to: Role) => from !== to && (from === "admin" || to === "admin");
 
 const MESSAGES = {
   "not-admin": "Only an Admin can change Roles.",
@@ -625,6 +633,13 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           No one in this Team has opened Warden yet.
         </p>
       )}
+      {/* Seen and named alike, between "Invited, not joined yet" and "Hasn't opened Warden yet"; the table's own refused
+          lines (laptop links, Laptop profiles) sit under it (#1537). */}
+      {members !== null && members.length > 0 && (
+        <h2 id="in-the-team-heading" className="in-the-team">
+          In the Team
+        </h2>
+      )}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null && members.length > 0 && linksRefused !== null && (
         <div className="refused-above-table">
@@ -651,7 +666,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       )}
       {members !== null && members.length > 0 && (
         // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
-        <table ref={tableRef} tabIndex={-1} className="people" aria-label="The Team's people">
+        <table
+          ref={tableRef}
+          tabIndex={-1}
+          className="people"
+          aria-labelledby="in-the-team-heading"
+        >
           <thead>
             <tr>
               <th scope="col">Name</th>
@@ -1193,10 +1213,13 @@ function PersonRow(props: {
   // A picker that goes while it has focus (a refused change can leave the only Admin, #993) hands focus to the Role's
   // word rather than <body>. Its ref's cleanup runs before React takes it out, while it can still have focus.
   const pickerHadFocus = useRef(false);
+  const pickerElement = useRef<HTMLSelectElement | null>(null);
   const pickerRef = useCallback((select: HTMLSelectElement | null) => {
     if (select === null) return;
+    pickerElement.current = select;
     return () => {
       pickerHadFocus.current = document.activeElement === select;
+      pickerElement.current = null;
     };
   }, []);
   const roleWordRef = useRef<HTMLSpanElement>(null);
@@ -1205,6 +1228,59 @@ function PersonRow(props: {
     pickerHadFocus.current = false;
     roleWordRef.current?.focus();
   }, [props.picker]);
+
+  // A pick that makes the person an Admin, or stops them being one, asks first, in the row under the picker (#1537).
+  // It belongs to the Role they had when it opened and to the picker: a change of their Role, or of the signed-in
+  // person's Role or Team that takes the picker (or the table) away, closes it, sending nothing.
+  const [asking, setAsking] = useState<{ role: Role; from: Role } | null>(null);
+  if (asking !== null && (!props.picker || asking.from !== member.role)) setAsking(null);
+  const questionId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  // What takes focus once the next render lands: the confirm's Cancel as it opens, or the picker as it closes.
+  const focusNext = useRef<"cancel" | "picker" | null>(null);
+  // A confirm that goes on its own (a fresh read, or a Role or Team change) while focus is in it hands focus on, as
+  // #993's picker does, rather than to <body>. Its ref's cleanup runs before React takes it out.
+  const confirmHadFocus = useRef(false);
+  const confirmRef = useCallback((group: HTMLDivElement | null) => {
+    if (group === null) return;
+    return () => {
+      confirmHadFocus.current = group.contains(document.activeElement);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const next = focusNext.current ?? (confirmHadFocus.current ? "picker" : null);
+    focusNext.current = null;
+    confirmHadFocus.current = false;
+    if (next === "cancel") cancelRef.current?.focus();
+    // The picker, or the Role's word when the picker went with the confirm.
+    else if (next === "picker") (pickerElement.current ?? roleWordRef.current)?.focus();
+  });
+
+  function pick(role: Role) {
+    // A pick while a change runs goes on to be dropped, as today.
+    if (!busy && asksFirst(member.role, role)) {
+      setAsking({ role, from: member.role });
+      focusNext.current = "cancel";
+      return;
+    }
+    if (asking !== null) {
+      setAsking(null);
+      // Picking the person's own Role again takes the question back.
+      if (role === member.role) return;
+    }
+    props.onChange(role);
+  }
+
+  function closeConfirm() {
+    setAsking(null);
+    focusNext.current = "picker";
+  }
+
+  function confirmChange() {
+    if (asking === null) return;
+    closeConfirm();
+    props.onChange(asking.role);
+  }
   const linkLine = (
     <p className="row-message" role="alert">
       {linkState.message}
@@ -1290,10 +1366,10 @@ function PersonRow(props: {
             ref={pickerRef}
             className="role-picker"
             aria-label={`Role for ${name}`}
-            value={state.pending ?? member.role}
+            value={state.pending ?? asking?.role ?? member.role}
             aria-busy={busy}
             aria-disabled={busy || undefined}
-            onChange={(event) => props.onChange(Role.parse(event.target.value))}
+            onChange={(event) => pick(Role.parse(event.target.value))}
           >
             {Role.options.map((role) => (
               <option key={role} value={role}>
@@ -1306,6 +1382,32 @@ function PersonRow(props: {
           <span ref={roleWordRef} tabIndex={-1} className="role-word">
             {ROLE_WORDS[member.role]}
           </span>
+        )}
+        {/* Delete's confirm look and the hook's behaviour: it opens on Cancel, and Cancel or Esc anywhere in it puts the
+            picker back and gives it focus. Change Role sends the pick, the picker busy with focus, as a Lead or
+            Member pick is. */}
+        {props.picker && asking !== null && (
+          <div
+            ref={confirmRef}
+            className="delete-confirm role-confirm"
+            role="group"
+            aria-labelledby={questionId}
+            onKeyDown={(event) => onEscape(event, closeConfirm)}
+          >
+            {/* The name as the table shows it: a user id with no Clerk name as code. */}
+            <p id={questionId} className="delete-question">
+              Make <PersonName userId={member.userId} clerkUser={clerkUser} /> {A_ROLE[asking.role]}
+              ?
+            </p>
+            <div className="form-actions">
+              <button type="button" className="primary" onClick={confirmChange}>
+                Change Role
+              </button>
+              <button ref={cancelRef} type="button" className="secondary" onClick={closeConfirm}>
+                Cancel
+              </button>
+            </div>
+          </div>
         )}
         {state.message !== undefined && (
           <p className="row-message" role="alert">
