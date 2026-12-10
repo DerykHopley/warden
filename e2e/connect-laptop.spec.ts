@@ -147,6 +147,38 @@ test("Grace logs her laptop in with no user name, hides her first day, and on a 
     await page.setViewportSize({ width, height: 900 });
     await expectNoSidewaysScroll(page);
   }
+
+  // With her first day showing (this page's read only, so her stored flag stays hidden for the other tests), step 2's
+  // Connect step opens with the same line, above its heading and the commands (#1551), as she still has to link.
+  await showFirstDay(page);
+  await findingsSeen(page);
+  await page.reload();
+  const card = page
+    .getByRole("region", { name: "Your first day" })
+    .getByRole("region", { name: "Link your laptop" });
+  await expect(card.getByText(/^Step 2 of 2 · optional/)).toBeVisible();
+  const line = card.getByText(
+    "Your laptop is connected, but its user name isn't linked to you yet.",
+    {
+      exact: true,
+    },
+  );
+  await expect(line).toBeVisible();
+  const heading = card.getByRole("heading", { level: 4, name: "Connect your laptop" });
+  await expect(heading).toBeVisible();
+  await expect(
+    card.getByText(`guard-local login --team ${ACME.id}`, { exact: true }),
+  ).toBeVisible();
+  // The line comes before the heading, so before the commands under it.
+  const lineBox = (await line.boundingBox())!;
+  const headingBox = (await heading.boundingBox())!;
+  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(headingBox.y);
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(line).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  }
 });
 
 /** Guard's card in Me's Your modules. */

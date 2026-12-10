@@ -2,9 +2,9 @@
 
 Guard records each developer's Claude Code sessions through a hook that Claude Code's managed settings turn on, on
 every laptop. An Admin sets it up from Setup's "Agent hook" section; a Lead or a Member sees "An Admin turns on the
-agent hook." The steps are below. Before rolling it out, read the three subsections after them: **Who does what**,
-**What the hook covers and what it never sees** (tell developers this before turning it on), and **What it costs at
-scale**.
+agent hook." The steps are below, then **Turning the hook off**. Before rolling it out, read the three subsections
+after those: **Who does what**, **What the hook covers and what it never sees** (tell developers this before turning
+it on), and **What it costs at scale**.
 
 The hook needs Warden's pseudonym key (`WARDEN_PSEUDONYM_KEY`): without it, the hook endpoint answers 503 ("The hook
 isn't set up here") and stores nothing. Locally it's in the keyring ("[Local setup](local-setup.md)", step 1); the live service and the
@@ -72,6 +72,34 @@ owner previews each read their own from Secret Manager ("[Setting up Google Clou
 4. **Rotate a token that leaked.** Choose **Rotate the hook token** and paste the new block. The token before it keeps
    working for 24 hours, so laptops can catch up. Rotating again inside those 24 hours stops that older token at once
    (Setup asks first): laptops that haven't got the current token stop sending.
+
+## Turning the hook off
+
+1. **Take Warden's entries out of every managed source the block went into** (step 3): its claude.ai admin console's
+   managed settings, its MDM policy for Claude Code, and its `managed-settings.json`, whichever of them hold it (two,
+   when the block is kept in the console and in the MDM policy or file as well). In each, delete the block's entries
+   from the `hooks` key, the `http` hooks whose `url` ends in `/api/hook/events`, and keep any other hooks there; take
+   the `hooks` key out only when Warden's were all it held. A source still holding the block goes on sending for every
+   session that uses it. Claude Code stops sending from its next session. A session already open may send until it
+   picks the change up: Claude Code applies most settings changes to a running session, and fetches the console's at
+   startup and then hourly ([Server-managed settings](https://code.claude.com/docs/en/server-managed-settings)), so
+   restart open sessions to be sure. `forceLoginOrgUUID` and `allowedProviders` (step 3) send Warden nothing: keep
+   them or take them out, as the company chooses.
+2. **What stays.** The Agent sessions and Findings already stored, kept as [`docs/data.md`](data.md) says: the
+   Agent session records and Findings for the life of the Team, and any Agent events not yet judged for at most 7
+   days. And the Team's hook token: Setup has no way to stop it, and it goes on working until it's rotated, so a
+   laptop that still holds the block can still send. To end it too, choose **Rotate the hook token** and paste the new
+   block nowhere: the old token stops working 24 hours later, or at once with a second rotation (step 4), and the new
+   one, shown once, is never used. Warden keeps each token's hash, never the token, for the life of the Team.
+3. **How to check it's off.** On the Overview's journey, the Standard card counts the hook as sending while any Agent
+   session's last event came in the last 30 days. Once 30 days have passed since the last event from any laptop, its
+   note reads "Next: an Admin turns on the agent hook on Setup", and the Team's Level falls back to Quick unless it's
+   Audit-ready. On a laptop, sooner: `/hooks` in a new Claude Code session lists each hook in force and where it
+   comes from ([Hooks: The `/hooks` menu](https://code.claude.com/docs/en/hooks#the-/hooks-menu)), and none should
+   post to Warden.
+4. **A laptop that still has Guard Local installed has its own hooks,** in the developer's Claude Code settings, and
+   they send through its Device token, so the Standard card goes on counting that laptop. Uninstall it as
+   [Guard Local's docs](guard-local.md) say, with `install.sh`'s `--uninstall`.
 
 ## Who does what
 
