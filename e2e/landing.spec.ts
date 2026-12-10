@@ -55,6 +55,11 @@ const video = (page: Page) => videoBand(page).locator("video");
  * bold lead and the rest of its line, trimmed to what Warden backs today (the ticket's decided comment).
  */
 const CATCHES_HEADING = "What Warden catches";
+/**
+ * How far one edge may sit past the edge it touches and still count as under it: Firefox's float sum of `y + height`
+ * comes out about 0.00001px past the next box's top (#1633), while a real overlap is a pixel or more.
+ */
+const SUBPIXEL_TOLERANCE = 0.5;
 const CATCHES = [
   [
     "An AI agent allowed to skip its safety checks",
@@ -273,8 +278,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         const guard = (await page
           .getByRole("region", { name: MODULES[0]!.heading })
           .boundingBox())!;
-        expect(box.y, `under the totals ${at}`).toBeGreaterThanOrEqual(totals.y + totals.height);
-        expect(guard.y, `above Guard ${at}`).toBeGreaterThanOrEqual(box.y + box.height);
+        expect(box.y, `under the totals ${at}`).toBeGreaterThanOrEqual(
+          totals.y + totals.height - SUBPIXEL_TOLERANCE,
+        );
+        expect(guard.y, `above Guard ${at}`).toBeGreaterThanOrEqual(
+          box.y + box.height - SUBPIXEL_TOLERANCE,
+        );
         expect(box.x, at).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, at).toBeLessThanOrEqual(width);
         await expectNoSidewaysScroll(page);
