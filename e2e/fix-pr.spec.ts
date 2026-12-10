@@ -50,6 +50,10 @@ async function readDahliaFinding(ruleId: string): Promise<Finding> {
   return finding;
 }
 
+/** The muted line before "Open a new Fix PR" while a Fix PR shows (#1539). */
+const NEW_FIX_PR_LINE =
+  "Only if this one was closed without merging. While it's open, Warden gives back the same PR.";
+
 /** The fake's paths on Dahlia's repo, as the write app calls them. */
 const repoPath = (path: string) => `/repos/${DAHLIA_REPO_FULL_NAME}/${path}`;
 
@@ -93,6 +97,10 @@ test("a Member opens a Fix PR from the Finding's detail card, and a second click
   const number = Number((await line.textContent())!.match(/#(\d+)/)![1]);
   const url = `${DAHLIA_REPO.ref}/pull/${number}`;
   await expect(fixPr.getByRole("link", { name: `Fix PR #${number}` })).toHaveAttribute("href", url);
+  // #1539: beside the PR it just opened, the button reads as for a new one, after the line saying when.
+  await expect(fixPr.getByText(NEW_FIX_PR_LINE)).toBeVisible();
+  await expect(fixPr.getByRole("button", { name: "Open a new Fix PR" })).toBeVisible();
+  await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
 
   // The token for Dahlia's repo alone, then the branch, the commit on it, and the PR from it into main, in that order.
   const calls = logged().slice(before);
@@ -111,7 +119,7 @@ test("a Member opens a Fix PR from the Finding's detail card, and a second click
 
   // A second click answers the PR already open, and writes nothing more.
   const beforeSecond = logged().length;
-  await fixPr.getByRole("button", { name: "Open a Fix PR" }).click();
+  await fixPr.getByRole("button", { name: "Open a new Fix PR" }).click();
   await expect(line).toHaveText(`Fix PR #${number} is still open.`);
   await expect(fixPr.getByRole("link", { name: `Fix PR #${number}` })).toHaveAttribute("href", url);
   const again = logged().slice(beforeSecond);
@@ -165,10 +173,11 @@ test(
   },
 );
 
-// #585: at 1024px, Enter on "Open a Fix PR" keeps focus on the busy button while the POST waits (a disabled one would
+// #585: at 1024px, Enter on the Fix PR button keeps focus on the busy button while the POST waits (a disabled one would
 // drop it to <body>, which jsdom doesn't show), and a second Enter sends nothing. After story 6 the PR is open, so the
-// held POST, let through once looked at, answers "still open" and writes nothing.
-test("at 1024px, Enter on Open a Fix PR keeps focus on the busy button while it runs, and a second Enter sends nothing (#585)", async ({
+// button reads "Open a new Fix PR" (#1539), and the held POST, let through once looked at, answers "still open" and
+// writes nothing.
+test("at 1024px, Enter on Open a new Fix PR keeps focus on the busy button while it runs, and a second Enter sends nothing (#585)", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
@@ -182,7 +191,7 @@ test("at 1024px, Enter on Open a Fix PR keeps focus on the busy button while it 
     await route.fallback();
   });
   const fixPr = await openFixPrSection(page);
-  const button = fixPr.getByRole("button", { name: "Open a Fix PR" });
+  const button = fixPr.getByRole("button", { name: "Open a new Fix PR" });
   await button.focus();
   await page.keyboard.press("Enter");
 
@@ -231,17 +240,19 @@ for (const width of WIDTHS) {
     });
   }
 
-  // Every width: the test checks focus rings, and every focus test stays (#1412).
-  test(`at ${width}px, the Fix PR link and its button are 44px targets with a focus ring, and nothing scrolls sideways`, async ({
+  // Every width: the test checks focus rings, and every focus test stays (#1412). Story 6's PR shows, so the button is
+  // "Open a new Fix PR", after its line (#1539).
+  test(`at ${width}px, the Fix PR link and its Open a new Fix PR button are 44px targets with a focus ring, and nothing scrolls sideways`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const fixPr = await openFixPrSection(page);
     const targets = [
       fixPr.getByRole("link", { name: /^Fix PR #\d+$/ }),
-      fixPr.getByRole("button", { name: "Open a Fix PR" }),
+      fixPr.getByRole("button", { name: "Open a new Fix PR" }),
     ];
     await expect(targets[0]!).toBeVisible();
+    await expect(fixPr.getByText(NEW_FIX_PR_LINE)).toBeVisible();
     await expectNoSidewaysScroll(page);
     await expectTargets(targets);
     await expectRings(page, targets);
@@ -260,7 +271,8 @@ for (const width of WIDTHS) {
       const fixPr = await openFixPrSection(page);
       const link = fixPr.getByRole("link", { name: "Let Warden open Fix PRs on Setup" });
       await expect(link).toHaveAttribute("href", "/setup#setup-write");
-      await expect(fixPr.getByRole("button", { name: "Open a Fix PR" })).toHaveCount(0);
+      // Story 6's PR shows here, so no button by either name (#1539).
+      await expect(fixPr.getByRole("button", { name: /^Open a (new )?Fix PR$/ })).toHaveCount(0);
       await expectNoSidewaysScroll(page);
       await expectTargets([link]);
       await expectRings(page, [link]);
