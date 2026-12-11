@@ -1,33 +1,36 @@
 # Warden
 
 Warden is a security and compliance suite for teams that build software with AI coding agents. Its goal: keep that
-software safe, and prove it at an audit. Agents read secrets, run commands and add Dependencies faster than anyone can
-review them. **Guard · AI agent and repo checks** scans a Team's Repos for risky agent configuration and leaked secrets,
-and its Judge reads Agent sessions for risky behaviour. The Judge is a language model: by default Warden reaches it
-through OpenRouter, routed only to providers that keep no data (zero data retention), or a Team points it at a model it
-runs itself. Its eval ([report](docs/eval/report.md)) measures, on 36 labelled sessions, whether it flags the right
-Rules. **Patch · vulnerable Dependencies (CVEs)** matches each Product's Dependencies against known vulnerabilities. A
-Scan raises Findings, one per problem on one Asset; for risky agent configuration, Warden can open a Fix PR that a
-person merges. Each Finding names the Rule that raised it, and [What Warden checks](docs/rules.md) lists every Rule,
-with an example and whether a Fix PR can fix it. **Vouch · audit readiness** turns Findings into a Verdict for each
-Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before the audit. Ask Warden, a chat panel
-beside every page, answers a person's questions about a Finding with a LangGraph agent that reads Warden's own records
-through tools; its eval ([report](docs/eval/chat-report.md)) checks one call against the agent on labelled questions.
+software safe, and prove it at an audit.
+
+Agents read secrets, run commands and add Dependencies faster than anyone can review them. Warden watches what they
+do, finds the risks, and turns what it finds into audit evidence.
+
+![Warden's landing page: "Secure agents. Secure business.", beside an example Agent session in which the Judge flags a secret sent off the machine](docs/images/landing.png)
 
 **Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Sign-in is through Clerk, and
 you join a Team there by Invitation, so without one you may not get past sign-in.
 
 **Showcase:** [Warden on the Turing College showcase](https://showcase.turingcollege.com/project/8b59cfb1-ffde-4f3a-a28f-4a1ed3d3dea6).
 
-One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
-Sign-in is Clerk; the database is Postgres 17. It must offer the pgvector extension, kept for a later search but not
-used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
+## The three modules
 
-| Package | What |
-|---|---|
-| `contracts` | zod schemas for the API bodies, shared by the server and the dashboard |
-| `server` | the Hono app, run as TypeScript directly by Node 24 (no build step) |
-| `dashboard` | the React app, built with Vite |
+- **Guard · AI agent and repo checks** scans a Team's Repos for risky agent configuration and leaked secrets. Its
+  Judge, a language model, reads Agent sessions for risky behaviour. For risky agent configuration, Warden can open
+  a Fix PR that a person merges.
+- **Patch · vulnerable Dependencies (CVEs)** matches each Product's Dependencies against known vulnerabilities, and
+  names the version that fixes each one when it's known.
+- **Vouch · audit readiness** turns Findings into a Verdict for each Control in a Catalogue, such as VDA ISA 2027.1,
+  so a Lead sees the Gaps before the audit.
+
+A Scan raises Findings, one per problem on one Asset. Each Finding names the Rule that raised it, and
+[What Warden checks](docs/rules.md) lists every Rule, with an example and whether a Fix PR can fix it.
+
+Beside every page, **Ask Warden** answers a person's questions about a Finding. It's a LangGraph agent that reads
+Warden's own records through tools, and never writes. **Guard Local** is Warden's service on a developer's laptop,
+for Teams that turn on a Laptop profile.
+
+![The Findings page of the seeded demo Team: 7 open Findings, 2 Critical, with the five to fix first](docs/images/findings.png)
 
 ## What Warden catches
 
@@ -41,8 +44,8 @@ used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 - **Gaps before a TISAX audit**: of the VDA ISA Controls Warden's checks cover, which you can already prove and which
   still need work.
 
-The first five lines are each one example of a Rule Warden checks today, and [What Warden checks](docs/rules.md) lists
-every Rule. The last is Vouch's Verdicts on VDA ISA Controls, worked out from those Rules' Findings.
+The first five lines are each one example of a Rule Warden checks today. The last is Vouch's Verdicts on VDA ISA
+Controls, worked out from those Rules' Findings.
 
 ## What Warden reads and keeps
 
@@ -55,8 +58,9 @@ In plain words, for anyone deciding whether to trust Warden with their code.
   snippet, never a secret's value. Warden also keeps which Repos and Rules each Scan checked, and when it ran.
 - **Models:** a Repo Scan runs rules, not an AI model, and sends your code nowhere. Ask Warden sends a model your
   question, your earlier questions and answers in that chat and what Warden keeps about the Finding, through
-  OpenRouter, routed only to providers that keep no data. Langfuse, in the EU, gets metadata of Warden's model calls
-  (Team id, outcome, module, Rule, tools used, model, tokens, cost, times), never a prompt, event, question or answer.
+  OpenRouter, routed only to providers that keep no data (zero data retention). Langfuse, in the EU, gets metadata of
+  Warden's model calls (Team id, outcome, module, Rule, tools used, model, tokens, cost, times), never a prompt,
+  event, question or answer.
 - **Guard Local, only if your Team turns on a Laptop profile:** its login sends Warden the laptop's user name, kept
   only as a pseudonym. Each Device's reports send the agents it watches and the org each is signed in to, Guard
   Local's version and hashes, and from a Company device a count of other Claude settings folders: never a file,
@@ -89,37 +93,60 @@ PGUSER=warden_migrate pnpm --filter @warden/server load-cves
 pnpm dev
 ```
 
-Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what each step does.
+Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what each step does, and how to seed a demo
+Team with Findings, a Product and VDA ISA 2027.1's Verdicts.
+
+No Clerk keys? The browser tests (`pnpm e2e`) run the real server with a stand-in for Clerk, on a throwaway
+database, with the demo Team seeded: [Checks](docs/checks.md) says how.
+
+## The evals
+
+Both evals have a fixed, labelled case set split into dev and held-out cases, targets set before any model ran, and
+a report with every run.
+
+- **The Judge** ([report](docs/eval/report.md), [how it's measured](docs/eval/README.md)): 36 labelled Agent
+  sessions, asking whether it flags the right Rules. The hosted default, Claude Haiku 5.5, passes 23/24 dev and
+  11/12 held-out cases, flags every High Rule case and no ordinary session, at $0.0002 a session on Anthropic's API
+  (through OpenRouter, live, it may differ). Its held-out
+  precision, 0.83, is under the 0.85 target; the report shows the cause.
+- **Ask Warden** ([report](docs/eval/chat-report.md)): 25 labelled questions about the demo Team's Findings, checked
+  by code and by a grader model for made-up facts. Its bar is 5 of 6 held-out cases and no must-not hit. The agent on
+  Claude Haiku 5.5 meets it: 6/6 held-out and 16/18 dev in the latest run, with no must-not hit.
 
 ## How Warden was built
 
-The stack and the outside services:
+One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
 
-- **Server:** Hono on Node 24, in TypeScript.
+- **Server:** Hono on Node 24, in TypeScript, run directly by Node (no build step).
 - **Dashboard:** React, built with Vite.
-- **Database:** Postgres 17, on Cloud SQL when live.
+- **Database:** Postgres 17, on Cloud SQL when live. It must offer the pgvector extension, kept for a later search
+  but not used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 - **Sign-in:** Clerk.
 - **Models:** OpenRouter, routed only to providers that keep no data (zero data retention).
 - **Ask Warden:** a LangGraph agent.
 - **Traces of Warden's model calls:** Langfuse Cloud, in the EU.
 - **Hosting:** Cloud Run, for the app and its Jobs.
 
+| Folder | What |
+|---|---|
+| `contracts` | zod schemas for the API bodies, shared by the server and the dashboard |
+| `server` | the Hono app |
+| `dashboard` | the React app |
+| `e2e` | the Playwright browser tests |
+| `guard-local` | Guard Local, a Rust crate, released apart from the app |
+
 Warden was built by Claude Code agents. Each piece of work is a GitHub issue: a spec, or a ticket with its own
 acceptance criteria. An agent builds each ticket test-first, and a separate verifier agent checks it against the
-ticket; a small Fix relies on its tests and CI instead. A PR merges only through the merge gate (`scripts/merge-on-green.sh`), when every CI check on it is green.
-Each merge to `main` runs the full lane, every test in every browser, before it deploys
-([Releasing](docs/releasing.md)).
-
-Claude Code build sessions went through the SafeAgents proxy into a local Langfuse.
-
-The evidence: the [Judge's eval report](docs/eval/report.md), [Ask Warden's eval report](docs/eval/chat-report.md),
-the [architecture map](docs/architecture-map.html), the [cohort's feedback](docs/cohort-feedback.md) and the
-[architecture decisions](docs/adr/).
+ticket; a small Fix relies on its tests and CI instead. A PR merges only through the merge gate
+(`scripts/merge-on-green.sh`), when every CI check on it is green. Each merge to `main` runs the full lane, every test
+in every browser, before it deploys ([Releasing](docs/releasing.md)). Claude Code build sessions went through the
+SafeAgents proxy into a local Langfuse.
 
 ## Docs
 
 The architecture map, the two eval reports and the cohort's feedback are also published as web pages, on
-[Warden's site](https://derykhopley.github.io/warden/).
+[Warden's site](https://derykhopley.github.io/warden/), built by `scripts/build-pages.mjs` on each change to them on
+`main`.
 
 **Using Warden**
 
@@ -150,8 +177,6 @@ The architecture map, the two eval reports and the cohort's feedback are also pu
 - [Architecture map](https://derykhopley.github.io/warden/architecture-map.html): every part, file and API route on
   one zoomable map, with the main flows. Its file is [docs/architecture-map.html](docs/architecture-map.html) (GitHub
   shows HTML as source).
-- [Warden's site](https://derykhopley.github.io/warden/): the map, the eval reports and the cohort's feedback as
-  web pages, built by `scripts/build-pages.mjs` on each change to them on `main`.
 
 **Also**
 
@@ -162,3 +187,7 @@ The architecture map, the two eval reports and the cohort's feedback are also pu
 - [Design](docs/design.md): the dashboard's identity, tokens and layout.
 - [Architecture decisions](docs/adr/).
 - [Glossary](GLOSSARY.md): the words Warden uses.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
