@@ -5,7 +5,7 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
 `## <version> (unreleased)` until then. The release workflow's first job (`scripts/tag-version.sh`) refuses a
 `guard-local-v<version>` tag whose heading here isn't dated (docs/releasing-guard-local.md).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-11)
 
 - **Agent events.** `guard-local login` adds Guard Local's hook to Claude Code's user settings, when Warden took this
   laptop's user, and the hook sends an org session's events to Warden on the Device token. `service uninstall` takes
@@ -33,6 +33,8 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
 - **A laptop linked before 0.3.0 logs in once for the hook.** An upgrade adds no hook: it goes in only when Warden
   took the laptop's user, which only a login learns. Until `guard-local login` runs once, the laptop sends no Agent
   events. Upgrades between releases that both have the hook keep it.
+- **Heartbeat on Cloud Run.** A POST to Warden with no body (the heartbeat) now sends `Content-Length: 0`, so it
+  reaches Warden on Cloud Run instead of being refused (#1680).
 
 ## 0.2.0 (2026-12-02)
 
