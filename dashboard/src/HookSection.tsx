@@ -4,6 +4,7 @@
 import { PrivacyTier, type HookSettingsBody } from "@warden/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import { refusalWords, type ChangeRefused } from "./change-refused.ts";
+import { CANT_COPY, COPIED, copied } from "./clipboard.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { onEscape } from "./form-focus.ts";
 import { blockText, fetchHookSettings, issueHookToken, setPrivacyTier } from "./hook.ts";
@@ -17,8 +18,6 @@ const ONLY_ADMIN = "Only an Admin changes the agent hook.";
 // A 400's lines: the hook has no field typed to name, so a reload sends what the page shows afresh (#1232).
 const REFUSED_TOKEN = "Warden refused to issue a hook token. Reload the page and try again.";
 const REFUSED_TIER = "Warden refused this Privacy tier. Reload the page and try again.";
-const COPIED = "Copied.";
-const CANT_COPY = "Couldn't copy. Select the text and copy it.";
 
 /** Each tier's name: the picker's options, short enough for a phone's closed picker (#422). */
 const TIER_NAMES: Record<PrivacyTier, string> = {
@@ -31,18 +30,6 @@ const TIER_NAMES: Record<PrivacyTier, string> = {
 type FocusTarget = "cancel" | "rotate" | "copy-token";
 /** What a Copy button copies. */
 type CopyWhat = "token" | "block";
-
-/** Writes `text` to the clipboard: whether it took it. A browser with none, or one that refuses, didn't. */
-async function copied(text: string): Promise<boolean> {
-  try {
-    // A page over http, or one jsdom renders, has no clipboard at all.
-    if (navigator.clipboard === undefined) return false;
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 type HookSectionProps = SectionProps & {
   /** Setup's one ask for the Role, which the GitHub sections' 403s share as the page opens. */

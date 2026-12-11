@@ -100,8 +100,8 @@ describe("the Connect step", () => {
       .map((item) => item.textContent);
     const origin = location.origin;
     expect(steps).toEqual([
-      `Install or update Guard Local:curl -fsSL ${origin}/api/guard-local/install.sh | sh${UPDATE_LINE}`,
-      `Link it to you:guard-local login --team org_aIt asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${origin}/device, signed in to Warden.`,
+      `Install or update Guard Local:curl -fsSL ${origin}/api/guard-local/install.sh | shCopy install command${UPDATE_LINE}`,
+      `Link it to you:guard-local login --team org_aCopy login commandIt asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${origin}/device, signed in to Warden.`,
     ]);
     // Each command is mono, in a block of its own; the update line names no command of its own, as a login needs the
     // Team's id the login step's block carries (#1682).
