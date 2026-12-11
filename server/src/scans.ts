@@ -39,10 +39,8 @@ export const QUEUED_SCAN_LIMIT_MINUTES = 15;
  * the moment the limit ran out, and the mark that makes the end final, so `move` never moves it again. `started_at`
  * is when the latest attempt moved the Scan to running (a retry or a rerun sets it afresh, #1307); the start its
  * Findings were reconciled under lives in the applied record (`Scans.appliedStart`), never counted here. Why 150: the
- * Job's task timeout is 1 hour with one retry (ADR 0009) and Cloud Run kills a task 10 s after its timeout; set when
- * a retry kept the first attempt's start, a Job could be alive about 2 h 1 min after it, and 150 left half an hour of
- * slack. Counted from each attempt's own start, an attempt is alive at most about 1 h after it, so 150 never ends a
- * live Job's Scan early.
+ * Job's task timeout is 1 hour (ADR 0009) and Cloud Run kills a task 10 s after its timeout, and each attempt counts
+ * from its own start, so an attempt is alive at most about 1 h after it and 150 never ends a live Job's Scan early.
  */
 export const RUNNING_SCAN_LIMIT_MINUTES = 150;
 
@@ -415,7 +413,6 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
         const applied = await tx
           .selectFrom("scans")
           .select("started_at")
-          .where("team_id", "=", team)
           .where("id", "=", id)
           .executeTakeFirst();
         return applied?.started_at.toISOString();
