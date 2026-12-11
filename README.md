@@ -1,10 +1,13 @@
 # Warden
 
 Warden is a security and compliance suite for teams that build software with AI coding agents. Its goal: keep that
-software safe, and prove it at an audit.
+software safe, and prove it at an audit. The problem: agents read secrets, run commands and add Dependencies faster
+than anyone can review them.
 
-Agents read secrets, run commands and add Dependencies faster than anyone can review them. Warden watches what they
-do, finds the risks, and turns what it finds into audit evidence.
+How it works: a Team connects its Repos through a read-only GitHub app. A Scan runs Rules and raises Findings, and
+the Judge reads Agent sessions for risky behaviour. Patch matches each Product's Dependencies against known
+vulnerabilities (CVEs). Vouch turns the Findings into a Verdict on each audit Control. Ask Warden answers questions
+about a Finding. A person fixes it, or, for risky agent configuration, merges a Fix PR Warden can open.
 
 ![Warden's landing page: "Secure agents. Secure business.", beside an example Agent session in which the Judge flags a secret sent off the machine](docs/images/landing.png)
 
@@ -15,20 +18,17 @@ you join a Team there by Invitation, so without one you may not get past sign-in
 
 ## The three modules
 
-- **Guard · AI agent and repo checks** scans a Team's Repos for risky agent configuration and leaked secrets. Its
-  Judge, a language model, reads Agent sessions for risky behaviour. For risky agent configuration, Warden can open
-  a Fix PR that a person merges.
-- **Patch · vulnerable Dependencies (CVEs)** matches each Product's Dependencies against known vulnerabilities, and
-  names the version that fixes each one when it's known.
-- **Vouch · audit readiness** turns Findings into a Verdict for each Control in a Catalogue, such as VDA ISA 2027.1,
-  so a Lead sees the Gaps before the audit.
+- **Guard · AI agent and repo checks** looks for risky agent configuration and leaked secrets in Repos. Its Judge is
+  a language model.
+- **Patch · vulnerable Dependencies (CVEs)** names the version that fixes each vulnerability when it's known.
+- **Vouch · audit readiness** judges the Controls of a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps
+  before the audit.
 
 A Scan raises Findings, one per problem on one Asset. Each Finding names the Rule that raised it, and
 [What Warden checks](docs/rules.md) lists every Rule, with an example and whether a Fix PR can fix it.
 
-Beside every page, **Ask Warden** answers a person's questions about a Finding. It's a LangGraph agent that reads
-Warden's own records through tools, and never writes. **Guard Local** is Warden's service on a developer's laptop,
-for Teams that turn on a Laptop profile.
+**Ask Warden**, beside every page, is a LangGraph agent that reads Warden's own records through tools, and never
+writes. **Guard Local** is Warden's service on a developer's laptop, for Teams that turn on a Laptop profile.
 
 ![The Findings page of the seeded demo Team: 7 open Findings, 2 Critical, with the five to fix first](docs/images/findings.png)
 
