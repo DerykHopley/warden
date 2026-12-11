@@ -2012,7 +2012,10 @@ describe("LaptopProfilesSection: installing Guard Local", () => {
       ]);
       const [install, link] = within(installList()).getAllByRole("listitem");
       if (!install || !link) throw new Error("two steps");
-      expect(install.textContent).toMatch(/^Install Guard Local:/);
+      expect(install.textContent).toMatch(/^Install or update Guard Local:/);
+      expect(install).toHaveTextContent(
+        "Run it again to update Guard Local in place; the laptop stays linked. After updating from 0.2.0 or earlier, run the login command below once to add the hook.",
+      );
       expect(link.textContent).toMatch(/^Link it to you:/);
       expect(link).toHaveTextContent(
         `It asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${location.origin}/device, signed in to Warden.`,

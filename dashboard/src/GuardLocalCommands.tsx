@@ -1,7 +1,9 @@
 // The two commands that put Guard Local on a laptop and link it to its person (Guard Local spec #562, stories 4 and 6):
 // the install script from this Warden, then the login with the Team's id. Me's Connect step (#910) and Setup's Laptop
 // profiles section (#1222) both show them through this one list, so their words and command blocks can't drift. Each
-// command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button.
+// command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button. Running the install
+// again is also how a laptop updates (#1682, docs/guard-local.md, Upgrading): a laptop linked before 0.3.0 has no hook
+// until one more login, which is the login step's own command, as a login without `--team` is refused.
 
 /** The install and login steps, with this page's origin and `team` filled in; `labelledBy` is the heading naming them. */
 export function GuardLocalCommands({ team, labelledBy }: { team: string; labelledBy: string }) {
@@ -9,10 +11,12 @@ export function GuardLocalCommands({ team, labelledBy }: { team: string; labelle
   return (
     <ol className="connect-step" aria-labelledby={labelledBy}>
       <li>
-        Install Guard Local:
+        Install or update Guard Local:
         <pre className="hook-block">
           <code>{`curl -fsSL ${origin}/api/guard-local/install.sh | sh`}</code>
         </pre>
+        Run it again to update Guard Local in place; the laptop stays linked. After updating from
+        0.2.0 or earlier, run the login command below once to add the hook.
       </li>
       <li>
         Link it to you:

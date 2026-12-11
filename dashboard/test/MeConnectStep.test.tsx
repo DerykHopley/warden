@@ -26,6 +26,9 @@ const TYPED_LINK = {
 };
 const UNVERIFIED =
   "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
+/** The line under the install command: running it again is how a laptop updates (#1682, docs/guard-local.md, Upgrading). */
+const UPDATE_LINE =
+  "Run it again to update Guard Local in place; the laptop stays linked. After updating from 0.2.0 or earlier, run the login command below once to add the hook.";
 const HAS_PROFILE = { hasLaptopProfile: true };
 const NO_PROFILE = { hasLaptopProfile: false };
 const HAS_PROFILE_409 = {
@@ -97,17 +100,18 @@ describe("the Connect step", () => {
       .map((item) => item.textContent);
     const origin = location.origin;
     expect(steps).toEqual([
-      `Install Guard Local:curl -fsSL ${origin}/api/guard-local/install.sh | sh`,
+      `Install or update Guard Local:curl -fsSL ${origin}/api/guard-local/install.sh | sh${UPDATE_LINE}`,
       `Link it to you:guard-local login --team org_aIt asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${origin}/device, signed in to Warden.`,
     ]);
-    // Each command is mono, in a block of its own.
+    // Each command is mono, in a block of its own; the update line names no command of its own, as a login needs the
+    // Team's id the login step's block carries (#1682).
     expect(
       section
         .getAllByText(/^(curl|guard-local) /)
-        .map((command) => [command.tagName, command.closest("pre") !== null]),
+        .map((command) => [command.textContent, command.tagName, command.closest("pre") !== null]),
     ).toEqual([
-      ["CODE", true],
-      ["CODE", true],
+      [`curl -fsSL ${origin}/api/guard-local/install.sh | sh`, "CODE", true],
+      ["guard-local login --team org_a", "CODE", true],
     ]);
     expect(section.getByRole("link", { name: `${origin}/device` })).toHaveAttribute(
       "href",
