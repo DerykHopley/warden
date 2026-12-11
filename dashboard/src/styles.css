@@ -3111,6 +3111,12 @@ html:has(.signed-out-frame) {
   margin: 0 0 8px;
 }
 
+/* A Copy button (`CopyRow`) is 45px, the fractional-y target (docs/design.md, Accessibility floor): on Setup at 1600px
+   Firefox measured Copy install command's 44px box at 43.99976px (#1696, as #1314 on the /device link). */
+.hook-copy button {
+  min-height: 45px;
+}
+
 .hook-copy .notice {
   margin: 0;
 }
