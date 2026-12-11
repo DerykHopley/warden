@@ -424,7 +424,11 @@ The Guard spec's tickets carry each line as a criterion. Each line names the spe
 - [ ] A flagged session's Finding keeps only the masked events and the hash of the redacted events (J8; Guard
       spec).
 - [ ] Only the owner's own test sessions point a hook at a preview revision, never a Team's laptops (`data.md`; Guard spec).
-- [ ] `/security-review` has run on the hook's code (Guard spec).
+- [x] `/security-review` has run on the hook's code (Guard spec): 2026-12-11, on `4647301c..ac981c0e` (the first
+      release to real users, PR #938, to main), covering sign-in and Team creation, Invitations and Roles, row-level
+      security on migrations 0027-0041, the GitHub Setup link, the Judge's model URL, Ask Warden, the Device API and
+      device-code login, Guard Local, and the response headers. Result: no High or Medium finding. Two Low findings
+      were fixed: #1669 and #1670. Open #1544 covers device-code phishing.
 
 ## Secure defaults, where each is met
 
