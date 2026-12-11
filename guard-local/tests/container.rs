@@ -1988,11 +1988,23 @@ fn an_upgrade_from_the_last_release_keeps_the_device_token_and_link() {
         old_said.contains(&format!("guard-local {old_version}\n")),
         "{old_said}"
     );
-    placed_says(&["login", "--team", "org_test", "--kind", "company"]);
+    // With USER, as on a laptop, Warden takes the laptop user and the login adds the hook.
+    let login = Command::new(placed())
+        .args(["login", "--team", "org_test", "--kind", "company"])
+        .env(ROOT_VAR, ROOT)
+        .env_remove(BASE_URL_VAR)
+        .env("USER", "tester")
+        .output()
+        .expect("the placed guard-local runs");
+    assert!(login.status.success(), "the login failed: {}", said(&login));
     let token = keyring_lookup(&stub.url);
     assert_eq!(token, DEVICE_TOKEN);
     let device = std::fs::read(paths().device_file()).unwrap();
     let claude_folder = listing(&paths().claude_dir());
+    // The last release's login added Claude Code's hook (a 0.3.0 or later login does, #915).
+    let settings = std::fs::read(paths().claude_settings()).unwrap();
+    let hook = format!("'{}' hook", placed().display());
+    assert_eq!(hook_commands("SessionStart"), [hook.as_str()]);
     let old_pid = running_pid();
     let upgraded_at = Instant::now();
 
@@ -2053,12 +2065,15 @@ fn an_upgrade_from_the_last_release_keeps_the_device_token_and_link() {
         "a login started after the upgrade"
     );
 
-    // No hook and no settings file: only a login adds the hook (docs/guard-local.md's upgrade part). This holds only
-    // for a 0.2.0 baseline in this container, which has no uv: a 0.2.0 login adds no hook, and with no SafeAgents the
-    // 0.3.0 service writes no base URL into the settings. Once the pinned last release is 0.3.0 or later, its login
-    // adds the hook before the upgrade, so these two checks change (docs/releasing-guard-local.md, step 5).
+    // The upgrade keeps the hook the last release's login added and leaves Claude Code's settings as they were
+    // (docs/guard-local.md's upgrade part). With no uv in this container there's no SafeAgents, so the service writes
+    // no base URL into the settings.
     assert_eq!(listing(&paths().claude_dir()), claude_folder);
-    assert!(!paths().claude_settings().exists());
+    assert_eq!(
+        std::fs::read(paths().claude_settings()).unwrap(),
+        settings,
+        "the upgrade changed Claude Code's settings"
+    );
     reset_script();
 }
 
