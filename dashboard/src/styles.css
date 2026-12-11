@@ -4506,8 +4506,9 @@ html:has(.signed-out-frame) {
 }
 
 /* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
-   profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
-   Copy button. The /device address is a link with a 44px target, its long origin wrapping too. */
+   profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px, each
+   with the hook's Copy row under it (#1688). The /device address is a link with a 44px target, its long origin
+   wrapping too. */
 .connect-step {
   margin: 0;
   padding-left: 20px;

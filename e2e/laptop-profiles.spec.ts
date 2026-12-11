@@ -467,10 +467,18 @@ test("story 4 from Setup: an Admin with no Laptop profile gives herself one on S
   await expect(page.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
   await expect(page.getByText(login, { exact: true })).toBeVisible();
   await expect(page.getByText(install, { exact: true })).toBeVisible();
+  // Each command's Copy button (#1688) is a 44px target with a ring on Me too; what it copies is
+  // GuardLocalCommands.test.tsx's, and Setup's are measured with the section's other buttons.
+  const copyButtons = [
+    page.getByRole("button", { name: "Copy install command" }),
+    page.getByRole("button", { name: "Copy login command" }),
+  ];
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     await expectNoSidewaysScroll(page);
+    await expectTargets(copyButtons);
   }
+  await expectRings(page, copyButtons);
 });
 
 const HELD = "You already have a Laptop profile.";
@@ -640,8 +648,9 @@ for (const width of WIDTHS) {
       section.getByRole("heading", { level: 3, name: "Install Guard Local on a laptop" }),
     ).toBeVisible();
     const listed = await section.locator("button").all();
-    // Add, and each profile's Edit, Set a Standing acceptance and Use on my laptop: the faked list gives Rosalind none.
-    expect(listed).toHaveLength(7);
+    // Add, and each profile's Edit, Set a Standing acceptance and Use on my laptop: the faked list gives Rosalind none;
+    // then each install command's Copy button (#1688).
+    expect(listed).toHaveLength(9);
     await expectTargets(listed);
     await expectRings(page, listed);
 
