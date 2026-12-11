@@ -129,7 +129,9 @@ impl DeviceClient {
                 .post(&url)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(json),
-            Method::Post(None) => http.post(&url),
+            // An empty body has a known length, so reqwest sends `Content-Length: 0`: with no body it sends no length,
+            // and Cloud Run refuses that POST with 411 Length Required (#1680).
+            Method::Post(None) => http.post(&url).body(Vec::new()),
         };
         if let Some(token) = token {
             let mut bearer = reqwest::header::HeaderValue::try_from(format!("Bearer {token}"))
@@ -281,6 +283,17 @@ mod tests {
         assert_eq!(sent.line, "POST /api/v1/device/heartbeat");
         assert_eq!(sent.header("authorization"), Some("Bearer wdt_secret"));
         assert!(sent.body.is_empty());
+    }
+
+    #[test]
+    fn post_with_token_and_no_body_says_its_length_is_zero() {
+        // Cloud Run's front end refuses a POST with no Content-Length with 411 Length Required (#1680).
+        let stub = Stub::start(vec![no_content()]);
+        DeviceClient::new()
+            .post_with_token(&stub.url, "/api/v1/device/heartbeat", "wdt_secret", None)
+            .unwrap();
+        let sent = &stub.asked()[0];
+        assert_eq!(sent.header("content-length"), Some("0"));
     }
 
     #[test]
