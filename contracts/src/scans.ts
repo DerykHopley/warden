@@ -92,8 +92,9 @@ export const ScanBody = z.strictObject({
   rules: z.array(RuleId),
   queued_at: DateTime,
   /**
-   * When the Job started the run it reconciles under: a retry after its Findings were applied keeps it; a rerun of an
-   * attempt that applied nothing starts afresh.
+   * When the Job's latest attempt moved it to running: a retry or a rerun sets it afresh, and the running limit counts
+   * from it (#1307). The start its Findings were reconciled under isn't this: the server keeps that in its record of
+   * applied runs (ADR 0009), so a retry still reconciles under it.
    */
   started_at: DateTime.nullable(),
   /** When it was last done or failed. */

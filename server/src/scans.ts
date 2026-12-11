@@ -36,11 +36,13 @@ export const QUEUED_SCAN_LIMIT_MINUTES = 15;
 /**
  * A Scan still running this long after its `started_at` has a Job that died after starting it (a crash, out of memory,
  * a killed task whose retry died too), and is ended as failed with `ended_at` exactly this long after `started_at`:
- * the moment the limit ran out, and the mark that makes the end final, so `move` never moves it again. Why 150: the
- * Job's task timeout is 1 hour with one retry (ADR 0009), Cloud Run kills a task 10 s after its timeout and a retry
- * takes 15 to 29 s to start, and a retry keeps the first attempt's `started_at` once its Findings were applied; so a
- * Job can be alive up to about 2 h 1 min after `started_at`, and 150 leaves half an hour of slack, never ending a live
- * Job's Scan early.
+ * the moment the limit ran out, and the mark that makes the end final, so `move` never moves it again. `started_at`
+ * is when the latest attempt moved the Scan to running (a retry or a rerun sets it afresh, #1307); the start its
+ * Findings were reconciled under lives in the applied record (`Scans.appliedStart`), never counted here. Why 150: the
+ * Job's task timeout is 1 hour with one retry (ADR 0009) and Cloud Run kills a task 10 s after its timeout; set when
+ * a retry kept the first attempt's start, a Job could be alive about 2 h 1 min after it, and 150 left half an hour of
+ * slack. Counted from each attempt's own start, an attempt is alive at most about 1 h after it, so 150 never ends a
+ * live Job's Scan early.
  */
 export const RUNNING_SCAN_LIMIT_MINUTES = 150;
 
@@ -157,9 +159,9 @@ export interface Scans {
    * Moves the Team's Scan to `state`, answering it as moved; undefined when nothing moved, for an id the Team doesn't
    * have or a move MOVES_FROM doesn't allow (never out of done), so a late attempt can't undo a finished Scan; and for
    * a Scan RUNNING_SCAN_LIMIT_MINUTES ended, whose end is final.
-   * Running clears the end and sets the start: the start reconcile already applied this Scan's id under, so a retried
-   * Job reconciles under the same pair and changes nothing (ADR 0009); otherwise now, so a Scan started after an
-   * attempt that reconciled nothing doesn't count as newer than the rerun. Done and failed set the end.
+   * Running clears the end and sets the start to now, every time: `started_at` is when this attempt started, so the
+   * running limit and `recordProgress` count from it, a retry and a rerun alike (#1307). The start reconcile applied the
+   * Scan's id under stays in the applied record (`appliedStart`), never here. Done and failed set the end.
    * Running also resets the progress, so a retried or rerun Job counts from the start; done and failed clear the
    * current Repo and keep the Repos done as they stood.
    */
@@ -168,6 +170,12 @@ export interface Scans {
     id: string,
     state: Exclude<ScanState, "queued">,
   ): Promise<ScanBody | undefined>;
+  /**
+   * The start reconcile applied the Team's Scan id under, as an ISO date-time, from the applied record (`scans`, ADR
+   * 0009); undefined for an id never applied, another Team's included. The Scan Job reconciles under it when there is
+   * one, so a retry or a rerun of an attempt that applied its Findings changes nothing (#1307).
+   */
+  appliedStart(team: string, id: string): Promise<string | undefined>;
   /**
    * Records how far the Team's running Scan has got (#1275): sets the Repo being read, or adds one Repo done and
    * clears the current Repo. Answers the Scan as recorded; undefined, changing nothing, for an id the Team doesn't
@@ -382,11 +390,7 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
             state === "running"
               ? {
                   state,
-                  started_at: sql<Date>`coalesce(
-                    (select s.started_at from scans s
-                      where s.team_id = scan_requests.team_id and s.id = scan_requests.id),
-                    now()
-                  )`,
+                  started_at: sql<Date>`now()`,
                   ended_at: null,
                   progress_done: "[]",
                   progress_current: null,
@@ -403,6 +407,18 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
           .returningAll()
           .executeTakeFirst();
         return row && toBody(row);
+      });
+    },
+
+    appliedStart(team, id) {
+      return withTeam(team, async (tx) => {
+        const applied = await tx
+          .selectFrom("scans")
+          .select("started_at")
+          .where("team_id", "=", team)
+          .where("id", "=", id)
+          .executeTakeFirst();
+        return applied?.started_at.toISOString();
       });
     },
 

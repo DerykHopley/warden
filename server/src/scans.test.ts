@@ -40,6 +40,7 @@ describe("startScan", () => {
         get: async () => undefined,
         lastFor: async () => new Map(),
         move,
+        appliedStart: async () => undefined,
         recordProgress: async () => undefined,
       };
 

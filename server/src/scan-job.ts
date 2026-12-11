@@ -93,9 +93,8 @@ export async function runScanJob({
     return 1;
   }
 
-  // `move` keeps the start reconcile already applied this Scan's id under, so a retry reconciles under the same pair;
-  // otherwise it starts afresh. Nothing moved means the Scan has ended: another attempt finished it after this one read
-  // it, or the running limit ended it, which is final.
+  // `move` sets the Scan's start to now, so the running limit counts from this attempt (#1307). Nothing moved means the
+  // Scan has ended: another attempt finished it after this one read it, or the running limit ended it, which is final.
   const running = await scans.move(team, scanId, "running");
   if (running === undefined) {
     logger.info(
@@ -112,7 +111,10 @@ export async function runScanJob({
   let outcome: Awaited<ReturnType<Findings["scan"]>>;
   let dropped = 0;
   try {
-    const startedAt = running.started_at;
+    // Reconciled under the start its id was already applied under, so a retry, or a rerun of an attempt that applied
+    // its Findings, reconciles under the same pair and changes nothing (ADR 0009); otherwise under this attempt's start,
+    // so a rerun of an attempt that applied nothing starts afresh.
+    const startedAt = (await scans.appliedStart(team, scanId)) ?? running.started_at;
     if (startedAt === null) throw new Error("the Scan has no start after moving to running");
     // Story 15: the start checked the Assets when it was queued; the Team may have dropped one since. The Scan covers
     // only those it still holds, so a dropped one is never read and its Findings stay as they are.
