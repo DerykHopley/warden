@@ -9,7 +9,10 @@ import type { ReportingDevice } from "./devices.ts";
 /** Starts one address may make in a minute; an IPv6 /64 counts as one address. */
 export const STARTS_PER_MINUTE = 10;
 
-/** Starts for one Team in an hour, from any address. */
+/**
+ * Starts for one Team in an hour from one address (an IPv6 /64 counts as one), so starts from one address never hold
+ * back a Team's starts from another (#1669).
+ */
 export const STARTS_PER_HOUR_PER_TEAM = 30;
 
 /** Polls one address may make in a minute, on any code. */
@@ -41,6 +44,11 @@ export const HEARTBEATS_PER_HOUR_PER_TEAM = 3000;
 
 const MINUTE_MS = 60_000;
 
+/** A Team's start limit key: a Team id holds no `:` (`TEAM_ID_PATTERN`), so no two pairs share one. */
+function teamAndAddress(team: string, address: string): string {
+  return `${team}:${limitKey(address)}`;
+}
+
 /** A limit counted against a Device, then its Team. */
 type PerDeviceAndTeam = {
   count(device: ReportingDevice): number | undefined;
@@ -71,12 +79,13 @@ function perDeviceAndTeam(perDevice: number, perTeam: number, now: () => number)
 
 export type DeviceLimits = {
   startFrom(address: string): number | undefined;
-  startFor(team: string): number | undefined;
+  /** Counts a start for a Team from an address. */
+  startFor(team: string, address: string): number | undefined;
   /**
-   * Takes back a Team's start that wrote nothing (no such Team, or the store threw), so a Team id that names none, or
-   * a database that's down, holds no count.
+   * Takes back a Team's start from an address that wrote nothing (no such Team, or the store threw), so a Team id that
+   * names none, or a database that's down, holds no count.
    */
-  takeBackStart(team: string): void;
+  takeBackStart(team: string, address: string): void;
   pollFrom(address: string): number | undefined;
   /** Counts a person's approval as refused before its outcome is known, so approvals sent at once count too. */
   countRefusal(userId: string): number | undefined;
@@ -127,8 +136,8 @@ export function createDeviceLimits({ now = Date.now }: { now?: () => number } = 
     heartbeat: (device) => heartbeats.count(device),
     takeBackHeartbeat: (device) => heartbeats.takeBack(device),
     startFrom: (address) => startsFrom.attempt(limitKey(address)),
-    startFor: (team) => startsFor.attempt(team),
-    takeBackStart: (team) => startsFor.takeBack(team),
+    startFor: (team, address) => startsFor.attempt(teamAndAddress(team, address)),
+    takeBackStart: (team, address) => startsFor.takeBack(teamAndAddress(team, address)),
     pollFrom: (address) => pollsFrom.attempt(limitKey(address)),
     countRefusal: (userId) => refusedApprovals.attempt(userId),
     uncountRefusal: (userId) => refusedApprovals.takeBack(userId),

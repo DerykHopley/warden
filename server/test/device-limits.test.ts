@@ -50,18 +50,29 @@ describe("the start limit per address", () => {
   });
 });
 
-describe("the start limit per Team", () => {
+describe("the start limit per Team and address", () => {
   it("lets 30 through in an hour, holds the 31st, and takes back a start that wrote nothing", () => {
     const { clock, limits } = onTestClock();
     expect(STARTS_PER_HOUR_PER_TEAM).toBe(30);
-    allow(30, () => limits.startFor("org_a"));
-    expect(limits.startFor("org_a")).toBe(3600);
-    expect(limits.startFor("org_b")).toBeUndefined();
-    limits.takeBackStart("org_b");
-    allow(30, () => limits.startFor("org_b"));
-    expect(limits.startFor("org_b")).toBe(3600);
+    allow(30, () => limits.startFor("org_a", "203.0.113.7"));
+    expect(limits.startFor("org_a", "203.0.113.7")).toBe(3600);
+    expect(limits.startFor("org_b", "203.0.113.7")).toBeUndefined();
+    limits.takeBackStart("org_b", "203.0.113.7");
+    allow(30, () => limits.startFor("org_b", "203.0.113.7"));
+    expect(limits.startFor("org_b", "203.0.113.7")).toBe(3600);
     clock.at += 60 * MINUTE;
-    expect(limits.startFor("org_a")).toBeUndefined();
+    expect(limits.startFor("org_a", "203.0.113.7")).toBeUndefined();
+  });
+
+  it("counts each address on its own, two addresses in one IPv6 /64 as one (#1669)", () => {
+    const { limits } = onTestClock();
+    allow(30, () => limits.startFor("org_a", "203.0.113.7"));
+    expect(limits.startFor("org_a", "203.0.113.7")).toBe(3600);
+    expect(limits.startFor("org_a", "203.0.113.8")).toBeUndefined();
+    allow(30, () => limits.startFor("org_a", "2001:db8:1:2::1"));
+    expect(limits.startFor("org_a", "2001:db8:1:2:ffff::9")).toBe(3600);
+    limits.takeBackStart("org_a", "2001:db8:1:2::abcd");
+    expect(limits.startFor("org_a", "2001:db8:1:2::1")).toBeUndefined();
   });
 });
 

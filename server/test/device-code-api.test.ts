@@ -878,17 +878,31 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
     expect(held.retryAfter).toBe("60");
   });
 
-  it("holds the 31st start for one Team in an hour, from different addresses", async () => {
-    const { app } = devicesApp(suite);
+  it("holds the 31st start for one Team in an hour, from one address (#1669)", async () => {
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     for (let i = 0; i < 30; i++) {
-      expect((await start(app, t, "company", `198.51.100.${i}`)).status).toBe(201);
+      if (i > 0 && i % 10 === 0) clock.at += 60_000;
+      expect((await start(app, t, "company", "198.51.100.7")).status).toBe(201);
     }
-    const held = await start(app, t, "company", "198.51.100.200");
+    clock.at += 60_000;
+    const held = await start(app, t, "company", "198.51.100.7");
     expect(held.status).toBe(429);
     expect(codeOf(held)).toBe("rate_limited");
-    expect(held.retryAfter).toBe("3600");
-    expect((await start(app, await team(), "company", "198.51.100.201")).status).toBe(201);
+    expect(held.retryAfter).toBe("3420");
+    expect((await start(app, await team(), "company", "198.51.100.7")).status).toBe(201);
+  });
+
+  it("lets a Team's start from another address through after 30 unapproved from one (#1669)", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    for (let i = 0; i < 30; i++) {
+      if (i > 0 && i % 10 === 0) clock.at += 60_000;
+      expect((await start(app, t, "company", "198.51.100.7")).status).toBe(201);
+    }
+    clock.at += 60_000;
+    expect((await start(app, t, "company", "198.51.100.7")).status).toBe(429);
+    expect((await start(app, t, "company", "203.0.113.9")).status).toBe(201);
   });
 
   it("answers slow_down to a second poll on one code within the interval", async () => {
@@ -949,7 +963,7 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
 
   it("gives a Team's start back when the store throws, so 30 failed starts hold no count", async () => {
     const down = { on: true };
-    const { app } = devicesApp(suite, {
+    const { app, clock } = devicesApp(suite, {
       wrap: (devices) => ({
         ...devices,
         start: (team, kind) => unlessDown(down, () => devices.start(team, kind)),
@@ -957,10 +971,12 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
     });
     const t = await team();
     for (let i = 0; i < 30; i++) {
-      expect((await start(app, t, "company", `198.51.100.${i}`)).status).toBe(500);
+      if (i > 0 && i % 10 === 0) clock.at += 60_000;
+      expect((await start(app, t, "company", "198.51.100.7")).status).toBe(500);
     }
+    clock.at += 60_000;
     down.on = false;
-    expect((await start(app, t, "company", "198.51.100.200")).status).toBe(201);
+    expect((await start(app, t, "company", "198.51.100.7")).status).toBe(201);
   });
 
   it("gives a person's approval back when the store throws, so 10 failed approvals hold no count", async () => {
