@@ -159,6 +159,37 @@ async function setBackToRunning(team: string, id: string) {
   );
 }
 
+/** When the Team's Scan `id` was applied: its start in the applied record, which ADR 0009 keeps. */
+async function appliedRecordStart(team: string, id: string): Promise<Date> {
+  const { started_at } = await withTeam(team, (tx) =>
+    tx.selectFrom("scans").select("started_at").where("id", "=", id).executeTakeFirstOrThrow(),
+  );
+  return started_at;
+}
+
+/**
+ * A Guard Scan of `app` whose first attempt applied its Findings 3 h ago, then failed (not by the running limit): the
+ * Job's move to done drops, and the applied record's start and the row's are set back 3 h in SQL, the row failed 5
+ * minutes after its start. Answers the Scan and T, the start its Findings were applied under.
+ */
+async function appliedThenFailed(team: string): Promise<{ scan: ScanBody; appliedAt: Date }> {
+  const scan = await queued(team);
+  expect(
+    await job(team, scan.id, fakeScanner().scanner, { through: scansWhere("done", dropped) }).run,
+  ).toBe(1);
+  await withTeam(team, async (tx) => {
+    await sql`update scans set started_at = started_at - interval '3 hours' where id = ${scan.id}`.execute(
+      tx,
+    );
+    await sql`update scan_requests set state = 'failed',
+                queued_at = queued_at - interval '3 hours',
+                started_at = started_at - interval '3 hours',
+                ended_at = started_at - interval '3 hours' + interval '5 minutes'
+              where id = ${scan.id}`.execute(tx);
+  });
+  return { scan, appliedAt: await appliedRecordStart(team, scan.id) };
+}
+
 /**
  * Runs the Job with `scanner` as Guard's, or with the scanners `scanners` builds over the Job's logger, so the
  * scanners' log lines land in `lines` too.
@@ -170,7 +201,12 @@ function job(
   {
     through = scans,
     scanners: build,
-  }: { through?: Scans; scanners?: (logger: Logger) => Scanners } = {},
+    reconciling = findings,
+  }: {
+    through?: Scans;
+    scanners?: (logger: Logger) => Scanners;
+    reconciling?: Pick<Findings, "scan">;
+  } = {},
 ) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -178,7 +214,7 @@ function job(
     scanId,
     team,
     scans: through,
-    findings,
+    findings: reconciling,
     scanners: build ? build(logger) : scanner ? { guard: scanner } : {},
     logger,
   });
@@ -317,6 +353,77 @@ describe("runScanJob", () => {
     ]);
     const [rerun, other] = [await scans.get(team, failed.id), await scans.get(team, between.id)];
     expect(Date.parse(rerun!.started_at!)).toBeGreaterThan(Date.parse(other!.started_at!));
+  });
+
+  it("ends done a rerun 3 h after its first attempt applied its Findings and failed: its progress is recorded, and it reconciles under the first start (#1307)", async () => {
+    const team = await newTeam();
+    const { scan, appliedAt } = await appliedThenFailed(team);
+    const before = await findings.list(team);
+    expect(before).toHaveLength(1);
+    const { app: api } = testApp({ publicPem, withTeam });
+    const token = await sessionToken(key, LEAD, 60, activeOrganization(team));
+    const read = async () => {
+      const res = await api.request(`/api/scans/${scan.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(200);
+      return ScanBody.parse(await res.json());
+    };
+    const repo = { kind: "repo", ref: app.ref } as const;
+    let midway: ScanBody | undefined;
+    const scanner: Scanner = {
+      rules: [ENV],
+      async scan({ progress }, recorder) {
+        await progress!.reading(repo);
+        midway = await read();
+        recorder.saw(problem);
+        await progress!.done({ asset: repo, outcome: "read", found: 1 });
+      },
+    };
+    const received: (string | undefined)[] = [];
+    const reconciling: Pick<Findings, "scan"> = {
+      scan: (coverage, run) => {
+        received.push(coverage.started_at);
+        return findings.scan(coverage, run);
+      },
+    };
+
+    expect(await job(team, scan.id, scanner, { reconciling }).run).toBe(0);
+
+    expect(received).toEqual([appliedAt.toISOString()]);
+    expect(midway).toMatchObject({ state: "running", progress: { current: repo, done: [] } });
+    expect(await read()).toMatchObject({
+      state: "done",
+      progress: { current: null, done: [{ asset: repo, outcome: "read", found: 1 }] },
+    });
+    expect(await findings.list(team)).toEqual(before);
+  });
+
+  it("ends the Scan failed, logging the error with its id and Team, when its applied start can't be read (#1307)", async () => {
+    const team = await newTeam();
+    const scan = await queued(team);
+    const through = {
+      ...scans,
+      appliedStart: async () => {
+        throw new Error("the database went away");
+      },
+    } satisfies Scans;
+    const counting = fakeScanner();
+    const { run, lines } = job(team, scan.id, counting.scanner, { through });
+
+    expect(await run).toBe(1);
+
+    expect(counting.runs).toEqual([]);
+    expect(await scans.get(team, scan.id)).toMatchObject({ state: "failed" });
+    expect(await findings.list(team)).toEqual([]);
+    expect(logEntries(lines.join(""))).toContainEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        scanId: scan.id,
+        team,
+        error: expect.objectContaining({ message: "the database went away" }),
+      }),
+    );
   });
 
   it("logs the scanner's error even when the move to failed fails too", async () => {
@@ -1234,5 +1341,50 @@ describe("Scans.move", () => {
     expect(await scans.move(team, ended.id, "failed")).toBeUndefined();
 
     expect(await scans.get(team, ended.id)).toEqual(ended);
+  });
+
+  /** How far `iso` is from now, in milliseconds either way. */
+  const fromNow = (iso: string | null | undefined) => Math.abs(Date.parse(iso!) - Date.now());
+
+  it("sets the start to now on a move to running, for a Scan never applied and for one applied 3 h ago (#1307)", async () => {
+    const team = await newTeam();
+    const fresh = await queued(team);
+    const { scan: applied, appliedAt } = await appliedThenFailed(team);
+
+    const movedFresh = await scans.move(team, fresh.id, "running");
+    const movedApplied = await scans.move(team, applied.id, "running");
+
+    expect(fromNow(movedFresh?.started_at)).toBeLessThan(5_000);
+    expect(fromNow(movedApplied?.started_at)).toBeLessThan(5_000);
+    // The applied record keeps the start its Findings were applied under.
+    expect(await appliedRecordStart(team, applied.id)).toEqual(appliedAt);
+  });
+});
+
+describe("Scans.appliedStart", () => {
+  it("answers the start the Team's Scan id was applied under (#1307)", async () => {
+    const team = await newTeam();
+    const scan = await queued(team);
+    expect(await job(team, scan.id, fakeScanner().scanner).run).toBe(0);
+
+    expect(await scans.appliedStart(team, scan.id)).toBe(
+      (await appliedRecordStart(team, scan.id)).toISOString(),
+    );
+  });
+
+  it("answers undefined for a Scan id never applied (#1307)", async () => {
+    const team = await newTeam();
+    const scan = await queued(team);
+
+    expect(await scans.appliedStart(team, scan.id)).toBeUndefined();
+  });
+
+  it("answers undefined for another Team's applied Scan id (#1307)", async () => {
+    const teamA = await newTeam();
+    const teamB = await newTeam();
+    const scan = await queued(teamA);
+    expect(await job(teamA, scan.id, fakeScanner().scanner).run).toBe(0);
+
+    expect(await scans.appliedStart(teamB, scan.id)).toBeUndefined();
   });
 });

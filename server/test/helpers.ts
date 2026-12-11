@@ -727,6 +727,7 @@ const noScans: Scans = {
   get: noDatabase,
   lastFor: noDatabase,
   move: noDatabase,
+  appliedStart: noDatabase,
   recordProgress: noDatabase,
 };
 

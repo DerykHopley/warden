@@ -193,9 +193,10 @@ const NO_EXTRAS: ScanExtras = { unread: [], standing: [], uncovered: [] };
 
 export interface ScanCoverage {
   /**
-   * The Scan's id and when it started: the queued Scan's, so a retried Scan Job execution reconciles under the same
-   * pair and changes nothing (ADR 0009); reconcile refuses an id it already applied with another start. A fresh id
-   * and the time `scan` is called when not given.
+   * The Scan's id and when it started: the queued Scan's id, under the start it was already applied under when there is
+   * one (`Scans.appliedStart`), so a retried Scan Job execution reconciles under the same pair and changes nothing (ADR
+   * 0009); reconcile refuses an id it already applied with another start. A fresh id and the time `scan` is called
+   * when not given.
    */
   id?: string;
   started_at?: string;
