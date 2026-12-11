@@ -24,6 +24,14 @@ export const ACCEPTED_RELEASE_HASHES: AcceptedReleaseHashes = {
     "232ab9834f4b5d15b3f08511965c2edf076fe519b7915548fdce65211a6015cf",
     // guard-local-v0.2.0 x86_64-unknown-linux-musl
     "905390a463541bb58cd05cd55f1ad10ca75737cd6feb3fb91d39ae629a859924",
+    // guard-local-v0.3.0 aarch64-apple-darwin
+    "498c7b35f5bac537ef3d1d9c948c168f8c59b1dbe810956769ca34d930edd27c",
+    // guard-local-v0.3.0 aarch64-unknown-linux-musl
+    "879328844f30ffdf24acc2e3ecf2de256ad55227ed093c4ceb4f9a825c7cc8f1",
+    // guard-local-v0.3.0 x86_64-apple-darwin
+    "03c07e0fea1a34f6a88efdf846c92065b8571c1912de271c14242043363a6ea4",
+    // guard-local-v0.3.0 x86_64-unknown-linux-musl
+    "14044ddaf4754ab454cbed7d078857c2b9a5e2abe39ceeeea41da4640a397fd2",
   ],
   // The manifest hash of SafeAgents as `guard-local run` installs it (`SAFEAGENTS_PIN` with the crate's
   // constraints.txt; #923): `safeagents::manifest_hash` in guard-local. Measured from a pinned install's
