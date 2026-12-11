@@ -5,6 +5,8 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
 `## <version> (unreleased)` until then. The release workflow's first job (`scripts/tag-version.sh`) refuses a
 `guard-local-v<version>` tag whose heading here isn't dated (docs/releasing-guard-local.md).
 
+## 0.3.1 (unreleased)
+
 ## 0.3.0 (2026-12-11)
 
 - **Agent events.** `guard-local login` adds Guard Local's hook to Claude Code's user settings, when Warden took this
