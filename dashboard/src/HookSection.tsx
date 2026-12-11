@@ -4,7 +4,7 @@
 import { PrivacyTier, type HookSettingsBody } from "@warden/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import { refusalWords, type ChangeRefused } from "./change-refused.ts";
-import { CANT_COPY, COPIED, copied } from "./clipboard.ts";
+import { CopyRow, CopyRows } from "./CopyRow.tsx";
 import { dayAndTimeWords } from "./date-words.ts";
 import { onEscape } from "./form-focus.ts";
 import { blockText, fetchHookSettings, issueHookToken, setPrivacyTier } from "./hook.ts";
@@ -28,8 +28,6 @@ const TIER_NAMES: Record<PrivacyTier, string> = {
 
 /** What takes focus once the next render lands: the confirm's Cancel, Rotate, or Copy token. */
 type FocusTarget = "cancel" | "rotate" | "copy-token";
-/** What a Copy button copies. */
-type CopyWhat = "token" | "block";
 
 type HookSectionProps = SectionProps & {
   /** Setup's one ask for the Role, which the GitHub sections' 403s share as the page opens. */
@@ -38,11 +36,13 @@ type HookSectionProps = SectionProps & {
 
 /**
  * An Admin's hook settings; a Lead or a Member reads who turns it on, and the hook routes are never called. Only an
- * Admin's Setup waits for the settings to answer.
+ * Admin's Setup waits for the settings to answer. Its token's and its block's Copy rows share one line.
  */
 export function HookSection(props: HookSectionProps) {
   return props.me.role === "admin" ? (
-    <HookSettings {...props} />
+    <CopyRows>
+      <HookSettings {...props} />
+    </CopyRows>
   ) : (
     <p className="muted">{ADMIN_DOES}</p>
   );
@@ -82,8 +82,6 @@ function HookSettings({
   /** The tier a PUT under way is setting: the picker shows it until the answer. */
   const [pendingTier, setPendingTier] = useState<PrivacyTier | null>(null);
   const [tierRefusal, setTierRefusal] = useState<string | null>(null);
-  /** The last copy: what it copied, the text, and whether the clipboard took it. Its line shows while that text does. */
-  const [copy, setCopy] = useState<{ what: CopyWhat; text: string; ok: boolean } | null>(null);
 
   const rotateButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -175,10 +173,6 @@ function HookSettings({
     refused(result, setTierRefusal);
   }
 
-  async function copyText(what: CopyWhat, text: string) {
-    setCopy({ what, text, ok: await copied(text) });
-  }
-
   function cancelConfirm() {
     setConfirming(false);
     setFocusNext("rotate");
@@ -204,18 +198,6 @@ function HookSettings({
   // The confirm shows, and keeps Rotate disabled, only while an older token still works.
   const confirmOpen = confirming && previousUntil !== null;
 
-  /** The last copy's line, while what `what` copies is still the text it copied. */
-  const copyLine = (what: CopyWhat, text: string) =>
-    copy?.what !== what || copy.text !== text ? null : copy.ok ? (
-      <span className="muted" role="status">
-        {COPIED}
-      </span>
-    ) : (
-      <p className="notice" role="alert">
-        {CANT_COPY}
-      </p>
-    );
-
   return (
     <div className="hook-settings">
       {settings.token === null ? (
@@ -231,17 +213,7 @@ function HookSettings({
           <p>
             <code className="hook-token-value">{held.token}</code>
           </p>
-          <div className="hook-copy">
-            <button
-              ref={copyTokenButton}
-              type="button"
-              className="secondary"
-              onClick={() => void copyText("token", held.token)}
-            >
-              Copy token
-            </button>
-            {copyLine("token", held.token)}
-          </div>
+          <CopyRow label="Copy token" text={held.token} buttonRef={copyTokenButton} />
           <p className="muted">Shown this once. Copy it now: Warden keeps only its hash.</p>
         </div>
       )}
@@ -349,16 +321,7 @@ function HookSettings({
           <pre className="hook-block" aria-labelledby={blockHeadingId}>
             {block}
           </pre>
-          <div className="hook-copy">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => void copyText("block", block)}
-            >
-              Copy block
-            </button>
-            {copyLine("block", block)}
-          </div>
+          <CopyRow label="Copy block" text={block} />
         </>
       )}
     </div>

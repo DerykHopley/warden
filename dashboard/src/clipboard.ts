@@ -1,5 +1,5 @@
-// Copying text for a person to paste: Setup's agent hook (its token and block) and Guard Local's commands on Me and
-// Setup (#1688) share this one helper and its two lines, so a copy reads the same wherever it is.
+// Copying text for a person to paste: the helper and the two lines `CopyRow` shows, for Setup's agent hook (its token
+// and block) and Guard Local's commands on Me and Setup (#1688), so a copy reads the same wherever it is.
 
 /** Shown beside a Copy button once the clipboard took the text. */
 export const COPIED = "Copied.";

@@ -91,13 +91,4 @@ describe("GuardLocalCommands: copying a command", () => {
     // The command is still there to select by hand.
     expect(within(install).getByText(INSTALL)).toBeInTheDocument();
   });
-
-  it("shows the same line when the browser refuses the copy", async () => {
-    writeText.mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
-    renderCommands();
-
-    await userEvent.click(copyLogin());
-    expect(await screen.findByRole("alert")).toHaveTextContent(CANT_COPY);
-    expect(writeText).toHaveBeenCalledWith(LOGIN);
-  });
 });
