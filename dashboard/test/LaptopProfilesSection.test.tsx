@@ -2014,7 +2014,7 @@ describe("LaptopProfilesSection: installing Guard Local", () => {
       if (!install || !link) throw new Error("two steps");
       expect(install.textContent).toMatch(/^Install or update Guard Local:/);
       expect(install).toHaveTextContent(
-        "Run it again to update Guard Local in place; the laptop stays linked. After updating from 0.2.0 or earlier, run guard-local login once to add the hook.",
+        "Run it again to update Guard Local in place; the laptop stays linked. After updating from 0.2.0 or earlier, run the login command below once to add the hook.",
       );
       expect(link.textContent).toMatch(/^Link it to you:/);
       expect(link).toHaveTextContent(

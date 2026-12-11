@@ -33,7 +33,7 @@ keeps the Device token in the keyring and `device.json` as they are (the link, t
 Claude Code settings folder login routed), so there's no new login. `guard-local status` shows the version it runs on
 its first line (`guard-local --version` too), and `guard-local/CHANGELOG.md` says what each version changed. A laptop
 linked before 0.3.0 has no hook in its Claude Code settings, and an upgrade adds none, as only a login learns whether
-Warden took the laptop user: run `guard-local login` once after upgrading to start sending Agent events. From 0.3.0
+Warden took the laptop user: run `guard-local login --team <Team id>` once after upgrading to start sending Agent events. From 0.3.0
 on, an upgrade keeps the hook, since the binary's path doesn't change.
 
 What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's set):
