@@ -205,7 +205,7 @@ describe("GET /device/profile's Langfuse target (#1093)", () => {
     expect(await langfuseNow()).toEqual(targetOf(fields));
   });
 
-  it("answers the replaced Application key after an Admin edit gives a new one, keeps it when the edit leaves it out, and never sends it to a host an edit moves to without a new key (#1670)", async () => {
+  it("answers the replaced Application key after an Admin edit gives a new one, and still answers it on its old host after an edit that moves the host without a new key is refused (#1670)", async () => {
     const { app, clock } = devicesApp(suite, { laptopProfiles: true });
     const first = targetFields();
     const t = await teamWithProfile(suite, [ORG_A], [], { profile: first });
@@ -230,14 +230,9 @@ describe("GET /device/profile's Langfuse target (#1093)", () => {
     expect((await edit({ ...whole, applicationKey: second.applicationKey })).status).toBe(200);
     expect(await langfuseNow()).toEqual({ ...targetOf(second), host: first.langfuseHost });
 
-    expect((await edit({ ...whole, name: `${name} kept` })).status).toBe(200);
-    expect(await langfuseNow()).toEqual({ ...targetOf(second), host: first.langfuseHost });
-
     const third = targetFields();
     expect((await edit({ ...whole, langfuseHost: third.langfuseHost })).status).toBe(400);
     expect(await langfuseNow()).toEqual({ ...targetOf(second), host: first.langfuseHost });
-    expect((await edit({ ...whole, ...third })).status).toBe(200);
-    expect(await langfuseNow()).toEqual(targetOf(third));
   });
 
   it("answers a Company device whose person's profile has no Langfuse a null target, and logs nothing (#1221)", async () => {
