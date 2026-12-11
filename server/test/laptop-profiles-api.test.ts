@@ -23,6 +23,7 @@ import {
 } from "../src/modules/guard/laptop-profile-routes.ts";
 import {
   createLaptopProfiles,
+  profileWithLangfuseOf,
   type LaptopProfileTables,
 } from "../src/modules/guard/laptop-profiles.ts";
 import { openApplicationKey } from "../src/modules/guard/profile-secrets.ts";
@@ -215,6 +216,60 @@ describe("an Admin's Laptop profiles", () => {
         SECRETS_KEY,
         { team, profile: id },
         replaced?.application_key ?? Buffer.alloc(0),
+      ),
+    ).toEqual(fresh);
+  });
+
+  // #1670: a key meant for one Langfuse host never goes to another without being entered again.
+  it("refuse an edit that moves the Langfuse host with no new Application key, and keep the profile as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const before = await profileRows(team);
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: {
+        ...body,
+        name: `${body.name} moved`,
+        langfuseHost: "https://langfuse.example.com",
+        applicationKey: undefined,
+      },
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "applicationKey: is needed with a Langfuse host" });
+    expect(await profileRows(team)).toEqual(before);
+    expect(before[0]).toMatchObject({ langfuse_host: body.langfuseHost });
+  });
+
+  it("take an edit that moves the Langfuse host with a new Application key, which the profile's laptops then get for the new host", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: SECRETS_KEY });
+    expect(await profiles.give(team, MEMBER, id, ADMIN)).toBe("given");
+    const fresh = applicationKey();
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, langfuseHost: "https://langfuse.example.com", applicationKey: fresh },
+    });
+
+    expect(res.status).toBe(200);
+    expect(LaptopProfile.parse(res.body).langfuseHost).toBe("https://langfuse.example.com");
+    // What a heartbeat reads for the profile's laptops: the new host, with the new key opened under the profile.
+    const read = await withTeam(team, (tx) => profileWithLangfuseOf(tx, MEMBER));
+    expect(read?.langfuse).toMatchObject({ profileId: id, host: "https://langfuse.example.com" });
+    expect(
+      openApplicationKey(
+        SECRETS_KEY,
+        { team, profile: id },
+        read?.langfuse?.sealedKey ?? Buffer.alloc(0),
       ),
     ).toEqual(fresh);
   });
@@ -941,17 +996,13 @@ describe("a server with no WARDEN_PROFILE_SECRETS_KEY", () => {
     const [stored] = await profileRows(team);
     const app = profilesApp({ profileSecretsKey: undefined });
 
-    const kept = await edit(app, team, id, {
-      ...body,
-      name: "Kept",
-      langfuseHost: "https://langfuse.example.com",
-      applicationKey: undefined,
-    });
+    // The same host: an edit moving it needs a new key (#1670).
+    const kept = await edit(app, team, id, { ...body, name: "Kept", applicationKey: undefined });
     expect(kept.status).toBe(200);
     const [afterKeep] = await profileRows(team);
     expect(afterKeep).toMatchObject({
       name: "Kept",
-      langfuse_host: "https://langfuse.example.com",
+      langfuse_host: body.langfuseHost,
       application_key: stored?.application_key,
     });
 

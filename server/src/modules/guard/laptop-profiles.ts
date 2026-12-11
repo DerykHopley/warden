@@ -14,7 +14,7 @@ import {
   type LaptopProfileEditBody,
   type LaptopProfileMode,
 } from "@warden/contracts";
-import { sql, type Generated, type Transaction } from "kysely";
+import { sql, type Generated, type RawBuilder, type Transaction } from "kysely";
 import { z } from "zod";
 import { isPgError } from "../../database.ts";
 import type { DeviceFindingsChange, DeviceReStand } from "../../findings/index.ts";
@@ -91,8 +91,8 @@ export type LaptopProfileCreated =
 
 /**
  * An edit: done, or refused. `application_key_needed` is an edit giving a Langfuse host and no Application key to a
- * profile with no stored key to keep (#1221). `not_set_up` is a new Application key with no profile secrets key to
- * seal it.
+ * profile with no stored key to keep (#1221), or with another host than the stored one (#1670). `not_set_up` is a new
+ * Application key with no profile secrets key to seal it.
  */
 export type LaptopProfileEdited =
   | { kind: "edited"; profile: LaptopProfile }
@@ -108,7 +108,7 @@ export interface LaptopProfiles {
   create(team: string, input: LaptopProfileCreateBody, by: string): Promise<LaptopProfileCreated>;
   /**
    * Replaces a Laptop profile's fields; its Application key only when the input carries one, or drops it with a null
-   * Langfuse host.
+   * Langfuse host. An input with another host than the stored one and no key is refused (#1670).
    */
   edit(
     team: string,
@@ -242,23 +242,26 @@ export function createLaptopProfiles({
       // Postgres finds the row whatever the id's case, and stores it in lower case: the key is sealed with the id as
       // stored, so it opens with the id every later read hands back.
       const profile = id.toLowerCase();
-      // A null host drops the stored key with it; a host with no key keeps the stored one, and the both-or-neither
-      // check refuses it when there's none to keep (the body's schema refuses a key with a null host). Only a new key
-      // needs the profile secrets key (#1221).
-      let sealed: { application_key?: Buffer | null } = {};
-      if (input.langfuseHost === null) sealed = { application_key: null };
+      // A null host drops the stored key with it. A host with no key keeps the stored one only while the host stays as
+      // stored: a key meant for one Langfuse host never goes to another unless it's entered again (#1670). Otherwise
+      // the key is set null, and the both-or-neither check refuses the edit, as it does when there's no key to keep,
+      // so nothing is written (the body's schema refuses a key with a null host). Only a new key needs the profile
+      // secrets key (#1221).
+      let sealed: Buffer | null | RawBuilder<Buffer | null>;
+      if (input.langfuseHost === null) sealed = null;
       else if (applicationKey !== undefined) {
         if (profileSecretsKey === undefined) return { kind: "not_set_up" };
-        sealed = {
-          application_key: sealApplicationKey(profileSecretsKey, { team, profile }, applicationKey),
-        };
+        sealed = sealApplicationKey(profileSecretsKey, { team, profile }, applicationKey);
+      } else {
+        // The update's own read of the row, so an edit of the host committing meanwhile can't slip a key past it.
+        sealed = sql<Buffer | null>`case when langfuse_host = ${input.langfuseHost} then application_key end`;
       }
       return withChecks(team, async (tx): Promise<LaptopProfileEdited> => {
         const row = await tx
           .updateTable("laptop_profiles")
           .set({
             ...toColumns(input),
-            ...sealed,
+            application_key: sealed,
             updated_by: by,
             updated_at: sql<Date>`now()`,
           })
