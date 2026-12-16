@@ -136,4 +136,7 @@ jobs:
           # on the release, even when a value was set on the service by hand, as each release sets them afresh.
           WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
           WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
+          # Who reads Feedback (#1712): optional; unset, nobody reads it on the release, even when a list was set on the
+          # service by hand, as each release sets the revision's values afresh.
+          WARDEN_OPERATORS: ${{ vars.WARDEN_OPERATORS }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" release

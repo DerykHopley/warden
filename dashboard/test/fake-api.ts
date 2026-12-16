@@ -136,6 +136,12 @@ export type Routes = {
   newChat?: () => Answer;
   /** DELETE /api/chat/conversations: Clear chat. */
   clearChat?: () => Answer;
+  /** POST /api/feedback, with the parsed body: a piece of Feedback from the Feedback button (#1712). */
+  sendFeedback?: (body: unknown) => Answer;
+  /** GET /api/feedback: every piece, to an Operator (#1712). */
+  feedback?: () => Answer;
+  /** DELETE /api/feedback/:id, with the piece's id. */
+  deleteFeedback?: (id: string) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -332,6 +338,14 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/chat/conversations" && method === "DELETE" && routes.clearChat) {
       return routes.clearChat();
+    }
+    if (url === "/api/feedback" && method === "POST" && routes.sendFeedback) {
+      return routes.sendFeedback(sentBody(init));
+    }
+    if (url === "/api/feedback" && method === "GET" && routes.feedback) return routes.feedback();
+    const feedbackPiece = /^\/api\/feedback\/([^/]+)$/.exec(url);
+    if (feedbackPiece && method === "DELETE" && routes.deleteFeedback) {
+      return routes.deleteFeedback(decodeURIComponent(feedbackPiece[1] ?? ""));
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });

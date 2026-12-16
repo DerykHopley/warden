@@ -1536,3 +1536,141 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
     expect(screen.getByText(ON_WORDS)).toBeInTheDocument();
   });
 });
+
+describe("Feedback in the shell (#1712)", () => {
+  const onePiece = () =>
+    json(200, {
+      feedback: [
+        {
+          id: "00000000-0000-4000-8000-000000000001",
+          text: "The Findings page is clear.",
+          page: "/findings",
+          sentAt: "2026-12-15T10:00:00.000Z",
+          contactOk: false,
+          email: null,
+        },
+      ],
+    });
+
+  /** The buttons in the window's bottom-right dock, in their order there. */
+  const dockButtons = () =>
+    Array.from(document.querySelectorAll(".ask-warden-dock button"), (button) =>
+      button.textContent?.trim(),
+    );
+
+  it("in a Team, the Feedback button sits in the dock just before the Ask Warden button, with no page footer", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
+    expect(dockButtons()).toEqual(["Feedback", "Ask Warden"]);
+    expect(screen.queryByRole("contentinfo")).toBeNull();
+    // Outside the page's main area, so a page change never takes it away.
+    expect(within(screen.getByRole("main")).queryByRole("button", { name: "Feedback" })).toBeNull();
+  });
+
+  // Where the Ask Warden button doesn't show (no Team, Name your Team, an address Warden doesn't have), the Feedback
+  // button takes its place alone, so every signed-in page has it.
+  it.each([
+    { state: "with no Team", team: null, role: null, path: "/" },
+    { state: "on Name your Team", team: "org_a", role: "member", path: "/teams/new" },
+    { state: "at an address Warden doesn't have", team: "org_a", role: "member", path: "/nowhere" },
+  ])("$state, the Feedback button sits alone in the dock", async ({ team, role, path }) => {
+    window.history.replaceState(null, "", path);
+    clerk.auth.orgId = team;
+    serve({ me: () => me(team, role) });
+    render(<App />);
+
+    await vi.waitFor(() => expect(callsTo("/api/me").length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(dockButtons()).toEqual(["Feedback"]));
+    expect(screen.getByRole("button", { name: "Feedback" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ask Warden" })).toBeNull();
+  });
+
+  it("keeps an open Feedback form, with its text, when the Ask Warden panel opens and closes", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+    const user = userEvent.setup();
+    const askWarden = await screen.findByRole("button", { name: "Ask Warden" });
+
+    await user.click(screen.getByRole("button", { name: "Feedback" }));
+    await user.type(screen.getByRole("textbox", { name: "Your Feedback" }), "Half written.");
+    await user.click(askWarden);
+    await user.click(
+      within(screen.getByRole("complementary", { name: "Ask Warden" })).getByRole("button", {
+        name: "Close Ask Warden",
+      }),
+    );
+
+    expect(screen.getByRole("textbox", { name: "Your Feedback" })).toHaveValue("Half written.");
+    expect(dockButtons()).toEqual(["Feedback", "Send", "Cancel", "Ask Warden"]);
+  });
+
+  it.each([
+    { state: "with no Team", team: null, role: null },
+    { state: "in a Team", team: "org_a", role: "admin" },
+  ])(
+    "$state, /feedback opened directly shows an Operator the Feedback page",
+    async ({ team, role }) => {
+      window.history.replaceState(null, "", "/feedback");
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), feedback: onePiece });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { level: 1, name: "Feedback" })).toBeVisible();
+      expect(main.getByText("The Findings page is clear.")).toBeVisible();
+      expect(main.queryByRole("form", { name: "Name your Team" })).toBeNull();
+      expect(screen.queryByText("There's no page here. Choose one above.")).toBeNull();
+      expect(location.pathname).toBe("/feedback");
+    },
+  );
+
+  it("with an active Organization that has no Team (a 409), /feedback shows an Operator the Feedback page", async () => {
+    window.history.replaceState(null, "", "/feedback");
+    clerk.auth.orgId = "org_clerk_only";
+    serve({ me: () => json(409, TEAM_NOT_CREATED), feedback: onePiece });
+    render(<App />);
+
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByRole("heading", { level: 1, name: "Feedback" })).toBeVisible();
+    expect(main.getByText("The Findings page is clear.")).toBeVisible();
+    expect(location.pathname).toBe("/feedback");
+  });
+
+  // The page hands a 404 back to the shell, which shows what it shows at any address Warden doesn't have.
+  it.each([
+    {
+      state: "in a Team",
+      team: "org_a",
+      role: "admin",
+      unknown: (main: ReturnType<typeof within>) =>
+        main.findByText("There's no page here. Choose one above."),
+    },
+    {
+      state: "with no Team",
+      team: null,
+      role: null,
+      unknown: (main: ReturnType<typeof within>) =>
+        main.findByRole("form", { name: "Name your Team" }),
+    },
+  ])(
+    "$state, to anyone but an Operator, /feedback shows what an unknown address shows",
+    async ({ team, role, unknown }) => {
+      window.history.replaceState(null, "", "/feedback");
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), feedback: () => json(404, { error: "Not found" }) });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      expect(await unknown(main)).toBeVisible();
+      await vi.waitFor(() => expect(callsTo("/api/feedback")).toHaveLength(1));
+      expect(main.queryByText(/Feedback/)).toBeNull();
+      expect(main.queryByRole("heading", { name: "Feedback" })).toBeNull();
+    },
+  );
+});

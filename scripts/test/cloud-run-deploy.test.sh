@@ -712,6 +712,39 @@ for mode in preview release; do
   done
 done
 
+# --- Who reads Feedback (#1712): optional, one plain value for the service alone ---
+# Set, the revision gets WARDEN_OPERATORS as given, as the Team creators list; unset or empty, it gets none, and nobody
+# reads Feedback. No job (migration, Scan or daily) ever gets it.
+operators="user_2abc, user_e2e_edith"
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+  else
+    args=("$release_image" release) service=warden
+  fi
+
+  run_deploy 200 ok WARDEN_OPERATORS="$operators" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with the Operators against the stubs failed (exit $code): $out"
+  pass "$mode with the Operators: exits 0"
+  assert_equal "$mode with the Operators: the revision's plain values hold the list whole" \
+    "WARDEN_OPERATORS=$operators" \
+    "$(gcloud_dict "$(spaced_flag set-env-vars "$(call_of "gcloud run deploy $service ")")" |
+      grep '^WARDEN_OPERATORS=')"
+  assert_no_match "$mode with the Operators: no job (migration, Scan or daily) gets them" \
+    'OPERATORS' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_OPERATORS= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with the Operators $setting failed (exit $code): $out"
+    pass "$mode with the Operators $setting: exits 0"
+    assert_no_match "$mode with the Operators $setting: no call names them" 'OPERATORS' "$calls"
+  done
+done
+
 # --- The Team creation limit and its Discord server (#900): optional, two plain values for the service alone ---
 # Set, the revision gets each as given; unset or empty, it gets none, and the server's default holds (discord with no
 # Discord server: the Team creators list alone). No job (migration, Scan or daily) ever gets either.
@@ -1027,6 +1060,19 @@ for value in $'user_a\n' $'user_a\r' $'user_a\r\n' $'user_a\n,user_b' $'user_a\v
 done
 # ${value@Q} would print a non-breaking space as a space, so its row is named.
 bad_blanks "a release with the Team creators 'user_a' and a non-breaking space" $'user_a\xc2\xa0'
+
+# The Operators (#1712), in the same form as the Team creators: a list the server refuses would stop the revision at its
+# start, so the run stops first, naming the variable and its form, never the list.
+operators_form="WARDEN_OPERATORS must be Clerk user ids"
+for value in user_a, owner@example.com org_2abc "user_a user_b" $'user_a\n'; do
+  bad_input "a release with the Operators ${value@Q}" "$operators_form" WARDEN_OPERATORS="$value" \
+    -- "$release_image" release
+  [[ $out != *user_a* && $out != *owner@example.com* && $out != *org_2abc* ]] ||
+    fail "a release with the Operators ${value@Q}: the output holds the list"
+  pass "a release with the Operators ${value@Q}: the output doesn't hold the list"
+done
+bad_input "a preview with the Operators 'user_a,'" "$operators_form" WARDEN_OPERATORS=user_a, \
+  -- "$image" preview demo
 
 # The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
 # <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run

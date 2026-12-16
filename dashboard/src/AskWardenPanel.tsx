@@ -16,7 +16,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Finding, Role } from "@warden/contracts";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import {
@@ -517,6 +517,11 @@ export function AskWardenPanel(props: {
   onSessionEnded: () => void;
   /** The chat, kept by the shell (`useAskWardenChat`), so it outlives the panel. */
   chat: AskWardenChat;
+  /**
+   * The shell's dock in the window's bottom-right corner, where the closed button goes, after the Feedback button
+   * (#1712); nothing shows until it's mounted.
+   */
+  dock: HTMLElement | null;
 }) {
   const { panel, context, getToken, team, onSessionEnded, chat } = props;
   const { messages, answering } = chat;
@@ -664,21 +669,20 @@ export function AskWardenPanel(props: {
 
   if (shownAs === "closed") {
     // The dock places the button: over the page's bottom right, or under 640px in a strip the page scrolls under.
-    return (
-      <div className="ask-warden-dock">
-        <button
-          ref={buttonRef}
-          type="button"
-          className="secondary ask-warden-button"
-          onClick={() => {
-            focusNext.current = "input";
-            choose("floating");
-          }}
-        >
-          {askWardenLabel(sent)}
-        </button>
-      </div>
+    const button = (
+      <button
+        ref={buttonRef}
+        type="button"
+        className="secondary ask-warden-button"
+        onClick={() => {
+          focusNext.current = "input";
+          choose("floating");
+        }}
+      >
+        {askWardenLabel(sent)}
+      </button>
     );
+    return props.dock === null ? null : createPortal(button, props.dock);
   }
 
   function onSend(event: FormEvent) {

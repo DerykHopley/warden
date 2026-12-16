@@ -2,9 +2,11 @@
 import type { HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   AcceptBody,
   atLeast,
+  FEEDBACK_TOO_LONG,
   FirstDayChangeBody,
   InviteBody,
   MarkMovedBody,
@@ -42,6 +44,11 @@ import {
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
+import {
+  FEEDBACK_BODY_MAX_BYTES,
+  NOT_FOUND as FEEDBACK_NOT_FOUND,
+  type Feedback,
+} from "./feedback.ts";
 import type { FirstDayStartOf } from "./first-day-start.ts";
 import {
   DecisionRefused,
@@ -86,6 +93,8 @@ export type AppDeps = {
   members: Members;
   /** `POST /api/teams` (spec #845): the Team creation limit, Clerk's Organization and the Team, together. */
   teamCreation: TeamCreation;
+  /** `/api/feedback` (#1712): any signed-in person sends a piece; only the Operators list and delete them. */
+  feedback: Feedback;
   /** The Findings module, with each module's move rule, through withTeam on the server's pool. */
   findings: Findings;
   /** Queued Scans, through withTeam on the server's pool. */
@@ -955,6 +964,43 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const session = await signIn(c);
     if (session instanceof Response) return session;
     return deps.teamCreation.answer(c, session);
+  });
+
+  // Feedback (#1712): any signed-in person, in a Team or not, so signIn alone; the body is bounded after the sign-in
+  // and before it's read. Reading and deleting answer 404 to everyone but an Operator, which the Feedback module
+  // decides, and to a request that isn't signed in too, so neither route shows it's there.
+  const feedbackSender: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    c.set("session", session);
+    await next();
+  };
+  const feedbackBounded = bodyLimit({
+    maxSize: FEEDBACK_BODY_MAX_BYTES,
+    onError: (c) => c.json({ error: FEEDBACK_TOO_LONG }, 413),
+  });
+  app.post("/api/feedback", feedbackSender, feedbackBounded, (c) =>
+    deps.feedback.send(c, c.get("session")),
+  );
+
+  /** The session, or null for a request signIn refused (401, or 429 held back), with its Retry-After taken off. */
+  async function feedbackReader(c: Context<AppEnv>): Promise<Session | null> {
+    const session = await signIn(c);
+    if (!(session instanceof Response)) return session;
+    c.header("Retry-After", undefined);
+    return null;
+  }
+
+  app.get("/api/feedback", async (c) => {
+    const session = await feedbackReader(c);
+    if (session === null) return c.json(FEEDBACK_NOT_FOUND, 404);
+    return deps.feedback.list(c, session);
+  });
+
+  app.delete("/api/feedback/:id", async (c) => {
+    const session = await feedbackReader(c);
+    if (session === null) return c.json(FEEDBACK_NOT_FOUND, 404);
+    return deps.feedback.remove(c, session, pathId(c.req.param("id")));
   });
 
   for (const mountModule of deps.moduleRoutes) mountModule(app, requireRole);

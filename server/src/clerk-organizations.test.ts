@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   clerkDiscordToken,
   clerkOrganizations,
+  clerkSenderEmails,
   clerkTeamOrganizations,
   type DiscordTokenApi,
   type OrganizationApi,
+  type SenderEmailApi,
   type TeamOrganizationApi,
 } from "./clerk-organizations.ts";
 import type { ClerkInvitationRequest } from "./members.ts";
@@ -548,5 +550,75 @@ describe("clerkDiscordToken (spec #845, #855)", () => {
     const { api } = tokenApi({ error });
 
     await expect(clerkDiscordToken(api).read("user_1")).rejects.toBe(error);
+  });
+});
+
+describe("clerkSenderEmails (#1712)", () => {
+  /** A Clerk user as the list answers it: its email addresses, and which one is primary. */
+  const user = (id: string, emails: string[], primary: number | null = 0) => ({
+    id,
+    primaryEmailAddressId: primary === null ? null : `idn_${id}_${primary}`,
+    emailAddresses: emails.map((emailAddress, i) => ({ id: `idn_${id}_${i}`, emailAddress })),
+  });
+
+  /** A fake of `users.getUserListWithoutCount`, answering the users `held` names among those asked for. */
+  function userApi(held: ReturnType<typeof user>[]) {
+    const asked: { userId?: string[]; limit?: number }[] = [];
+    const api: SenderEmailApi = {
+      getUserListWithoutCount: async (params) => {
+        asked.push(params);
+        return { data: held.filter((u) => params.userId?.includes(u.id)) };
+      },
+    };
+    return { api, asked };
+  }
+
+  it("answers each sender's primary email, asking for exactly those ids", async () => {
+    const { api, asked } = userApi([
+      user("user_a", ["old@example.com", "a@example.com"], 1),
+      user("user_b", ["b@example.com"]),
+    ]);
+
+    const emails = await clerkSenderEmails(api).emailsOf(["user_a", "user_b"]);
+
+    expect(emails).toEqual(
+      new Map([
+        ["user_a", "a@example.com"],
+        ["user_b", "b@example.com"],
+      ]),
+    );
+    expect(asked).toEqual([{ userId: ["user_a", "user_b"], limit: 2 }]);
+  });
+
+  it("leaves out a sender Clerk no longer holds, or one with no primary email", async () => {
+    const { api } = userApi([user("user_b", ["b@example.com"], null)]);
+
+    expect(await clerkSenderEmails(api).emailsOf(["user_a", "user_b"])).toEqual(new Map());
+  });
+
+  it("asks at most 100 ids at a time, as Clerk takes", async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `user_${i}`);
+    const { api, asked } = userApi(ids.map((id) => user(id, [`${id}@example.com`])));
+
+    const emails = await clerkSenderEmails(api).emailsOf(ids);
+
+    expect(asked.map((params) => params.userId?.length)).toEqual([100, 50]);
+    expect(emails.size).toBe(150);
+  });
+
+  it("asks Clerk nothing for no senders", async () => {
+    const { api, asked } = userApi([]);
+
+    expect(await clerkSenderEmails(api).emailsOf([])).toEqual(new Map());
+    expect(asked).toEqual([]);
+  });
+
+  it("throws Clerk's refusal as it came", async () => {
+    const error = refusal(500, "internal_clerk_error");
+    const api: SenderEmailApi = {
+      getUserListWithoutCount: () => Promise.reject(error),
+    };
+
+    await expect(clerkSenderEmails(api).emailsOf(["user_a"])).rejects.toBe(error);
   });
 });

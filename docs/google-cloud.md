@@ -161,6 +161,13 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
    gh variable set WARDEN_TEAM_CREATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
    ```
 
+   The same goes for `WARDEN_OPERATORS`, the Clerk user ids of the Operators, who read and delete Feedback
+   ("[Feedback](people.md#feedback)"). It's optional too: unset or empty, nobody is an Operator.
+
+   ```sh
+   gh variable set WARDEN_OPERATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
+   ```
+
 **Why the database keeps a public IP.** A private IP needs a VPC network, private services access and Direct VPC
 egress, and Warden has none of them. Instead the instance has no authorized networks, so no address can reach it
 directly, and connector enforcement is on, so only the Cloud SQL Auth Proxy and Google's Cloud SQL connectors can

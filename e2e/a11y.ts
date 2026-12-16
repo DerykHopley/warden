@@ -71,17 +71,15 @@ export const ringBox = (target: Locator, grow: number) =>
   }, grow);
 
 /**
- * The window's bottom edge, which a focused control's ring stays above: the closed Ask Warden strip's top under 640px,
- * where the strip runs across the window's bottom, else the window's own.
+ * The window's bottom edge, which a focused control's ring stays above: the top of the dock that holds Feedback and the
+ * closed Ask Warden button. Under 640px the dock is a strip across the window's bottom; from 640px it floats over the
+ * page's bottom right, and the ring stays above it too, so a control at its x is never under it (#1712). The button's
+ * own slot in the dock takes no box.
  */
 export const windowBottomEdge = (page: Page) =>
   page
     .getByRole("button", { name: /^Ask Warden/ })
-    .evaluate((button) =>
-      window.innerWidth < 640
-        ? button.parentElement!.getBoundingClientRect().top
-        : document.documentElement.clientHeight,
-    );
+    .evaluate((button) => button.closest(".ask-warden-dock")!.getBoundingClientRect().top);
 
 /** Blurs whatever has focus, so the next focus comes from the keyboard, and scrolls the page down by `by` px. */
 export const blurAndScrollBy = (page: Page, by: number) =>

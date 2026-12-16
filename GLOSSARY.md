@@ -73,6 +73,18 @@ in members of one Discord server plus the people on the Team creators list; `ope
 a Team is created, never when someone joins a Team by Invitation (#845, ADR 0011).
 _Avoid_: alpha gate, sign-up gate, whitelist
 
+**Feedback**:
+What a signed-in person tells the people who run Warden, from the Feedback button on any page, beside the Ask Warden button where that shows: their words,
+with the page they sent it from and whether they may be contacted about it. It belongs to the sender, not to a
+Team, and only Operators read it (#1712). Counted as pieces: "a piece of Feedback".
+_Avoid_: a feedback, comment, ticket, report
+
+**Operator**:
+Someone who runs this Warden: a Clerk user id listed in the `WARDEN_OPERATORS` deploy setting. It's a deploy
+setting, not a Role: a person keeps their one Role in each Team they're in and may also be an Operator, with the same
+one account. Operators read and delete Feedback; a Team's Admin isn't one by being an Admin (#1712).
+_Avoid_: owner, superadmin, staff
+
 **Not opened yet**:
 A person in the Team's Clerk Organization who has no Role yet, because they haven't visited Warden since they joined
 or rejoined it. People lists them under its table, as "Hasn't opened Warden yet", with no Role, until their first

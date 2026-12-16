@@ -39,3 +39,24 @@ logs, so these never go into any of them:
   Secret Manager (the Secrets row); CI deploys through keyless Workload Identity and holds no secrets.
 - **Cohort members' names,** and their GitHub logins.
 - **Real-world Findings:** what a Scan of a cohort member's repo found stays in Warden, shown to that repo's owner only.
+
+## Feedback: a person's table outside Team row-level security
+
+Checked on 2026-12-16 for #1712. Feedback (`feedback`) is keyed by the sender's Clerk user id and belongs to no Team,
+so Team row-level security can't guard it; the server's checks do. It brings in no new trait, and the rows it falls
+under hold:
+
+- **More than one user, authorization per object:** any signed-in person may send; only the Operators
+  (`WARDEN_OPERATORS`) may list or delete, and anyone else, a Team's Admin included, gets the same 404 as an address
+  that doesn't exist, from the page and from its API, a request with no sign-in too. A server test reads it as an
+  Admin, as a Member and with no sign-in.
+- **Input checked before it's stored:** a body over 16 KB is refused unread (413), and text or a page holding a
+  control character is refused with a plain 400, so nothing a person sends reaches the table's checks as a 500.
+- **Roles kept server-side:** who is an Operator comes from the server's setting, never from the session token or
+  the client. Unset, nobody is one. The Operators' Clerk user ids sign nobody in, but this public repo's workflow
+  logs show them, as they show the Team creators list.
+- **Rate limits:** at most 5 pieces a person an hour (429, with when to try again), counted in the database under a
+  lock, so parallel sends can't pass it.
+- **Retention and a way to delete:** kept until an Operator deletes it; `docs/data.md` says so, and that the
+  sender's email is read from Clerk for an Operator's page only and never stored. The app's database role can't
+  update a piece, and logs never hold its words.

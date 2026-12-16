@@ -22,4 +22,6 @@ the variable, on a limit or a server id in another form. "[Creating a Team](peop
 each. On Cloud Run all three come from repository variables of the same names, which each release and each preview
 hands to its revision (#732, #900); one set by hand on the service is gone at the next release, as each sets the
 revision's values afresh. To set the Team creators list, `gh variable set WARDEN_TEAM_CREATORS` ("[Setting up Google
-Cloud](google-cloud.md)", step 4).
+Cloud](google-cloud.md)", step 4). `WARDEN_OPERATORS`, in the same form, names the Operators, who read and delete
+Feedback at `/feedback` ("[Feedback](people.md#feedback)"); unset or empty, nobody is one. It reaches Cloud Run the same
+way, from the repository variable of the same name.

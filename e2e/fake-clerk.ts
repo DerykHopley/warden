@@ -29,7 +29,9 @@
 // - deleting an Organization (`DELETE /v1/organizations/<id>`): one created here goes, and Clerk's deleted object
 //   answers; any other answers 404, as Clerk's `resource_not_found`;
 // - a session (`GET /v1/sessions/<id>`, what Team creation asks of a pending session, #939): pending on the
-//   choose-organization task, the only task a browser test stages.
+//   choose-organization task, the only task a browser test stages;
+// - the user list by user id (`GET /v1/users?user_id=…`, what the Feedback page reads a sender's email from, #1712):
+//   the Feedback tests' people (`EDITH`, `KLARA`) asked for, each with their one email as the primary.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
 // list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
@@ -54,6 +56,27 @@ export const KAREN = {
 
 /** The people whose membership carries an accepted invitation, by user id: their email. */
 const INVITED_PEOPLE = new Map([[KAREN.userId, KAREN]]);
+
+/**
+ * The Feedback tests' people (e2e/feedback.spec.ts, #1712), both in no Team: Edith, the e2e server's one Operator
+ * (`WARDEN_OPERATORS`), and Klara, who sends Feedback and lets the Operators contact her. Their Feedback is that file's
+ * alone.
+ */
+export const EDITH = {
+  userId: "user_e2e_edith",
+  firstName: "Edith",
+  lastName: "Clarke",
+  email: "edith@operators.test",
+};
+export const KLARA = {
+  userId: "user_e2e_klara",
+  firstName: "Klara",
+  lastName: "Klein",
+  email: "klara@senders.test",
+};
+
+/** The people Clerk's user list names, by user id: what the Feedback page reads a sender's email from. */
+const LISTED_PEOPLE = new Map([EDITH, KLARA].map((person) => [person.userId, person]));
 
 const CLERK_HOST = "api.clerk.com";
 const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships)$/;
@@ -136,6 +159,26 @@ const json = (status: number, body: unknown) => Response.json(body, { status });
 
 const refuse = (status: number, code: string, message: string) =>
   json(status, { errors: [{ code, message, long_message: message }] });
+
+/** A listed person as Clerk's SDK reads a user: their one email address, which is their primary. */
+const userJson = (person: typeof EDITH) => ({
+  object: "user",
+  id: person.userId,
+  first_name: person.firstName,
+  last_name: person.lastName,
+  primary_email_address_id: `idn_e2e_${person.userId}`,
+  email_addresses: [
+    {
+      object: "email_address",
+      id: `idn_e2e_${person.userId}`,
+      email_address: person.email,
+      verification: null,
+      linked_to: [],
+    },
+  ],
+  created_at: 0,
+  updated_at: 0,
+});
 
 const invitationJson = (invitation: Invitation) => ({
   object: "organization_invitation",
@@ -370,6 +413,20 @@ export function createFakeClerk({
     const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
     if (request.method === "GET" && discordUser !== undefined)
       return discordTokenAnswer(discordUser);
+
+    // Clerk's user list by user id (`getUserListWithoutCount`, the Feedback page's sender emails, #1712): a bare array,
+    // as Clerk answers it, of each asked-for person it holds, with their one email as the primary; anyone else is left
+    // out, as Clerk leaves out an id it doesn't hold.
+    if (request.method === "GET" && url.pathname === "/v1/users") {
+      const asked = url.searchParams.getAll("user_id");
+      return json(
+        200,
+        asked.flatMap((id) => {
+          const person = LISTED_PEOPLE.get(id);
+          return person === undefined ? [] : [userJson(person)];
+        }),
+      );
+    }
 
     const [, sessionId] = ON_SESSION.exec(url.pathname) ?? [];
     if (request.method === "GET" && sessionId !== undefined) {

@@ -128,3 +128,27 @@ start, naming the variable, on any other value.
 3. Clerk's "Allow user-created organizations" turned off (and "Create first organization automatically" left off),
    so `POST /api/teams` is the only way a Team is made.
 4. The two repository variables set, as above.
+
+## Feedback
+
+Anyone signed in, in a Team or not, sends Feedback from the Feedback button in the window's bottom-right corner, on
+every page, beside the Ask Warden button where that shows (#1712): up to 2,000 characters, and a tick box, "You can contact me about this". Warden keeps the words, the page's path,
+the sender's Clerk user id, the tick box and the time, and nothing from their Team. At most `FEEDBACK_PER_HOUR` (5)
+pieces a person an hour: past that, 429 with how long to wait.
+
+**Operators** read it. They're the Clerk user ids listed in the `WARDEN_OPERATORS` deploy setting. Being an
+Operator isn't a Role: a person keeps their one Role in each Team and may also be an Operator, with the same one
+account, and a Team's Admin isn't one by being an Admin. An Operator opens `/feedback` directly (no header links to it) and sees every
+piece, newest first, with the sender's email only when they ticked the box; Warden reads that email from Clerk when
+the page opens and never stores it. An Operator deletes a piece after a confirm, and it's gone. To anyone else,
+`/feedback` shows what any address Warden doesn't have shows, and reading or deleting through its API answers the
+same 404 as an address that doesn't exist, signed in or not. Only sending answers a request with no sign-in 401, as
+the Feedback form is everyone's.
+
+**Setting the Operators.** An optional repository variable, read by the next release and the next preview, in the
+Team creators list's form (Clerk user ids, comma-separated). Unset or empty, nobody is an Operator. Locally, set it in
+`.envrc` (`.env.example` lists it).
+
+```sh
+gh variable set WARDEN_OPERATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
+```

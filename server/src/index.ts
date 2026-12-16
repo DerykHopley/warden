@@ -7,6 +7,7 @@ import { createClerkVerifier } from "./auth.ts";
 import {
   clerkDiscordToken,
   clerkOrganizations,
+  clerkSenderEmails,
   clerkTeamOrganizations,
 } from "./clerk-organizations.ts";
 import { clerkSessionTasks } from "./clerk-sessions.ts";
@@ -14,6 +15,7 @@ import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { dashboardDirFor } from "./dashboard-dir.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
 import { createDiscordCheck } from "./discord-check.ts";
+import { createFeedback } from "./feedback.ts";
 import { discordServers } from "./discord.ts";
 import { createFindings } from "./findings/index.ts";
 import { createFirstDayStart } from "./first-day-start.ts";
@@ -202,6 +204,14 @@ const appDeps: AppDeps = {
       discordServers: discordServers(),
       logger,
     }),
+  }),
+  // Feedback (#1712): on the app's pool, outside row-level security, read and deleted only by the Operators; a ticked
+  // piece's sender email is read from Clerk when an Operator lists it.
+  feedback: createFeedback({
+    pool,
+    operators: config.operators,
+    senderEmails: clerkSenderEmails(clerk.users),
+    logger,
   }),
   findings,
   scans,

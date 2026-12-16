@@ -196,6 +196,21 @@ for value in "" "user_2abc, user_e2e_ada" $'user_2abc\t,user_e2e_ada'; do
 configured=true" "$outputs"
 done
 
+# --- Who reads Feedback (#1712): optional, in the Team creators' form, never printed ---
+operators_rule="WARDEN_OPERATORS must be Clerk user ids"
+for value in user_a, owner@example.com org_2abc $'user_a\n'; do
+  bad_release "the Operators ${value@Q}" "$operators_rule" WARDEN_OPERATORS="$value"
+  [[ $out != *user_a* && $out != *owner@example.com* && $out != *org_2abc* ]] ||
+    fail "the Operators ${value@Q}: the output holds the list"
+  pass "the Operators ${value@Q}: the output doesn't hold the list"
+done
+for value in "" "user_2abc, user_e2e_edith"; do
+  run_check preview/demo WARDEN_OPERATORS="$value"
+  assert_equal "the Operators '$value': exit 0" 0 "$code"
+  assert_equal "the Operators '$value': deploys demo" "name=demo
+configured=true" "$outputs"
+done
+
 # --- The Team creation limit and its Discord server (#900): optional, in the form the deploy checks ---
 # A value the deploy refuses would otherwise fail only after the build, so the check refuses it first.
 limit_rule="WARDEN_TEAM_CREATION_LIMIT must be discord or open"

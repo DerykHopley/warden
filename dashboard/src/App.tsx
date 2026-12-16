@@ -17,6 +17,7 @@ import {
 } from "react";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
+import { FEEDBACK_PATH, FeedbackButton, FeedbackPage } from "./Feedback.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import type { HeaderStart } from "./first-day.ts";
 import { firstDayHeaderShows } from "./first-day-path.ts";
@@ -351,6 +352,16 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const outsideATeam = me.result !== "loading" && me.result.kind === "team-not-opened";
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
+  // The Feedback page (#1712), opened by its address: in a Team, in none, or in an Organization with no Team row (as
+  // `namesTeam`), as only Operators read it, whoever they are. The server answers anyone else 404, and the page hands
+  // the address back: the shell then shows what it shows at any address Warden doesn't have.
+  const [feedbackNotFound, setFeedbackNotFound] = useState(false);
+  const onFeedbackNotFound = useCallback(() => setFeedbackNotFound(true), []);
+  const readsFeedback =
+    (signedIn !== null || outsideATeam) &&
+    landing === null &&
+    path === FEEDBACK_PATH &&
+    !feedbackNotFound;
   // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
@@ -389,6 +400,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setPageContext(null);
   }
   const { openFloating, uncover } = panelState;
+  // Where the closed panel's button goes in the shell's dock, beside Feedback, once the dock is in the page.
+  const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
 
   // While anyone's first day shows (#945, #1379), the header shows the pages their first-day path has reached (spec
   // #1275, story 5), from what the Team has started (`firstDayHeaderShows`): an Admin's by `adminHeaderShows` (Findings
@@ -527,7 +540,14 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {(noTeam || namesTeam) && (
+          {readsFeedback && (
+            <FeedbackPage
+              getToken={getToken}
+              onSessionEnded={onSessionEnded}
+              onNotFound={onFeedbackNotFound}
+            />
+          )}
+          {(noTeam || namesTeam) && !readsFeedback && (
             <NameYourTeamPage
               getToken={getToken}
               onSessionEnded={onSessionEnded}
@@ -535,7 +555,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               invitations={noTeam ? switcher : null}
             />
           )}
-          {signedIn !== null && !noTeam && !namesTeam && page === undefined && (
+          {signedIn !== null && !noTeam && !namesTeam && !readsFeedback && page === undefined && (
             <p className="muted">There's no page here. Choose one above.</p>
           )}
           {signedIn !== null && !noTeam && page !== undefined && (
@@ -553,6 +573,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           )}
         </main>
       </div>
+      {/* The window's bottom-right dock: the Feedback button for anyone signed in, on every page, in a Team or not
+          (#1712), then the closed Ask Warden button where the panel shows, which the panel puts in the slot. Before
+          the panel, so Tab reaches the page's controls, Feedback, then the panel's. */}
+      <div className="ask-warden-dock">
+        <FeedbackButton getToken={getToken} onSessionEnded={onSessionEnded} />
+        <div className="ask-warden-slot" ref={setDockSlot} />
+      </div>
       {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
           is focused (pressed in Your sessions). */}
       {showsPage && !(ownChat && panelContext.focus === null) && (
@@ -566,6 +593,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           refreshMe={me.refresh}
           onSessionEnded={onSessionEnded}
           chat={chat}
+          dock={dockSlot}
         />
       )}
     </div>

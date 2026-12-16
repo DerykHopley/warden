@@ -30,7 +30,9 @@ replace the preview.
    then the host in base64, as Clerk's dashboard gives it), without printing the key. `WARDEN_TEAM_CREATORS` is
    optional too: Clerk user ids (`user_` then letters, digits and `_`), comma-separated, spaces around each allowed;
    unset or empty, the preview's Team creators list is empty. Set in another form (an empty entry, a trailing
-   comma, an email, an `org_` id), the check fails naming it, without printing the list. The Team creation limit's
+   comma, an email, an `org_` id), the check fails naming it, without printing the list. `WARDEN_OPERATORS` is
+   optional too, in the same form and checked the same way; unset or empty, nobody is an Operator on the preview.
+   The Team creation limit's
    `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` are optional too, and each is checked in the form the
    server reads (`discord` or `open`; 17 to 20 digits): a value in another form fails the run, naming the variable,
    before anything is built. With more than one bad value, it names each. The deploy script checks the same values
@@ -73,7 +75,9 @@ replace the preview.
    Team on the preview; unset or empty, it gets none, and the list is empty. It also gets the repository variables
    `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a release
    reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview ("[Creating a
-   Team](people.md#creating-a-team)"). No job gets any of the three.
+   Team](people.md#creating-a-team)"). With the optional repository variable `WARDEN_OPERATORS` set, it also gets
+   `WARDEN_OPERATORS`, as given, so those people read and delete Feedback on the preview ("[Feedback](people.md#feedback)");
+   unset or empty, it gets none. No job gets any of the four.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.

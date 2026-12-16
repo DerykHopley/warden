@@ -142,7 +142,7 @@ export const tryAgainIn = (retryAfter: number | null, tooOften = "sign-in attemp
   `Too many ${tooOften}. Try again in ${waitWords(retryAfter)}.`;
 
 /** A wait in words: seconds up to 59, then whole minutes rounded up, so nobody is told to come back too soon. */
-function waitWords(retryAfter: number | null): string {
+export function waitWords(retryAfter: number | null): string {
   if (retryAfter === null) return "a minute";
   if (retryAfter < 60) return `${retryAfter} seconds`;
   const minutes = Math.ceil(retryAfter / 60);
