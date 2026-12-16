@@ -48,7 +48,10 @@ under hold:
 
 - **More than one user, authorization per object:** any signed-in person may send; only the Operators
   (`WARDEN_OPERATORS`) may list or delete, and anyone else, a Team's Admin included, gets the same 404 as an address
-  that doesn't exist, from the page and from its API. A server test reads it as an Admin and as a Member.
+  that doesn't exist, from the page and from its API, a request with no sign-in too. A server test reads it as an
+  Admin, as a Member and with no sign-in.
+- **Input checked before it's stored:** a body over 16 KB is refused unread (413), and text or a page holding a
+  control character is refused with a plain 400, so nothing a person sends reaches the table's checks as a 500.
 - **Roles kept server-side:** who is an Operator comes from the server's setting, never from the session token or
   the client. Unset, nobody is one. The Operators' Clerk user ids sign nobody in, but this public repo's workflow
   logs show them, as they show the Team creators list.

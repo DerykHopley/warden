@@ -352,9 +352,16 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const outsideATeam = me.result !== "loading" && me.result.kind === "team-not-opened";
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
-  // The Feedback page (#1712), opened by its address: in a Team or not, as only Operators read it, whoever they are.
-  // The server answers anyone else 404, and the page says there's no page here.
-  const readsFeedback = signedIn !== null && landing === null && path === FEEDBACK_PATH;
+  // The Feedback page (#1712), opened by its address: in a Team, in none, or in an Organization with no Team row (as
+  // `namesTeam`), as only Operators read it, whoever they are. The server answers anyone else 404, and the page hands
+  // the address back: the shell then shows what it shows at any address Warden doesn't have.
+  const [feedbackNotFound, setFeedbackNotFound] = useState(false);
+  const onFeedbackNotFound = useCallback(() => setFeedbackNotFound(true), []);
+  const readsFeedback =
+    (signedIn !== null || outsideATeam) &&
+    landing === null &&
+    path === FEEDBACK_PATH &&
+    !feedbackNotFound;
   // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
@@ -531,7 +538,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {readsFeedback && <FeedbackPage getToken={getToken} onSessionEnded={onSessionEnded} />}
+          {readsFeedback && (
+            <FeedbackPage
+              getToken={getToken}
+              onSessionEnded={onSessionEnded}
+              onNotFound={onFeedbackNotFound}
+            />
+          )}
           {(noTeam || namesTeam) && !readsFeedback && (
             <NameYourTeamPage
               getToken={getToken}

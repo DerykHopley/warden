@@ -1588,14 +1588,47 @@ describe("Feedback in the shell (#1712)", () => {
     },
   );
 
-  it("to anyone else, /feedback says there's no page here, as the API's 404 does", async () => {
+  it("with an active Organization that has no Team (a 409), /feedback shows an Operator the Feedback page", async () => {
     window.history.replaceState(null, "", "/feedback");
-    clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), feedback: () => json(404, { error: "Not found" }) });
+    clerk.auth.orgId = "org_clerk_only";
+    serve({ me: () => json(409, TEAM_NOT_CREATED), feedback: onePiece });
     render(<App />);
 
     const main = within(screen.getByRole("main"));
-    expect(await main.findByText("There's no page here.")).toBeVisible();
-    expect(main.queryByRole("heading", { name: "Feedback" })).toBeNull();
+    expect(await main.findByRole("heading", { level: 1, name: "Feedback" })).toBeVisible();
+    expect(main.getByText("The Findings page is clear.")).toBeVisible();
+    expect(location.pathname).toBe("/feedback");
   });
+
+  // The page hands a 404 back to the shell, which shows what it shows at any address Warden doesn't have.
+  it.each([
+    {
+      state: "in a Team",
+      team: "org_a",
+      role: "admin",
+      unknown: (main: ReturnType<typeof within>) =>
+        main.findByText("There's no page here. Choose one above."),
+    },
+    {
+      state: "with no Team",
+      team: null,
+      role: null,
+      unknown: (main: ReturnType<typeof within>) =>
+        main.findByRole("form", { name: "Name your Team" }),
+    },
+  ])(
+    "$state, to anyone but an Operator, /feedback shows what an unknown address shows",
+    async ({ team, role, unknown }) => {
+      window.history.replaceState(null, "", "/feedback");
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), feedback: () => json(404, { error: "Not found" }) });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      expect(await unknown(main)).toBeVisible();
+      await vi.waitFor(() => expect(callsTo("/api/feedback")).toHaveLength(1));
+      expect(main.queryByText(/Feedback/)).toBeNull();
+      expect(main.queryByRole("heading", { name: "Feedback" })).toBeNull();
+    },
+  );
 });

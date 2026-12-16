@@ -139,8 +139,10 @@ pieces a person an hour: past that, 429 with how long to wait.
 **Operators** read it. They're the Clerk user ids in `WARDEN_OPERATORS`, set apart from any Team's Roles: a Team's
 Admin isn't one by being an Admin. An Operator opens `/feedback` directly (no header links to it) and sees every
 piece, newest first, with the sender's email only when they ticked the box; Warden reads that email from Clerk when
-the page opens and never stores it. An Operator deletes a piece after a confirm, and it's gone. To anyone else, the
-page says there's no page there and its API answers 404, the same as an address that doesn't exist.
+the page opens and never stores it. An Operator deletes a piece after a confirm, and it's gone. To anyone else,
+`/feedback` shows what any address Warden doesn't have shows, and reading or deleting through its API answers the
+same 404 as an address that doesn't exist, signed in or not. Only sending answers a request with no sign-in 401, as
+the footer's form is everyone's.
 
 **Setting the Operators.** An optional repository variable, read by the next release and the next preview, in the
 Team creators list's form (Clerk user ids, comma-separated). Unset or empty, nobody is an Operator. Locally, set it in

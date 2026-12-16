@@ -178,8 +178,10 @@ button.feedback-link {
   font-size: 0.875rem;
 }
 
+/* Empty, it stays in the page (and the accessibility tree), so a screen reader hears "Sent" when it comes. */
 .feedback-sent:empty {
-  display: none;
+  margin: 0;
+  padding: 0;
 }
 
 /* The form takes the footer's whole row, so it always wraps under the link (a capped row would fit beside it from
@@ -207,7 +209,8 @@ button.feedback-link {
 }
 
 .feedback-line:empty {
-  display: none;
+  margin: 0;
+  padding: 0;
 }
 
 /* The Feedback page (#1712), an Operator's: one entry per piece, newest first, each on --surface with its text, then

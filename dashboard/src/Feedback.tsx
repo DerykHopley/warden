@@ -1,7 +1,8 @@
 // Feedback (#1712). `FeedbackFooter` is the page footer's Feedback link on every signed-in page, a Team's or the Name
 // your Team page: it opens a form whose Send stores the text, the page it's on and the tick box, and says it was sent.
 // `FeedbackPage`, at `/feedback`, lists every piece to an Operator, newest first, each with Delete behind a confirm;
-// anyone else gets the API's 404, and the page says there's no page here, as for an address Warden doesn't have.
+// anyone else gets the API's 404, and the page hands the address back to the shell, which shows what it shows for an
+// address Warden doesn't have.
 import { FEEDBACK_PAGE_MAX, FEEDBACK_TEXT_MAX, type FeedbackItem } from "@warden/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
@@ -21,9 +22,6 @@ export const NOT_SHARED = "not shared";
 
 /** A ticked piece's email when Clerk couldn't be read for it, or no longer holds its sender. */
 export const EMAIL_UNREAD = "shared, but Clerk couldn't give it just now";
-
-/** The Feedback page for anyone but an Operator: the words of an address Warden doesn't have. */
-export const NO_FEEDBACK_PAGE = "There's no page here.";
 
 /** The page the footer's form sends: the address bar's path alone, never its query or fragment. */
 const sentFrom = () => location.pathname.slice(0, FEEDBACK_PAGE_MAX);
@@ -170,7 +168,14 @@ export function FeedbackFooter({ getToken, onSessionEnded }: Props) {
 /** Delete's confirm on one piece: whether its call runs, and its refusal line. */
 type Confirm = { id: string; busy: boolean; refusal: string | null };
 
-export function FeedbackPage({ getToken, onSessionEnded }: Props) {
+export function FeedbackPage({
+  getToken,
+  onSessionEnded,
+  onNotFound,
+}: Props & {
+  /** The server answered 404: the person isn't an Operator, and the shell shows what an unknown address shows. */
+  onNotFound: () => void;
+}) {
   const list = useCallback(
     (signal: AbortSignal) => listFeedback(() => getToken(), signal),
     [getToken],
@@ -178,10 +183,15 @@ export function FeedbackPage({ getToken, onSessionEnded }: Props) {
   const call = useWardenCall(list, onSessionEnded);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const { focusOn } = useFormFocus();
+  const notFound = call.result !== "loading" && call.result.kind === "not-found";
+  useEffect(() => {
+    if (notFound) onNotFound();
+  }, [notFound, onNotFound]);
 
-  if (call.result === "loading") return <p className="muted">Reading the Feedback…</p>;
+  // Nothing while it reads, and nothing on a 404: no line names Feedback to someone the page doesn't exist for.
+  if (call.result === "loading") return null;
   const { result } = call;
-  if (result.kind === "not-found") return <p className="muted">{NO_FEEDBACK_PAGE}</p>;
+  if (result.kind === "not-found") return null;
   if (result.kind !== "listed") {
     return (
       <CallRefused

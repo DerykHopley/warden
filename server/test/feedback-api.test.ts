@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Hono } from "hono";
 import { FEEDBACK_PER_HOUR, FeedbackListBody, type FeedbackItem } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
-import type { SenderEmails } from "../src/feedback.ts";
+import { FEEDBACK_BODY_MAX_BYTES, type SenderEmails } from "../src/feedback.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
@@ -227,6 +227,144 @@ describe("POST /api/feedback (#1712)", () => {
     expect(((await res.json()) as { error: string }).error).toMatch(/^Write your Feedback/);
   });
 
+  it.each([
+    ["a NUL", "Before\u0000after"],
+    ["only a NUL", "\u0000"],
+    ["the separators Postgres may read as spaces", "\u001c\u001d\u001e\u001f"],
+    ["a next-line character", "\u0085"],
+    ["a vertical tab", "One\u000btwo"],
+    ["a delete character", "One\u007ftwo"],
+  ])("refuses text holding %s with a plain message, and stores nothing", async (_, text) => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+
+    const res = await ask(app, "POST", "/api/feedback", { as: sender, body: piece(text) });
+
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toBe(
+      "Your Feedback holds a character Warden can't keep; take it out and send again",
+    );
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  it("keeps the tabs and new lines a person types", async () => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+
+    const res = await ask(app, "POST", "/api/feedback", {
+      as: sender,
+      body: piece("First,\r\n\tthen second."),
+    });
+
+    expect(res.status).toBe(201);
+    expect((await storedRows(sender))[0]?.text).toBe("First,\r\n\tthen second.");
+  });
+
+  it("refuses, before the table's checks see it, each character Postgres reads as a space: as blank text, or in a page", async () => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+    const { rows } = await pool.query<{ code: number }>(
+      `select c as code from generate_series(1, 65535) c
+        where c not between 55296 and 57343 and chr(c) ~ '\\s'`,
+    );
+    expect(rows.length).toBeGreaterThan(5);
+
+    for (const { code } of rows) {
+      const space = String.fromCharCode(code);
+      const blank = await ask(app, "POST", "/api/feedback", {
+        as: sender,
+        body: piece(space.repeat(3)),
+      });
+      const inPage = await ask(app, "POST", "/api/feedback", {
+        as: sender,
+        body: { ...piece(), page: `/findings${space}` },
+      });
+
+      expect([code.toString(16), blank.status, inPage.status]).toEqual([
+        code.toString(16),
+        400,
+        400,
+      ]);
+    }
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  it.each([
+    ["a NUL", "/findings\u0000"],
+    ["a control character", "/findings\u001f"],
+    ["a next-line character", "/findings\u0085"],
+  ])("refuses a page holding %s with a plain message, and stores nothing", async (_, page) => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+
+    const res = await ask(app, "POST", "/api/feedback", {
+      as: sender,
+      body: { ...piece(), page },
+    });
+
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toBe(
+      "The page is a path on Warden, such as /findings",
+    );
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  const UNREADABLE = "Warden couldn't read this Feedback; send it from the Feedback form";
+  const NOT_A_PAGE = "The page is a path on Warden, such as /findings";
+  it.each([
+    ["null", null, UNREADABLE],
+    ["a list", [piece()], UNREADABLE],
+    ["a bare text", "Some Feedback", UNREADABLE],
+    ["no page", { text: "Hello", contactOk: false }, UNREADABLE],
+    ["a page that's a number", { ...piece(), page: 5 }, UNREADABLE],
+    ["a page that isn't a path", { ...piece(), page: "https://example.com/" }, NOT_A_PAGE],
+    ["a page over 200 characters", { ...piece(), page: `/${"a".repeat(200)}` }, NOT_A_PAGE],
+    ["no tick box", { text: "Hello", page: "/findings" }, UNREADABLE],
+    ["a tick box that isn't true or false", { ...piece(), contactOk: "yes" }, UNREADABLE],
+    ["a field Warden doesn't take", { ...piece(), repo: "acme/api" }, UNREADABLE],
+  ])("refuses a body with %s in one plain sentence, and stores nothing", async (_, body, words) => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+
+    const res = await ask(app, "POST", "/api/feedback", { as: sender, body });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: words });
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  it(`refuses a body over ${FEEDBACK_BODY_MAX_BYTES} bytes with the too-long words, before reading it whole`, async () => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+    expect(FEEDBACK_BODY_MAX_BYTES).toBe(16 * 1024);
+
+    const res = await ask(app, "POST", "/api/feedback", {
+      as: sender,
+      body: piece("a".repeat(FEEDBACK_BODY_MAX_BYTES)),
+    });
+
+    expect(res.status).toBe(413);
+    expect(res.body).toEqual({
+      error: "Feedback holds at most 2,000 characters; shorten it and send again",
+    });
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  it("takes 2,000 characters each written as a JSON escape, the most bytes a piece can need", async () => {
+    const { app } = feedbackApp();
+    const sender = newUser();
+    const token = await sessionToken(key, sender);
+
+    const res = await app.request("/api/feedback", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: `{"text":"${"\\u00e9".repeat(2000)}","page":"/${"\\u0061".repeat(199)}","contactOk":false}`,
+    });
+
+    expect(res.status).toBe(201);
+    expect((await storedRows(sender))[0]?.text).toBe("é".repeat(2000));
+  });
+
   it("refuses the sixth piece in an hour with when to send again, and stores it not", async () => {
     const { app } = feedbackApp();
     const sender = newUser();
@@ -386,6 +524,39 @@ describe("GET /api/feedback (#1712)", () => {
       });
 
       expect(res.status).toBe(404);
+    });
+
+    it.each([
+      ["GET", "no sign-in", "/api/feedback", {}],
+      ["GET", "a bad token", "/api/feedback", { Authorization: "Bearer not-a-token" }],
+      ["DELETE", "no sign-in", `/api/feedback/${randomUUID()}`, {}],
+      ["DELETE", "a bad token", `/api/feedback/${randomUUID()}`, { Authorization: "Bearer nope" }],
+    ])("%s with %s, as to an address it doesn't have", async (method, _, path, headers) => {
+      const { app } = feedbackApp([newUser()]);
+      const noRoute = await app.request("/api/no-such-route", { method, headers });
+
+      const res = await app.request(path, { method, headers });
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual(await noRoute.json());
+      expect(res.headers.get("Retry-After")).toBeNull();
+    });
+
+    it("from an address held back for failed sign-ins, with no Retry-After", async () => {
+      const { app } = feedbackApp([newUser()]);
+      const bad = { Authorization: "Bearer nope" };
+      let held = await app.request("/api/me", { headers: bad });
+      for (let i = 0; i < 25 && held.status !== 429; i++) {
+        held = await app.request("/api/me", { headers: bad });
+      }
+      expect(held.status).toBe(429);
+      const noRoute = await app.request("/api/no-such-route", { headers: bad });
+
+      const res = await app.request("/api/feedback", { headers: bad });
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual(await noRoute.json());
+      expect(res.headers.get("Retry-After")).toBeNull();
     });
 
     it("as anyone, when no Operator is set", async () => {

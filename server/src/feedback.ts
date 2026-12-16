@@ -22,6 +22,13 @@ import type { Database } from "./schema.ts";
 /** The API's answer to a route it doesn't have, which the Feedback list and delete give to everyone but an Operator. */
 export const NOT_FOUND = { error: "Not found" } as const;
 
+/**
+ * The largest `POST /api/feedback` body the route reads, in bytes; a bigger one is refused 413 with the too-long words
+ * before it's read whole. A piece at its most fits even with each character written as a `\u` escape (6 bytes), with
+ * room: 2,000 of them for the text and 200 for the page come to about 13 KB.
+ */
+export const FEEDBACK_BODY_MAX_BYTES = 16 * 1024;
+
 /** The sixth piece in an hour's words; its Retry-After says when to send again. */
 export const FEEDBACK_LIMIT_WORDS = `You can send ${FEEDBACK_PER_HOUR} pieces of Feedback an hour`;
 

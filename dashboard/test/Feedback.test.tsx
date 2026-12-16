@@ -1,8 +1,8 @@
 // Feedback (#1712): the page footer's form sends a piece with the page it came from to `POST /api/feedback`, and says
 // it was sent; the Feedback page lists every piece to an Operator, newest first as the server answers them, with the
 // sender's email only when they ticked the box, and deletes one after a confirm. Anyone else gets the API's 404, and
-// the page says there's no page here. Each is rendered alone, with spy props; AppShell.test.tsx covers where the shell
-// shows them.
+// the page hands the address back to the shell, which shows what an unknown address shows. Each is rendered alone,
+// with spy props; AppShell.test.tsx covers where the shell shows them.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FeedbackItem } from "@warden/contracts";
@@ -14,7 +14,6 @@ import {
   FEEDBACK_SENT,
   FeedbackFooter,
   FeedbackPage,
-  NO_FEEDBACK_PAGE,
   NOT_SHARED,
 } from "../src/Feedback.tsx";
 import { callsTo, deferred, fetchMock, json, noContent, serve } from "./fake-api.ts";
@@ -32,6 +31,7 @@ afterEach(() => {
 const props = () => ({
   getToken: async () => "session-token" as string | null,
   onSessionEnded: vi.fn(),
+  onNotFound: vi.fn(),
 });
 
 describe("FeedbackFooter", () => {
@@ -222,13 +222,16 @@ describe("FeedbackPage", () => {
     expect(await screen.findByText("No Feedback yet.")).toBeInTheDocument();
   });
 
-  it("says there's no page here to anyone the server answers 404, an Admin included", async () => {
+  it("on the server's 404, an Admin's included, shows nothing of its own and hands the address back to the shell", async () => {
     serve({ feedback: () => json(404, { error: "Not found" }) });
+    const pageProps = props();
 
-    render(<FeedbackPage {...props()} />);
+    const { container } = render(<FeedbackPage {...pageProps} />);
 
-    expect(await screen.findByText(NO_FEEDBACK_PAGE)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Feedback" })).not.toBeInTheDocument();
+    // Nothing names Feedback, its loading line included: the shell shows what an unknown address shows.
+    expect(container).toBeEmptyDOMElement();
+    await vi.waitFor(() => expect(pageProps.onNotFound).toHaveBeenCalledTimes(1));
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("deletes a piece after its confirm, and it's gone from the list", async () => {
