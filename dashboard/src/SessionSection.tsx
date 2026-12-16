@@ -16,7 +16,7 @@ import {
   fetchSessionRecordInTeam,
   NO_SESSION_RECORD,
   NOT_ENDED,
-  NOT_JUDGED,
+  notJudged,
   NOT_NAMED,
   SESSION_FAILED,
   SESSION_LOADING,
@@ -148,7 +148,7 @@ function SessionRecordRows({ record }: { record: AgentSessionBody }) {
       <dt>Ended</dt>
       <dd>{timeOrNone(record.ended_at, NOT_ENDED)}</dd>
       <dt>Judged</dt>
-      <dd>{timeOrNone(record.judged_at, NOT_JUDGED)}</dd>
+      <dd>{timeOrNone(record.judged_at, notJudged(record))}</dd>
     </>
   );
 }

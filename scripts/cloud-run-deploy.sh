@@ -44,6 +44,10 @@
 #        WARDEN_OPERATORS (Clerk user ids, comma-separated; optional, in the same form, checked the same way, never
 #        printed; #1712): set, the revision gets it as given, and those people read and delete Feedback; unset or
 #        empty, it gets none, and nobody does. A preview reads the same list. No job gets it.
+#        WARDEN_TOTAL_SPENDING_LIMIT_USD (a dollar amount, such as 0.50; optional, in the form the server reads,
+#        checked before anything changes; #1710): set, the revision and the mode's Scan Job get it as given, and each
+#        person's paid model calls stop at it; unset or empty, neither gets it, and the server's default, $0.50, holds.
+#        A preview's workflow passes its own repository variable, WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD, as this.
 #        WARDEN_TEAM_CREATION_LIMIT (discord or open) and WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional
 #        and in the form the server reads, checked before anything changes (#900): set, the revision gets each as
 #        given; unset or empty, it gets none, and the server's default holds (discord with no Discord server: only the
@@ -188,6 +192,12 @@ deploy_revision() {
   if [[ -n ${WARDEN_OPERATORS:-} ]]; then
     env+=("WARDEN_OPERATORS=$WARDEN_OPERATORS")
   fi
+  # Each person's Total spending limit (#1710), likewise: only when set, as given (main checked its form); unset or
+  # empty, the revision gets none, and the server's default, $0.50, holds. The Scan Job gets it too (update_scan_job),
+  # as a Judge run stops at it.
+  if [[ -n ${WARDEN_TOTAL_SPENDING_LIMIT_USD:-} ]]; then
+    env+=("WARDEN_TOTAL_SPENDING_LIMIT_USD=$WARDEN_TOTAL_SPENDING_LIMIT_USD")
+  fi
   # The Judge's three, only when WARDEN_JUDGE_KEYS is set, as for the Scan Job (update_scan_job): Ask Warden (#1135)
   # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them (the threat
   # model's accepted residual risk on previews sharing the OpenRouter key). Unset or empty, the revision gets none,
@@ -299,6 +309,9 @@ main() {
   [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"
   # The Operators (#1712), in the same form and likewise never printed.
   problem=$(operators_problem)
+  [[ -z $problem ]] || usage_error "$problem"
+  # The Total spending limit (#1710), in the form the server reads.
+  problem=$(total_spending_limit_problem)
   [[ -z $problem ]] || usage_error "$problem"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"

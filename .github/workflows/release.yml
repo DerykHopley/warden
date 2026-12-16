@@ -139,4 +139,7 @@ jobs:
           # Who reads Feedback (#1712): optional; unset, nobody reads it on the release, even when a list was set on the
           # service by hand, as each release sets the revision's values afresh.
           WARDEN_OPERATORS: ${{ vars.WARDEN_OPERATORS }}
+          # Each person's Total spending limit, in dollars (#1710): optional; unset, the server's default, $0.50. The
+          # revision and the Scan Job get it, as each release sets their values afresh.
+          WARDEN_TOTAL_SPENDING_LIMIT_USD: ${{ vars.WARDEN_TOTAL_SPENDING_LIMIT_USD }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" release

@@ -6,7 +6,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { fingerprint, type Finding } from "@warden/contracts";
 import { sql } from "kysely";
 import { afterEach, describe, expect, inject, it } from "vitest";
-import { judgeSettings } from "../src/config.ts";
 import { checkAdminRole, dailySteps, runDailyExpiry, type DailyStep } from "../src/daily-expiry.ts";
 import { createPool, DATABASE_ROLE_NAMES } from "../src/database.ts";
 import { applyExpiry } from "../src/findings/expiry.ts";
@@ -38,6 +37,7 @@ import {
   seedTeam,
   testApp,
   testKey,
+  judgeSettingsWithoutTotal,
 } from "./helpers.ts";
 
 const ends: (() => Promise<unknown>)[] = [];
@@ -658,7 +658,7 @@ describe("Guard's daily step (story 11)", () => {
         sessionId,
         judge: judge({
           withTeam: db.withTeam,
-          settings: judgeSettings({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
+          settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
           fetch: fake.fetch,
           logger: silent,
         }),
@@ -724,7 +724,7 @@ describe("Guard's daily step (story 11)", () => {
       sessionId: limited,
       judge: judge({
         withTeam: db.withTeam,
-        settings: judgeSettings({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
+        settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
         fetch: unreachable.fetch,
         logger: silent,
       }),

@@ -82,6 +82,8 @@ export const AgentSessionBody = z.strictObject({
   started_at: DateTime,
   ended_at: DateTime.nullable(),
   judged_at: DateTime.nullable(),
+  /** Present, true, while it is unjudged as a Judge run stopped at its person's Total spending limit (#1710). */
+  total_limit_reached: z.literal(true).optional(),
 });
 export type AgentSessionBody = z.infer<typeof AgentSessionBody>;
 
@@ -102,6 +104,8 @@ export const MeSession = z.strictObject({
   ended_at: DateTime.nullable(),
   judged_at: DateTime.nullable(),
   outcome: SessionOutcome.nullable(),
+  /** Present, true, while it is unjudged as a Judge run stopped at its person's Total spending limit (#1710). */
+  total_limit_reached: z.literal(true).optional(),
 });
 export type MeSession = z.infer<typeof MeSession>;
 

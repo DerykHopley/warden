@@ -8,8 +8,9 @@
 // Its spending safeguards (slice 7a, story 10, threat J5): a run claims its session first, so two runs started at once
 // make one call; it reads only the last events whose prompt fits JUDGE_INPUT_TOKEN_CAP, and still drops every event it
 // loaded; it makes at most JUDGE_RUN_CALL_BUDGET calls (a call that may answer next time gets one retry); and before
-// each paid call it reserves the call's assumed cost in the spending ledger, under the Team's daily limit, then settles
-// it to what the answer stated. A Team's own model costs Warden nothing: neither limited nor recorded.
+// each paid call it reserves the call's assumed cost in the spending ledger, under the Team's daily limit and the Total
+// spending limit of the person the session is charged to (#1710), then settles it to what the answer stated. A Team's
+// own model costs Warden nothing: neither limited nor recorded.
 //
 // Slice 7b (story 10, threats J1 and J7): Warden reads the events itself for text addressed to the Judge, and reports
 // it as its own Observation whatever the model answered. A run that made paid calls sends one Langfuse trace when it
@@ -22,7 +23,13 @@ import { agentEventsHash, Status, type MaskedAgentEvent, type SpotRun } from "@w
 import type { Findings } from "../../findings/index.ts";
 import { TraceNotSent, type JudgeTrace, type TracedCall, type Tracer } from "../../langfuse.ts";
 import type { Logger } from "../../log.ts";
-import { answeredCost, UNBILLED, UNPRICED_CALL_USD, type Spending } from "../../spending.ts";
+import {
+  answeredCost,
+  UNBILLED,
+  UNPRICED_CALL_USD,
+  type Limited,
+  type Spending,
+} from "../../spending.ts";
 import type { AgentSessions, HeldClaim, ReadAgentEvent, SessionOutcome } from "./agent-sessions.ts";
 import {
   ModelCallFailed,
@@ -60,7 +67,8 @@ export const JUDGE_RUN_CALL_BUDGET = 2;
 export type JudgeRunOutcome =
   | { kind: "skipped" }
   | { kind: "busy" }
-  | { kind: "limited"; spent: number }
+  /** `total` when it was the person's Total spending limit (#1710), not the Team's daily one. */
+  | { kind: "limited"; spent: number; total?: true }
   | {
       kind: "judged";
       outcome: SessionOutcome;
@@ -97,7 +105,7 @@ export const mayBeBilled = (error: unknown) => !(error instanceof ModelCallFaile
 type Charge = { settle(usage: ModelUsage | undefined): Promise<void>; unbilled(): Promise<void> };
 
 /** A run's calls' costs: a paid model's are reserved before each call, under the Team's limit; a free one's aren't. */
-type Meter = { reserve(): Promise<Charge | { limited: number }> };
+type Meter = { reserve(): Promise<Charge | Limited> };
 
 const FREE: Meter = {
   reserve: () =>
@@ -144,18 +152,29 @@ export function createJudge({
   modelFor,
   tracing,
 }: {
-  agentSessions: Pick<AgentSessions, "claim" | "release" | "readEnded" | "markJudged">;
+  agentSessions: Pick<
+    AgentSessions,
+    "claim" | "release" | "readEnded" | "markJudged" | "chargedTo"
+  >;
   findings: Pick<Findings, "report" | "listByRules">;
   spending: Spending;
   modelFor: (team: string) => Promise<JudgeModel>;
   tracing?: JudgeTracing;
 }): Judge {
-  /** The Team's meter for `model`: the spending ledger's, for a paid model. */
-  function meterFor(team: string, model: JudgeModel): Meter {
+  /**
+   * The session's meter for `model`: the spending ledger's, for a paid model, each call charged to the person the
+   * session's runs are charged to (#1710), under their Total spending limit as well as the Team's daily one.
+   */
+  async function meterFor(team: string, sessionId: string, model: JudgeModel): Promise<Meter> {
     if (!model.paid) return FREE;
+    const person = await agentSessions.chargedTo(team, sessionId);
     return {
       async reserve() {
-        const reserved = await spending.reserve(team, { path: "judge", model: model.model });
+        const reserved = await spending.reserve(team, {
+          path: "judge",
+          model: model.model,
+          person,
+        });
         if ("limited" in reserved) return reserved;
         return {
           settle: (usage) => spending.settle(team, reserved, answeredCost(usage)),
@@ -176,7 +195,7 @@ export function createJudge({
     model: JudgeModel,
     messages: ChatMessage[],
     traced: TracedCall[],
-  ): Promise<{ answer: ModelAnswer } | { limited: number }> {
+  ): Promise<{ answer: ModelAnswer } | Limited> {
     for (let call = 1; ; call++) {
       const charge = await meter.reserve();
       if ("limited" in charge) return charge;
@@ -265,7 +284,7 @@ export function createJudge({
     try {
       const model = await modelFor(team);
       called = await complete(
-        meterFor(team, model),
+        await meterFor(team, sessionId, model),
         model,
         [
           { role: "system", content: system },
@@ -280,7 +299,11 @@ export function createJudge({
     }
     if ("limited" in called) {
       await reportWardenRead();
-      return { kind: "limited", spent: called.limited };
+      return {
+        kind: "limited",
+        spent: called.limited,
+        ...(called.total === true ? { total: true as const } : {}),
+      };
     }
     const verdict = readVerdict(called.answer, {
       sessionId,
@@ -360,7 +383,12 @@ export function createJudge({
           await agentSessions.release(team, sessionId, claim).catch(() => undefined);
           throw error;
         }
-        if (ran.kind !== "judged") await agentSessions.release(team, sessionId, claim);
+        if (ran.kind === "limited" && ran.total === true) {
+          // Marked, so the session reads "Not judged: explore limit reached" (#1710).
+          await agentSessions.release(team, sessionId, claim, { totalLimited: true });
+        } else if (ran.kind !== "judged") {
+          await agentSessions.release(team, sessionId, claim);
+        }
         return ran;
       } finally {
         // After the session is marked or released, or the run threw: the trace is the last thing a run does, can't

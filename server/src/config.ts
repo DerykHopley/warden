@@ -4,6 +4,7 @@ import { createPrivateKey } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_LANGFUSE_BASE_URL, type LangfuseSettings } from "./langfuse.ts";
 import { REPO_FULL_NAME } from "./repo-name.ts";
+import { TOTAL_SPENDING_LIMIT_USD } from "./spending.ts";
 
 /** Clerk's Frontend API host, which a publishable key carries as base64 of `<host>$`. */
 function frontendApiHost(publishableKey: string): string | undefined {
@@ -41,6 +42,20 @@ const optionalKey = optional
     message: "isn't 64 hex digits",
   })
   .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex")));
+
+/**
+ * A dollar amount: digits, with a decimal point and digits or none. Unset or empty, it is `fallback`. Anything else (a
+ * sign, a dollar sign, a comma) refuses the setting.
+ */
+const dollars = (fallback: number) =>
+  optional
+    .refine((value) => value === undefined || /^\d+(\.\d+)?$/.test(value), {
+      message: "isn't a dollar amount, such as 0.50",
+    })
+    .transform((value) => (value === undefined ? fallback : Number(value)));
+
+/** WARDEN_TOTAL_SPENDING_LIMIT_USD, read alike by `loadConfig` and `judgeSettings` (#1710). */
+const totalSpendingLimit = dollars(TOTAL_SPENDING_LIMIT_USD);
 
 /** A Clerk user id, as a session token's `sub` holds it. */
 const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
@@ -112,6 +127,11 @@ const Env = z.object({
    * are. Unset or empty, nobody does: the list fails closed, and the Feedback page and its API answer 404 to everyone.
    */
   WARDEN_OPERATORS: clerkUserIds,
+  /**
+   * Each person's Total spending limit (#1710): the dollars Warden pays for their paid model calls, across every Team
+   * and never reset, before their Judge runs and Ask Warden questions stop. Unset or empty, $0.50.
+   */
+  WARDEN_TOTAL_SPENDING_LIMIT_USD: totalSpendingLimit,
   /**
    * The Team creation limit (spec #845, ADR 0011): `discord` (the default, unset or empty) lets in the Discord server's
    * members and the Team creators list; `open` lets anyone in. Any other value, in any case, stops the start.
@@ -253,6 +273,8 @@ export type Config = {
   teamCreators: string[];
   /** WARDEN_OPERATORS: the Clerk user ids who read and delete Feedback (#1712); empty, nobody does. */
   operators: string[];
+  /** WARDEN_TOTAL_SPENDING_LIMIT_USD: each person's Total spending limit, in dollars (#1710). */
+  totalSpendingLimitUsd: number;
   /** WARDEN_TEAM_CREATION_LIMIT: who besides the Team creators list may create a Team (spec #845). */
   teamCreationLimit: TeamCreationLimit;
   /** WARDEN_DISCORD_SERVER_ID: the Discord server `discord` checks; none, and `discord` is the Team creators list alone. */
@@ -346,6 +368,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     judgeLocalhost,
     teamCreators: data.WARDEN_TEAM_CREATORS,
     operators: data.WARDEN_OPERATORS,
+    totalSpendingLimitUsd: data.WARDEN_TOTAL_SPENDING_LIMIT_USD,
     teamCreationLimit: data.WARDEN_TEAM_CREATION_LIMIT,
     discordServerId: data.WARDEN_DISCORD_SERVER_ID,
     openRouterApiKey: data.OPENROUTER_API_KEY,
@@ -410,6 +433,11 @@ export type JudgeSettings = {
   model: string;
   allowLocalhost: boolean;
   langfuse: LangfuseSettings | undefined;
+  /**
+   * WARDEN_TOTAL_SPENDING_LIMIT_USD (#1710), which `judgeSettings` always reads; left out (tests' own settings), no
+   * Total spending limit stops a run, and its person is still charged.
+   */
+  totalSpendingLimitUsd?: number;
 };
 
 /**
@@ -444,5 +472,13 @@ export function judgeSettings(env: Record<string, string | undefined>): JudgeSet
     model: setting(env.WARDEN_JUDGE_MODEL) ?? DEFAULT_JUDGE_MODEL,
     allowLocalhost: readJudgeLocalhost(env),
     langfuse: readLangfuse(env),
+    totalSpendingLimitUsd: readTotalSpendingLimit(env),
   };
+}
+
+/** WARDEN_TOTAL_SPENDING_LIMIT_USD, as `loadConfig` reads it; a bad value throws ConfigError naming the variable. */
+function readTotalSpendingLimit(env: Record<string, string | undefined>): number {
+  const parsed = totalSpendingLimit.safeParse(env.WARDEN_TOTAL_SPENDING_LIMIT_USD);
+  if (!parsed.success) throw new ConfigError(["WARDEN_TOTAL_SPENDING_LIMIT_USD"]);
+  return parsed.data;
 }

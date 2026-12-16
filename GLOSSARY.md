@@ -328,6 +328,15 @@ stops the Judge. A Team at the Judge's limit gets no paid Judge call until the n
 their events kept. At Ask Warden's, its questions are refused until the next day.
 _Avoid_: quota, budget (a run's call budget is its own limit)
 
+**Total spending limit**:
+The most one person's paid model calls may cost Warden, across every Team they're in and never reset: $0.50 unless
+the deploy setting `WARDEN_TOTAL_SPENDING_LIMIT_USD` says otherwise. Everyone started at zero. A Judge run is charged
+to the session's developer, or, when no one's link holds its pseudonym, to the Admin who issued the Team's hook token;
+an Ask Warden question to the person asking. A Team's own model adds nothing. At the limit, the person's sessions stay
+unjudged ("Not judged: explore limit reached"), and Ask Warden thanks them for trying Warden, with a link to Feedback.
+The Daily spending limits still hold beside it.
+_Avoid_: explore limit (only in the words a person reads), credit, allowance
+
 **Team's own model**:
 An OpenAI-compatible model a Team's Admin names, by its URL and model name, for the Judge to call in place of
 OpenRouter's. It's called with no key and no OpenRouter routing, through a pinned connection.

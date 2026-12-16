@@ -745,6 +745,42 @@ for mode in preview release; do
   done
 done
 
+# --- The Total spending limit (#1710): optional, one plain value for the service and the mode's Scan Job ---
+# Set, the revision (Ask Warden) and the mode's Scan Job (a Judge run) get WARDEN_TOTAL_SPENDING_LIMIT_USD as given;
+# unset or empty, neither gets it, and the server's default, $0.50, holds. The migration and daily Jobs never get it.
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview scan_job=warden-scan-preview
+  else
+    args=("$release_image" release) service=warden scan_job=warden-scan
+  fi
+
+  run_deploy 200 ok WARDEN_TOTAL_SPENDING_LIMIT_USD=0.01 -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with a Total spending limit against the stubs failed (exit $code): $out"
+  pass "$mode with a Total spending limit: exits 0"
+  assert_equal "$mode with a Total spending limit: the revision's plain values hold it" \
+    "WARDEN_TOTAL_SPENDING_LIMIT_USD=0.01" \
+    "$(gcloud_dict "$(spaced_flag set-env-vars "$(call_of "gcloud run deploy $service ")")" |
+      grep '^WARDEN_TOTAL_SPENDING_LIMIT_USD=')"
+  assert_equal "$mode with a Total spending limit: $scan_job's plain values hold it" \
+    "WARDEN_TOTAL_SPENDING_LIMIT_USD=0.01" \
+    "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run jobs update $scan_job ")")" |
+      grep '^WARDEN_TOTAL_SPENDING_LIMIT_USD=')"
+  assert_no_match "$mode with a Total spending limit: no other job (migration or daily) gets it" \
+    'TOTAL_SPENDING' "$(grep -F 'gcloud run jobs ' <<<"$calls" | grep -vF "gcloud run jobs update $scan_job ")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_TOTAL_SPENDING_LIMIT_USD= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with the Total spending limit $setting failed (exit $code): $out"
+    pass "$mode with the Total spending limit $setting: exits 0"
+    assert_no_match "$mode with the Total spending limit $setting: no call names it" 'TOTAL_SPENDING' "$calls"
+  done
+done
+
 # --- The Team creation limit and its Discord server (#900): optional, two plain values for the service alone ---
 # Set, the revision gets each as given; unset or empty, it gets none, and the server's default holds (discord with no
 # Discord server: the Team creators list alone). No job (migration, Scan or daily) ever gets either.
@@ -1073,6 +1109,16 @@ for value in user_a, owner@example.com org_2abc "user_a user_b" $'user_a\n'; do
 done
 bad_input "a preview with the Operators 'user_a,'" "$operators_form" WARDEN_OPERATORS=user_a, \
   -- "$image" preview demo
+
+# The Total spending limit (#1710), in the form loadConfig reads: a value the server refuses would stop the revision at
+# its start, after the database was migrated, so the run stops first, naming the variable and its form.
+spending_form="WARDEN_TOTAL_SPENDING_LIMIT_USD must be a dollar amount"
+for value in '$0.50' -1 0,50 . .5 5. half "0.5 " $'0.5\n'; do
+  bad_input "a release with the Total spending limit ${value@Q}" "$spending_form" \
+    WARDEN_TOTAL_SPENDING_LIMIT_USD="$value" -- "$release_image" release
+done
+bad_input "a preview with the Total spending limit '\$0.50'" "$spending_form" \
+  WARDEN_TOTAL_SPENDING_LIMIT_USD='$0.50' -- "$image" preview demo
 
 # The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
 # <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run

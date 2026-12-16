@@ -9,7 +9,7 @@ import { FindingsBody, JudgeModelBody } from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
-import { judgeSettings, type JudgeSettings } from "../src/config.ts";
+import type { JudgeSettings } from "../src/config.ts";
 import { createLogger } from "../src/log.ts";
 import {
   createAgentSessions,
@@ -29,7 +29,15 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { closeFakeModelServers, fakeModelServer, json, resolvesTo } from "./fake-model-server.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, logEntries, newTeam, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  judgeSettingsWithoutTotal,
+  logEntries,
+  newTeam,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const LEAD = "user_lead";
 const MEMBER = "user_member";
@@ -363,7 +371,7 @@ describe("a Judge run on the Team's own model", () => {
     );
     const sessionId = await postEndedSession(app, team);
 
-    const settings = judgeSettings({ WARDEN_JUDGE_LOCALHOST: "1" });
+    const settings = judgeSettingsWithoutTotal({ WARDEN_JUDGE_LOCALHOST: "1" });
     expect(settings.apiKey).toBeUndefined();
     const { code, openRouter, output } = await runJob(team, sessionId, {
       settings,
@@ -400,7 +408,7 @@ describe("a Judge run on the Team's own model", () => {
     const sessionId = await postEndedSession(app, team);
 
     const { code, openRouter } = await runJob(team, sessionId, {
-      settings: judgeSettings({
+      settings: judgeSettingsWithoutTotal({
         OPENROUTER_API_KEY: KEY,
         WARDEN_JUDGE_MODEL: OPENROUTER_MODEL,
         WARDEN_JUDGE_LOCALHOST: "1",
@@ -426,7 +434,7 @@ describe("a Judge run on the Team's own model", () => {
     const rebound = resolvesTo("169.254.169.254");
 
     const { code, openRouter, output } = await runJob(team, sessionId, {
-      settings: judgeSettings({}),
+      settings: judgeSettingsWithoutTotal({}),
       resolve: rebound,
     });
 
@@ -454,7 +462,7 @@ describe("a Judge run on the Team's own model", () => {
     const sessionId = await postEndedSession(app, team);
 
     const { code, openRouter, output } = await runJob(team, sessionId, {
-      settings: judgeSettings({ OPENROUTER_API_KEY: KEY }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY }),
       resolve: LOOPBACK,
     });
 

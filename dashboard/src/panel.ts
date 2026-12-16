@@ -163,6 +163,15 @@ export function panelShownWidth(
   return Math.min(state.width, panelWidthCap(state.mode, windowWidth, pageWidth));
 }
 
+/**
+ * Whether a panel in `mode` hides the window's dock (Feedback and the closed button) at `windowWidth`: full screen, or
+ * floating over the page under 1100px, as the stylesheet's `.ask-warden-dock` rules say.
+ */
+export function hidesDock(mode: PanelMode, windowWidth: number): boolean {
+  const shownAs = panelShownAs(mode, windowWidth);
+  return shownAs === "full-screen" || (shownAs === "floating" && windowWidth < PIN_FROM);
+}
+
 /** Whether a panel shown as `shownAs` covers the page (floating, or full screen): the panel `uncover` closes. */
 export function coversPage(shownAs: PanelShownAs): boolean {
   return shownAs === "floating" || shownAs === "full-screen";

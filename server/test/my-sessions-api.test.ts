@@ -207,6 +207,26 @@ describe("GET /api/me/sessions: a linked person's own sessions", () => {
     expect(body.sessions[1]!.outcome).toBeNull();
   });
 
+  // #1710: a Judge run stopped at its person's Total spending limit leaves the session unjudged, and marks it so.
+  it("marks a session left unjudged at the Total spending limit, and no other", async () => {
+    const { team: id, token } = await team();
+    const app = sessionsApp();
+    const alice = laptop("alice");
+    await link(app, ALICE, id, alice);
+    const limited = await postSession(app, token, alice);
+    const waiting = await postSession(app, token, alice);
+    const sessions = createAgentSessions({ withTeam });
+    const claim = await sessions.claim(id, limited);
+    if (claim.kind !== "claimed") throw new Error("expected a claim");
+    await sessions.release(id, limited, claim, { totalLimited: true });
+
+    const body = await mine(app, ALICE, id);
+
+    const byId = new Map(body.sessions.map((s) => [s.session_id, s]));
+    expect(byId.get(limited)).toMatchObject({ judged_at: null, total_limit_reached: true });
+    expect(byId.get(waiting)).not.toHaveProperty("total_limit_reached");
+  });
+
   it("holds no session of another pseudonym, of no developer, or of another Team, even one linked to the same user name", async () => {
     const a = await team();
     const b = await team(["user_carol"]);

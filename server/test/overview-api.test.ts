@@ -22,7 +22,6 @@ import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv, AuditReads } from "../src/app.ts";
-import { judgeSettings } from "../src/config.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
 import {
@@ -47,6 +46,7 @@ import {
   testApp,
   testKey,
   vouchWiring,
+  judgeSettingsWithoutTotal,
 } from "./helpers.ts";
 
 const LEAD = "user_lead";
@@ -578,7 +578,7 @@ async function judgedSession(team: string, outcome: "clean" | "needs_human_revie
     sessionId,
     judge: judge({
       withTeam,
-      settings: judgeSettings({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: `sk-or-v1-${randomUUID()}` }),
       fetch: model.fetch,
       logger: silentLog,
     }),

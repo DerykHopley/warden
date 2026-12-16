@@ -31,7 +31,7 @@ import {
   type RefObject,
 } from "react";
 import { NOT_ANSWERING, sentence, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
-import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
+import { NOT_ENDED, notJudged, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
 import { useBoundedWait } from "./bounded-wait.ts";
 import { sayRefused } from "./change-refused.ts";
@@ -1222,7 +1222,7 @@ function MySession(props: {
         <dt>Ended</dt>
         <dd>{timeOrNone(session.ended_at, NOT_ENDED)}</dd>
         <dt>Judged</dt>
-        <dd>{timeOrNone(session.judged_at, NOT_JUDGED)}</dd>
+        <dd>{timeOrNone(session.judged_at, notJudged(session))}</dd>
         <dt>Outcome</dt>
         <dd>{session.outcome === null ? NOT_JUDGED_YET : OUTCOME_WORDS[session.outcome]}</dd>
       </dl>

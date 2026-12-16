@@ -58,6 +58,12 @@ export const NO_SESSION_RECORD = "Warden holds no record of this session.";
 export const NOT_NAMED = "Not named";
 export const NOT_ENDED = "Not ended";
 export const NOT_JUDGED = "Not judged";
+/** A session left unjudged as its developer reached their Total spending limit (#1710). */
+export const NOT_JUDGED_TOTAL_LIMIT = "Not judged: explore limit reached";
+
+/** The words for a session with no judged time: whether its developer's Total spending limit stopped its Judge run. */
+export const notJudged = (session: { total_limit_reached?: true }) =>
+  session.total_limit_reached === true ? NOT_JUDGED_TOTAL_LIMIT : NOT_JUDGED;
 
 /**
  * A session's time as a `<time>` in day and time words, or `none` (`NOT_ENDED`, `NOT_JUDGED`) when it has none: the

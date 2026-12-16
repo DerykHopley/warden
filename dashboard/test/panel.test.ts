@@ -6,6 +6,7 @@ import {
   askWardenLabel,
   clampWidth,
   findingsViewWords,
+  hidesDock,
   panelReducer,
   panelShownAs,
   panelShownWidth,
@@ -70,6 +71,22 @@ describe("panelShownAs", () => {
     expect(panelShownAs("pinned", 1100)).toBe("pinned");
     expect(panelShownAs("floating", 1400)).toBe("floating");
     expect(panelShownAs("closed", 1700)).toBe("closed");
+  });
+});
+
+describe("hidesDock (the stylesheet's .ask-warden-dock rules)", () => {
+  it("is true for a panel full screen, or floating over the page under 1100px", () => {
+    expect(hidesDock("floating", 390)).toBe(true);
+    expect(hidesDock("pinned", 639)).toBe(true);
+    expect(hidesDock("floating", 1099)).toBe(true);
+    expect(hidesDock("pinned", 1024)).toBe(true);
+  });
+
+  it("is false for a closed panel, and for one beside the dock from 1100px", () => {
+    expect(hidesDock("closed", 390)).toBe(false);
+    expect(hidesDock("closed", 1024)).toBe(false);
+    expect(hidesDock("floating", 1100)).toBe(false);
+    expect(hidesDock("pinned", 1600)).toBe(false);
   });
 });
 

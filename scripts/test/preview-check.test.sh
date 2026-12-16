@@ -211,6 +211,19 @@ for value in "" "user_2abc, user_e2e_edith"; do
 configured=true" "$outputs"
 done
 
+# --- The Total spending limit (#1710): optional, a dollar amount, as the deploy checks it ---
+# The preview workflow passes its own variable, WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD, under this name.
+spending_rule="WARDEN_TOTAL_SPENDING_LIMIT_USD must be a dollar amount"
+for value in '$0.50' -1 0,50 half " 0.5"; do
+  bad_release "the Total spending limit ${value@Q}" "$spending_rule" WARDEN_TOTAL_SPENDING_LIMIT_USD="$value"
+done
+for value in "" 0 0.01 2 12.50; do
+  run_check preview/demo WARDEN_TOTAL_SPENDING_LIMIT_USD="$value"
+  assert_equal "the Total spending limit '$value': exit 0" 0 "$code"
+  assert_equal "the Total spending limit '$value': deploys demo" "name=demo
+configured=true" "$outputs"
+done
+
 # --- The Team creation limit and its Discord server (#900): optional, in the form the deploy checks ---
 # A value the deploy refuses would otherwise fail only after the build, so the check refuses it first.
 limit_rule="WARDEN_TEAM_CREATION_LIMIT must be discord or open"
