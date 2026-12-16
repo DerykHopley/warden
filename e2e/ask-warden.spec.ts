@@ -7,10 +7,13 @@
 // and its story 6 (#1188): a person's latest conversation back after a reload, theirs alone, and New chat and Clear chat
 // in the panel's header at each width, with ✕ kept at its top right (#1205); and an answer's Markdown shown as its
 // subset, live and stored, fitting the message at each width (#1213); and story 9 of spec #1448: New chat, Clear chat
-// and Pin as icon buttons, named by their label and title, on one line with the title.
+// and Pin as icon buttons, named by their label and title, on one line with the title; and #1710: a question at the
+// asker's Total spending limit gets the thank-you line, whose Feedback link opens the Feedback form.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
+import { createPool } from "../server/src/database.ts";
+import { createLogger } from "../server/src/log.ts";
 import { ask } from "./ask-warden-chat.ts";
 import {
   ANSWER,
@@ -26,6 +29,8 @@ import {
   asAdmin,
   BLUEBIRD,
   DAHLIA,
+  DOROTHY,
+  e2eDatabase,
   expect,
   GRACE,
   LINUS,
@@ -36,6 +41,7 @@ import {
   signInOn,
   SIGNS_IN_ITSELF,
   test,
+  type Person,
 } from "./session.ts";
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Warden" });
@@ -823,3 +829,56 @@ test.describe("motion", () => {
     expect(await animation(page, ".detail-card")).toBe("none");
   });
 });
+
+/**
+ * Records that `person` has spent `usd` in total, as the server's own checks would (`person_spending`, outside Team
+ * row-level security, #1710), as warden_app in the run's database.
+ */
+async function spentInTotal(person: Person, usd: string) {
+  const { host, port, database } = e2eDatabase();
+  const pool = createPool(
+    createLogger(() => {}),
+    { host, port, user: "warden_app", database, max: 1 },
+  );
+  try {
+    await pool.query(
+      `insert into person_spending (user_id, spent_usd) values ($1, $2)
+       on conflict (user_id) do update set spent_usd = excluded.spent_usd`,
+      [person.userId, usd],
+    );
+  } finally {
+    await pool.end();
+  }
+}
+
+test(
+  "#1710: at her Total spending limit, Dahlia's Admin's question gets the thank-you line, and its Feedback link opens the Feedback form",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    // Dorothy: no other browser test makes a paid call for her, so her limit, reached here, stops none of theirs.
+    await spentInTotal(DOROTHY, "0.50");
+    await signIn(DOROTHY, DAHLIA);
+    const { origin, headers } = await asAdmin(DAHLIA);
+    const findings = (await (await fetch(`${origin}/api/findings`, { headers })).json()) as {
+      findings: { id: string }[];
+    };
+    const target = findings.findings[0]!;
+    expect(target).toBeDefined();
+    const before = openRouterRequests().length;
+
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto(`/findings?finding=${target.id}`);
+    await conversationRead(page);
+    const answer = await ask(page, `What is this? (${test.info().project.name})`);
+
+    await expect(answer).toContainText(
+      "Thank you for trying Warden. If you found this useful let us know.",
+    );
+    expect(openRouterRequests().length, "no paid call at the limit").toBe(before);
+    await answer.getByRole("button", { name: "Feedback", exact: true }).click();
+    // At 1024px the floating panel covers the dock, so it closes for the form.
+    await expect(panel(page)).toBeHidden();
+    const form = page.getByRole("form", { name: "Send Feedback" });
+    await expect(form.getByRole("textbox", { name: "Your Feedback" })).toBeFocused();
+  },
+);

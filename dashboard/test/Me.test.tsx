@@ -2863,6 +2863,17 @@ describe("Your sessions", () => {
       { ended_at: null, judged_at: null },
       { Started: dayAndTimeWords(STARTED), Ended: "Not ended", Judged: "Not judged" },
     ],
+    // Left unjudged at its developer's Total spending limit (#1710).
+    [
+      null,
+      "Not judged yet",
+      { judged_at: null, total_limit_reached: true },
+      {
+        Started: dayAndTimeWords(STARTED),
+        Ended: dayAndTimeWords(ENDED),
+        Judged: "Not judged: explore limit reached",
+      },
+    ],
   ])(
     "lists a session judged %s as %s, with its started, ended and judged times",
     async (outcome, words, fields, times) => {

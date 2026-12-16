@@ -379,6 +379,21 @@ export interface Database {
     cost_usd: ColumnType<string, number, never>;
     cost_basis: CostBasis;
     corrects: ColumnType<string | null, string | null | undefined, never>;
+    /**
+     * The person the call is charged to (0043_total_spending_limit, #1710): a Clerk user id, or null for a row
+     * charged to nobody (one the last release wrote, or a call no person could be found for).
+     */
+    person_id: ColumnType<string | null, string | null | undefined, never>;
+  };
+
+  /**
+   * A person's Total spending (0043_total_spending_limit, #1710): the sum of every ledger row charged to them, across
+   * every Team. Under no row-level security; read and written only by the shared spending store (spending.ts), in the
+   * transaction that writes each row. The sum is `numeric`, read back as a string.
+   */
+  person_spending: {
+    user_id: string;
+    spent_usd: ColumnType<string, number | undefined, string>;
   };
 
   /**

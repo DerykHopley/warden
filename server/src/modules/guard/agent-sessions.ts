@@ -31,6 +31,10 @@ export type AgentSessionTables = {
     refused_events: Generated<number>;
     /** Until when a Judge run holds the session (0022_agent_session_claims); null when none does. */
     judging_until: Generated<Date | null>;
+    /** The person a Device's events name (0043_total_spending_limit, #1710); null for the HTTP hook's. */
+    person: Generated<string | null>;
+    /** When a Judge run last stopped at the person's Total spending limit (0043, #1710); null when none did. */
+    total_limit_at: Generated<Date | null>;
   };
   /** One row per stored event, holding only what the Team's Privacy tier kept. */
   agent_events: {
@@ -55,6 +59,11 @@ export type StoredEvent = {
   fields: Record<string, JsonValue>;
   /** The developer's pseudonym, or null when the event named none. */
   developer: string | null;
+  /**
+   * The person the event's credential names (a Guard Local Device's, #1710), whom the session's Judge runs are charged
+   * to; none for the HTTP hook's, whose token is the Team's.
+   */
+  person?: string | null;
   /** Whether the event ends the session (SessionEnd). */
   ended: boolean;
   /** Events refused for the Team's rate limit since the session's last stored one, added to its count. */
@@ -70,6 +79,8 @@ export type SessionRecord = {
   startedAt: Date;
   endedAt: Date | null;
   judgedAt: Date | null;
+  /** Present, true, while it is unjudged as a run stopped at its person's Total spending limit (#1710). */
+  totalLimitReached?: true;
 };
 
 /** One of a developer's sessions (People spec #561, story 8), as the Me page lists it: its id, times and outcome. */
@@ -80,6 +91,8 @@ export type DeveloperSession = {
   judgedAt: Date | null;
   /** Null until the Judge has judged it. */
   outcome: SessionOutcome | null;
+  /** Present, true, while it is unjudged as a run stopped at its person's Total spending limit (#1710). */
+  totalLimitReached?: true;
 };
 
 /** One stored event as the Judge reads it. */
@@ -150,7 +163,18 @@ export interface AgentSessions {
    * Clears the session's claim, for a run that ends without marking it judged: only while it is still `claim`, so a
    * run that outlived its claim leaves the next run's.
    */
-  release(team: string, sessionId: string, claim: HeldClaim): Promise<void>;
+  release(
+    team: string,
+    sessionId: string,
+    claim: HeldClaim,
+    why?: { totalLimited?: boolean },
+  ): Promise<void>;
+  /**
+   * The person a Judge run of the session is charged to (#1710): its Device's person; else the person who claimed its
+   * pseudonym in the Team; else the Admin who issued the Team's newest hook token. Null when the Team holds no such
+   * session, or none of these is known.
+   */
+  chargedTo(team: string, sessionId: string): Promise<string | null>;
   /**
    * In one transaction, marks the session judged now, clears its claim while it is still `claim` (as `release` does),
    * and drops exactly the events `rowSeqs` names: the ones the Judge read. An event stored after the read stays, for
@@ -176,6 +200,13 @@ export interface AgentSessions {
   listMissed(team: string, limit: number): Promise<string[]>;
 }
 
+/** `totalLimitReached`, present only while the session is unjudged as a run stopped at the Total spending limit. */
+const totalLimitReached = (row: {
+  judged_at: Date | null;
+  total_limit_at: Date | null;
+}): { totalLimitReached?: true } =>
+  row.judged_at === null && row.total_limit_at !== null ? { totalLimitReached: true } : {};
+
 export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): AgentSessions {
   return {
     store(team, event) {
@@ -193,10 +224,12 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
             judged_at: null,
             outcome: null,
             refused_events: event.refusedEvents,
+            person: event.person ?? null,
           })
           .onConflict((conflict) =>
             conflict.columns(["team_id", "session_id"]).doUpdateSet({
               developer: sql`coalesce(agent_sessions.developer, excluded.developer)`,
+              person: sql`coalesce(agent_sessions.person, excluded.person)`,
               last_event_at: sql`now()`,
               ended_at: sql`coalesce(excluded.ended_at, agent_sessions.ended_at)`,
               refused_events: sql`agent_sessions.refused_events + excluded.refused_events`,
@@ -222,7 +255,7 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
         const row = await tx
           .$extendTables<AgentSessionTables>()
           .selectFrom("agent_sessions")
-          .select(["developer", "started_at", "ended_at", "judged_at"])
+          .select(["developer", "started_at", "ended_at", "judged_at", "total_limit_at"])
           .where("session_id", "=", sessionId)
           .executeTakeFirst();
         return (
@@ -231,6 +264,7 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
             startedAt: row.started_at,
             endedAt: row.ended_at,
             judgedAt: row.judged_at,
+            ...totalLimitReached(row),
           }
         );
       });
@@ -241,7 +275,14 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
         const rows = await tx
           .$extendTables<AgentSessionTables>()
           .selectFrom("agent_sessions")
-          .select(["session_id", "started_at", "ended_at", "judged_at", "outcome"])
+          .select([
+            "session_id",
+            "started_at",
+            "ended_at",
+            "judged_at",
+            "outcome",
+            "total_limit_at",
+          ])
           .where("developer", "=", developer)
           // The id breaks a tie in start times, so the newest `limit` are always the same ones.
           .orderBy("started_at", "desc")
@@ -254,6 +295,7 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
           endedAt: row.ended_at,
           judgedAt: row.judged_at,
           outcome: row.outcome as SessionOutcome | null,
+          ...totalLimitReached(row),
         }));
       });
     },
@@ -311,16 +353,40 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
       });
     },
 
-    async release(team, sessionId, { until }) {
+    async release(team, sessionId, { until }, why = {}) {
       await withTeam(team, (tx) =>
         tx
           .$extendTables<AgentSessionTables>()
           .updateTable("agent_sessions")
-          .set({ judging_until: null })
+          .set(
+            why.totalLimited === true
+              ? { judging_until: null, total_limit_at: sql<Date>`now()` }
+              : { judging_until: null },
+          )
           .where("session_id", "=", sessionId)
           .where("judging_until", "=", sql<Date>`${until}::timestamptz`)
           .execute(),
       );
+    },
+
+    chargedTo(team, sessionId) {
+      return withTeam(team, async (tx) => {
+        // hook_tokens is hook-settings.ts's table, and the newest id is the Team's token in force; row-level security
+        // keeps both subqueries to the Team.
+        const row = await tx
+          .$extendTables<AgentSessionTables>()
+          .selectFrom("agent_sessions as s")
+          .select(
+            sql<string | null>`coalesce(
+              s.person,
+              (select l.user_id from pseudonym_links l where l.pseudonym = s.developer limit 1),
+              (select t.issued_by from hook_tokens t order by t.id desc limit 1)
+            )`.as("person"),
+          )
+          .where("s.session_id", "=", sessionId)
+          .executeTakeFirst();
+        return row?.person ?? null;
+      });
     },
 
     markJudged(team, sessionId, { until }, { outcome, rowSeqs }) {

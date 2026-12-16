@@ -350,6 +350,30 @@ describe("POST /api/v1/device/events: stored under the Device's person's link", 
     expect(sessions.map((row) => row.developer)).toEqual([pseudonymIn(t, "alice")]);
     expect(events).toHaveLength(2);
   });
+
+  // Whom the session's Judge runs are charged to (#1710), with or without a link; the HTTP hook's token names nobody.
+  it("keeps the Device's person on the session, linked or not, and none for an HTTP hook event", async () => {
+    const t = await team();
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t, null);
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const [onDevice, onHook] = [newSession(), newSession()];
+
+    expect((await sendOnDevice(app, device_token, event(onDevice, "PostToolUse"))).status).toBe(
+      204,
+    );
+    expect((await sendOnHook(app, hookToken, event(onHook, "PostToolUse"), "carol")).status).toBe(
+      204,
+    );
+
+    const persons = new Map((await tables(t)).sessions.map((row) => [row.session_id, row.person]));
+    expect(persons).toEqual(
+      new Map([
+        [onDevice, ALICE],
+        [onHook, null],
+      ]),
+    );
+  });
 });
 
 describe("POST /api/v1/device/events: refusals", () => {

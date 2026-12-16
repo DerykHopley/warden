@@ -58,6 +58,7 @@ import { useWardenCall } from "./warden-call.tsx";
  * One message in the chat. Warden's has the text so far, the line it ended with (null while it's open, or when the text
  * stands as it is), whether it's still open (waiting or streaming), and whether its text is the model's answer, shown
  * as its Markdown subset (`ChatAnswer`), or Warden's own fixed words (the no-Finding reply, a refusal's), shown as text.
+ * `feedback`: it ended at the asker's Total spending limit (#1710), so a Feedback button follows it.
  */
 type ChatMessage =
   | { id: number; from: "person"; text: string }
@@ -68,6 +69,7 @@ type ChatMessage =
       ending: string | null;
       busy: boolean;
       answer: boolean;
+      feedback?: true;
     };
 
 /**
@@ -439,10 +441,21 @@ export function useAskWardenChat({
             onSessionEnded();
             return;
           case "refused":
-            update((m) => ({ ...m, text: result.words, busy: false, answer: false }));
+            update((m) => ({
+              ...m,
+              text: result.words,
+              busy: false,
+              answer: false,
+              ...(result.feedback && { feedback: true }),
+            }));
             return;
           case "answered":
-            update((m) => ({ ...m, ending: result.ending, busy: false }));
+            update((m) => ({
+              ...m,
+              ending: result.ending,
+              busy: false,
+              ...(result.feedback && { feedback: true }),
+            }));
         }
       });
   };
@@ -522,6 +535,8 @@ export function AskWardenPanel(props: {
    * (#1712); nothing shows until it's mounted.
    */
   dock: HTMLElement | null;
+  /** Opens the dock's Feedback form: the Feedback button after an answer at the Total spending limit (#1710). */
+  onOpenFeedback: () => void;
 }) {
   const { panel, context, getToken, team, onSessionEnded, chat } = props;
   const { messages, answering } = chat;
@@ -829,6 +844,15 @@ export function AskWardenPanel(props: {
                       message.text !== "" && <p>{message.text}</p>
                     )}
                     {message.ending !== null && <p>{message.ending}</p>}
+                    {message.feedback && (
+                      <button
+                        type="button"
+                        className="text-button chat-feedback"
+                        onClick={props.onOpenFeedback}
+                      >
+                        Feedback
+                      </button>
+                    )}
                   </>
                 )}
               </li>

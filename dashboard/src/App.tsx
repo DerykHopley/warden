@@ -17,7 +17,7 @@ import {
 } from "react";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
-import { FEEDBACK_PATH, FeedbackButton, FeedbackPage } from "./Feedback.tsx";
+import { FEEDBACK_PATH, FeedbackButton, type FeedbackOpener, FeedbackPage } from "./Feedback.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import type { HeaderStart } from "./first-day.ts";
 import { firstDayHeaderShows } from "./first-day-path.ts";
@@ -31,7 +31,7 @@ import { PageIcon, type PageIconName, ShieldMark } from "./marks.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
-import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
+import { hidesDock, nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
@@ -402,6 +402,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const { openFloating, uncover } = panelState;
   // Where the closed panel's button goes in the shell's dock, beside Feedback, once the dock is in the page.
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
+  // Ask Warden's Feedback button, after an answer at the Total spending limit (#1710), opens the dock's Feedback form,
+  // closing the panel first where it hides the dock (full screen, or floating under 1100px).
+  const feedbackRef = useRef<FeedbackOpener>(null);
+  const openFeedback = () => {
+    if (hidesDock(panelState.state.mode, window.innerWidth)) panelState.show("closed");
+    feedbackRef.current?.open();
+  };
 
   // While anyone's first day shows (#945, #1379), the header shows the pages their first-day path has reached (spec
   // #1275, story 5), from what the Team has started (`firstDayHeaderShows`): an Admin's by `adminHeaderShows` (Findings
@@ -577,7 +584,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           (#1712), then the closed Ask Warden button where the panel shows, which the panel puts in the slot. Before
           the panel, so Tab reaches the page's controls, Feedback, then the panel's. */}
       <div className="ask-warden-dock">
-        <FeedbackButton getToken={getToken} onSessionEnded={onSessionEnded} />
+        <FeedbackButton ref={feedbackRef} getToken={getToken} onSessionEnded={onSessionEnded} />
         <div className="ask-warden-slot" ref={setDockSlot} />
       </div>
       {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
@@ -594,6 +601,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           onSessionEnded={onSessionEnded}
           chat={chat}
           dock={dockSlot}
+          onOpenFeedback={openFeedback}
         />
       )}
     </div>

@@ -168,6 +168,14 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
    gh variable set WARDEN_OPERATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
    ```
 
+   `WARDEN_TOTAL_SPENDING_LIMIT_USD`, each person's Total spending limit in dollars (#1710), is optional too: unset or
+   empty, it's $0.50. Releases and rollbacks hand it to the revision and the Scan Job. Previews read their own,
+   `WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD`, so a preview can run with a lower one.
+
+   ```sh
+   gh variable set WARDEN_TOTAL_SPENDING_LIMIT_USD --body 0.50 --repo <owner>/<repo>
+   ```
+
 **Why the database keeps a public IP.** A private IP needs a VPC network, private services access and Direct VPC
 egress, and Warden has none of them. Instead the instance has no authorized networks, so no address can reach it
 directly, and connector enforcement is on, so only the Cloud SQL Auth Proxy and Google's Cloud SQL connectors can

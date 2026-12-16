@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatConversation, ChatEvent, ChatQuestion } from "../src/index.ts";
+import { ChatConversation, ChatEvent, ChatLimitedBody, ChatQuestion } from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
 
 const asked = { finding_id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e", question: "How do I fix it?" };
@@ -23,6 +23,20 @@ describe("ChatEvent", () => {
       truncated: true,
     });
     expectRefused(ChatEvent, { type: "done", truncated: false }, "truncated");
+  });
+
+  // #1710: an answer ended at the asker's Total spending limit says so, so the panel offers the Feedback form.
+  it("takes a failed event marked person_total, and refuses one marked with another limit", () => {
+    const ended = { type: "failed", error: "Thank you for trying Warden.", limit: "person_total" };
+    expect(ChatEvent.parse(ended)).toEqual(ended);
+    expectRefused(ChatEvent, { ...ended, limit: "team_daily" }, "limit");
+  });
+});
+
+describe("ChatLimitedBody", () => {
+  it("takes the person_total limit (#1710)", () => {
+    const body = { error: "Thank you for trying Warden.", limit: "person_total" };
+    expect(ChatLimitedBody.parse(body)).toEqual(body);
   });
 });
 

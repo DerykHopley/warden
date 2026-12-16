@@ -203,10 +203,19 @@ scan=$(call_of "gcloud run jobs update warden-scan ")
 assert_equal "the Scan Job runs aaaaaaa-10-1's image by digest" "$registry@sha256:aaaa" "$(flag image "$scan")"
 assert_line "the Scan Job gets the rollback's GitHub app client id" "GITHUB_APP_CLIENT_ID=$github_client_id" \
   "$(gcloud_dict "$(flag set-env-vars "$scan")")"
+assert_no_match "with no Total spending limit set, the Scan Job gets none (#1710)" 'TOTAL_SPENDING' "$scan"
 assert_no_match "no call names Cloud Scheduler" '^gcloud scheduler' "$calls"
 assert_line "it says where traffic went" "warden-rel-aaaaaaa-10-1" "$out"
 assert_line "its last line names the daily Job" "warden-daily-expiry" "$(tail -1 <<<"$out")"
 assert_line "its last line names the Scan Job" "warden-scan" "$(tail -1 <<<"$out")"
+
+# --- The Total spending limit (#1710): the rollback passes the release's on to the Scan Job, as a release does ---
+run_rollback 200 warden-rel-ccccccc-12-1 WARDEN_TOTAL_SPENDING_LIMIT_USD=2 --
+assert_equal "a rollback with a Total spending limit: exit 0" 0 "$code"
+assert_line "a rollback with a Total spending limit: the Scan Job gets it" "WARDEN_TOTAL_SPENDING_LIMIT_USD=2" \
+  "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run jobs update warden-scan ")")")"
+assert_no_match "a rollback with a Total spending limit: the daily Job doesn't" 'TOTAL_SPENDING' \
+  "$(call_of "gcloud run jobs update warden-daily-expiry ")"
 
 # --- A named revision (an incident): the same checks, on that one ---
 run_rollback 200 warden-rel-ccccccc-12-1 -- warden-rel-bbbbbbb-11-1

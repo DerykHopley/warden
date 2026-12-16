@@ -18,13 +18,18 @@ export type ChatQuestion = z.infer<typeof ChatQuestion>;
 /**
  * One line of an answer's stream (`application/x-ndjson`): each piece of the answer's text as the model sends it, then
  * exactly one end: `done` (with `truncated` when the answer reached its length cap, so it ends mid-way), `refused` (the
- * model refused), or `failed` with words a person reads (the call failed after the stream began).
+ * model refused), or `failed` with words a person reads (the call failed after the stream began), marked `person_total`
+ * when a later call reached the asker's Total spending limit (#1710), so the panel offers the Feedback form.
  */
 export const ChatEvent = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   z.strictObject({ type: z.literal("done"), truncated: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("refused") }),
-  z.strictObject({ type: z.literal("failed"), error: z.string() }),
+  z.strictObject({
+    type: z.literal("failed"),
+    error: z.string(),
+    limit: z.literal("person_total").optional(),
+  }),
 ]);
 export type ChatEvent = z.infer<typeof ChatEvent>;
 
@@ -40,10 +45,10 @@ export const ChatConversation = z.strictObject({
 export type ChatConversation = z.infer<typeof ChatConversation>;
 
 /**
- * Which limit refused a question: the person's questions this hour, or the Team's chat spending today (UTC), so the
- * panel words them apart.
+ * Which limit refused a question: the person's questions this hour, the Team's chat spending today (UTC), or the
+ * person's Total spending limit across every Team (#1710), so the panel words them apart.
  */
-export const ChatLimit = z.enum(["person_hourly", "team_daily"]);
+export const ChatLimit = z.enum(["person_hourly", "team_daily", "person_total"]);
 export type ChatLimit = z.infer<typeof ChatLimit>;
 
 /** A question refused at a limit (429): the words, and which limit. */

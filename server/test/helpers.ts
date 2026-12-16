@@ -615,6 +615,17 @@ export async function seedFinding(
 }
 
 /**
+ * The Judge's settings from `env`, as `judgeSettings` reads them, with no Total spending limit (#1710). The suite runs
+ * in one database, and its shared people (ADMIN above all: every untied session is charged to the Admin who issued
+ * the hook token) are charged for Judge runs across many files, so they'd reach $0.50 part way through it. The limit
+ * itself is judge-total-spending.test.ts's.
+ */
+export const judgeSettingsWithoutTotal = (env: Record<string, string | undefined>) => ({
+  ...judgeSettings(env),
+  totalSpendingLimitUsd: undefined,
+});
+
+/**
  * Judges `team`'s ended session `sessionId` as the Judge Job does, on `withTeam`, with OpenRouter faked to break
  * AGENT_SENDS_SECRETS on its first event: one Open Finding on the session.
  */
@@ -627,7 +638,7 @@ export async function judgeSession(withTeam: WithTeam, team: string, sessionId: 
     sessionId,
     judge: judge({
       withTeam,
-      settings: judgeSettings({
+      settings: judgeSettingsWithoutTotal({
         OPENROUTER_API_KEY: "sk-or-v1-test",
         WARDEN_JUDGE_MODEL: "m/judge",
       }),

@@ -6,7 +6,7 @@ import { agentEventsHash } from "@warden/contracts";
 import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
-import { DEFAULT_JUDGE_MODEL, judgeSettings, type JudgeSettings } from "../src/config.ts";
+import { DEFAULT_JUDGE_MODEL, type JudgeSettings } from "../src/config.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
 import type { Fetch } from "../src/http-call.ts";
 import { createTracer } from "../src/langfuse.ts";
@@ -53,7 +53,7 @@ import {
   type FakeCall,
 } from "./fake-openrouter.ts";
 import { fakeLangfuse, traceOf, type FakeTraceCall } from "./fake-langfuse.ts";
-import { ADMIN, logEntries, newTeam } from "./helpers.ts";
+import { ADMIN, judgeSettingsWithoutTotal, logEntries, newTeam } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -76,7 +76,7 @@ afterEach(closeFakeModelServers);
 const KEY = `sk-or-v1-${randomUUID()}`;
 
 /** The settings the Job reads with the key set. */
-const settings = judgeSettings({ OPENROUTER_API_KEY: KEY });
+const settings = judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY });
 
 /** Stores one event for the session, as the hook endpoint does. */
 const store = (
@@ -472,7 +472,7 @@ describe("a Judge run that fails", () => {
       const fake = fakeOpenRouter(() => verdict([]));
 
       const { code, entries } = await runJob(team, sessionId, fake.fetch, {
-        settings: judgeSettings({ OPENROUTER_API_KEY: "" }),
+        settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: "" }),
       });
 
       expect(code).toBe(1);
@@ -747,7 +747,7 @@ describe("a Judge run's spending (story 10)", () => {
     const openRouter = fakeOpenRouter(pricedVerdict);
 
     const { code } = await runJob(team, sessionId, openRouter.fetch, {
-      settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_LOCALHOST: "1" }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_LOCALHOST: "1" }),
       resolve: resolvesTo("127.0.0.1"),
       timeoutMs: 2_000,
     });
@@ -1065,7 +1065,7 @@ describe("one Judge run per session at a time", () => {
 });
 
 /** The settings the Job reads with the OpenRouter key and both Langfuse keys set. */
-const traced = judgeSettings({
+const traced = judgeSettingsWithoutTotal({
   OPENROUTER_API_KEY: KEY,
   LANGFUSE_PUBLIC_KEY: "pk-lf-test",
   LANGFUSE_SECRET_KEY: "sk-lf-test",
@@ -1349,7 +1349,7 @@ describe("a Judge run's trace (story 10, threat J7)", () => {
     const langfuse = fakeLangfuse();
 
     const { code } = await runJob(team, sessionId, fakeOpenRouter(() => verdict([])).fetch, {
-      settings: judgeSettings({
+      settings: judgeSettingsWithoutTotal({
         OPENROUTER_API_KEY: KEY,
         WARDEN_JUDGE_LOCALHOST: "1",
         LANGFUSE_PUBLIC_KEY: "pk-lf-test",

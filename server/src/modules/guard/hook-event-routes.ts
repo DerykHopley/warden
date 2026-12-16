@@ -119,6 +119,8 @@ type Receiving = {
   takesSafeAgentsChecks?: boolean;
   /** The pseudonym the event is stored under, or null for none. */
   developer: () => Promise<string | null>;
+  /** The person the credential names, whom the session's Judge runs are charged to (#1710): a Device's; none for a hook token. */
+  person?: string;
   /** True when the event's developer is another route's to store: answered 204, stored nothing. */
   standsAside?: () => Promise<boolean>;
 };
@@ -228,7 +230,7 @@ export function hookEventRoutes({
     team: string,
     receiving: Receiving,
   ): Promise<Response> {
-    const { heldCode, unready = false, developer, standsAside } = receiving;
+    const { heldCode, unready = false, developer, person, standsAside } = receiving;
     const retryAfter = teamEvents.attempt(team);
     if (retryAfter !== undefined) {
       // Counted on its session when, read within the size limit, it's an event that would have been stored. The tier is
@@ -278,6 +280,7 @@ export function hookEventRoutes({
         tool: typeof fields.tool_name === "string" ? fields.tool_name : null,
         fields,
         developer: storedUnder,
+        ...(person === undefined ? {} : { person }),
         ended: name === "SessionEnd",
         refusedEvents,
       });
@@ -340,6 +343,7 @@ export function hookEventRoutes({
         takesSafeAgentsChecks: true,
         // Verified or typed; none (no user name sent, or a claim pending) stores null, filled in on a later event.
         developer: async () => (await device.pseudonymLink(team, userId))?.pseudonym ?? null,
+        person: userId,
       });
     });
   };

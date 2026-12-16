@@ -18,7 +18,11 @@ the list is empty, even when a list was set on the service by hand. In another f
 comma, an email, an `org_` id), the release fails naming it, without printing the list. `WARDEN_OPERATORS` is
 optional too, in the same form: set, those people are the Operators, who read and delete Feedback at `/feedback`
 (step 5, "[Feedback](people.md#feedback)"); unset or empty, nobody is, and that page and its API answer 404 to
-everyone. In another form, the release fails naming it, without printing the list. `WARDEN_TEAM_CREATION_LIMIT`
+everyone. In another form, the release fails naming it, without printing the list. `WARDEN_TOTAL_SPENDING_LIMIT_USD`
+is optional too: each person's Total spending limit in dollars, such as `0.50` (the [glossary](../GLOSSARY.md)'s
+Total spending limit); set, the revision and the Scan Job get it (steps 5 and 7); unset or empty, the server's default, $0.50, holds.
+Anything but digits with an optional decimal point and digits (a `$`, a sign, a comma) fails the release, naming it.
+`WARDEN_TEAM_CREATION_LIMIT`
 and `WARDEN_DISCORD_SERVER_ID` are optional too ("[Creating a Team](people.md#creating-a-team)"): set, the revision gets each (step 5); unset or
 empty, only the Team creators list may create a Team. A value in another form fails the release, naming the
 variable. Each of these fails after the image is pushed, before anything is migrated or deployed.
@@ -64,7 +68,9 @@ full lane and the image build (`scripts/release-check.sh`, #785); the deploy che
    ("[Creating a Team](people.md#creating-a-team)"); without it, none, and the list is empty. No job gets it.
    With the optional repository variable `WARDEN_OPERATORS` set, it also gets `WARDEN_OPERATORS`, as given, for who
    reads and deletes Feedback ("[Feedback](people.md#feedback)"); without it, none, and nobody is an Operator. No job
-   gets it.
+   gets it. With the optional repository variable `WARDEN_TOTAL_SPENDING_LIMIT_USD` set, it also gets it, as given,
+   for each person's Total spending limit; without it, none, and the default, $0.50, holds. The Scan Job gets it too
+   (step 7).
 6. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.

@@ -203,10 +203,12 @@ The numbers, in one place, with what happens past each:
 | Ask Warden's question length | 2,000 characters, in a request body of at most 64 KiB (`CHAT_BODY_MAX_BYTES`) | 400 for a longer question, 413 for a bigger body, each saying how long a question may be; no model call |
 | Ask Warden's calls per question | Up to 4 OpenRouter calls (`CHAT_MAX_CALLS`, `anthropic/claude-haiku-5.5`): each later call holds what its four read tools gave the model (`status_history`, `fix_pr`, `pack_rules`, `scan_coverage`), each tool read once a question, and the last call answers without a tool. None is retried; each has at most 1,500 tokens of answer and about 32,000 characters of messages (`CHAT_CALL_MAX_CHARS`) | A failed call, or a failed tool read, ends the answer with "Warden's model didn't finish this answer. Try again." An answer still asking for a tool at the cap ends with what it wrote, or is refused when it wrote nothing |
 | Ask Warden's daily spending limit | $0.50 per Team per day (UTC) (`CHAT_DAILY_SPENDING_LIMIT_USD`), on its own `chat` path of the spending ledger, so questions never stop the Judge | 429 with `limit: "team_daily"`: the Team's questions are used up until tomorrow (UTC); the Judge still runs |
+| Total spending limit | $0.50 per person (`WARDEN_TOTAL_SPENDING_LIMIT_USD`), across every Team they're in and never reset, on both paths: a Judge run is charged to the session's developer (the Device's person from Guard Local, else whoever's link holds the pseudonym, else the Admin who issued the Team's newest hook token), a question to the asker (#1710) | Judge runs: no paid call, the session stays unjudged with its events, and Me and the Session section read "Not judged: explore limit reached". Questions: 429 with `limit: "person_total"`, or an answer ended `failed` with `limit: "person_total"`, each saying "Thank you for trying Warden. If you found this useful let us know.", which Ask Warden shows with a Feedback button |
 | The daily Job's sweep | At most 50 Judge runs per Team a day (`JUDGE_SWEEP_LIMIT`), oldest end first | The rest wait for the next day's sweep |
 | Agent events kept | 7 days from receipt, judged or not | Dropped; an Agent session not judged by then is never judged |
 
-A Team's own model costs Warden nothing, so its calls don't count toward the $1 and the limit never stops them.
+A Team's own model costs Warden nothing, so its calls don't count toward the $1 or the Total spending limit, and
+neither limit stops them.
 
 **A worked example, a Team of 10 developers.** An estimate, on assumptions: each developer runs 4 sessions a day of
 about 150 tool calls each, with about 20 prompts a session.
@@ -246,7 +248,9 @@ server and the Scan Job at start.
 
 **What the Judge may spend.** On OpenRouter, a Team may spend $1 a day (UTC) on Judge calls. Once it has, the Judge
 makes no more calls that day: the Team's ended sessions stay unjudged, their events kept, and the run logs "the
-Team's daily spending limit is reached". Each run makes at most two calls (one retry when the first times out, loses
+Team's daily spending limit is reached". Beside it, each person has a Total spending limit, $0.50 across every Team
+and never reset: a run charged to a person at theirs makes no call, leaves the session unjudged with its events, and
+logs "the person's Total spending limit is reached". Each run makes at most two calls (one retry when the first times out, loses
 its connection, or answers 429 or 5xx) and sends at most about 30,000 tokens; a longer session is judged on its last
 events, and its Findings say how many were read. Each call reserves its cost before it's made, so two runs at once
 can't both spend the Team's last cents; the limit can still be passed by the one call that crosses it. A Team's own

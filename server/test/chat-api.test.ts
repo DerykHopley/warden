@@ -37,6 +37,7 @@ import {
   CHAT_DAILY_SPENDING_LIMIT_USD,
   createSpending,
   TEAM_DAILY_SPENDING_LIMIT_USD,
+  TOTAL_SPENDING_LIMIT_USD,
   UNPRICED_CALL_USD,
   type Spending,
 } from "../src/spending.ts";
@@ -530,6 +531,95 @@ describe("POST /api/chat/answers's spending on the chat path", () => {
 
     expect(answer.status).toBe(200);
     expect(answer.events.at(-1)).toEqual({ type: "done" });
+  });
+});
+
+describe("POST /api/chat/answers at the asker's Total spending limit (#1710)", () => {
+  /** What the asker reads at the limit: the owner's words, from the issue. */
+  const THANK_YOU = "Thank you for trying Warden. If you found this useful let us know.";
+  /** The ledger with each person's Total spending limit, as the start-up file wires it. */
+  let limitedSpending: Spending;
+  beforeAll(() => {
+    limitedSpending = createSpending({ withTeam, totalLimitUsd: TOTAL_SPENDING_LIMIT_USD });
+  });
+
+  /** A Team of an Admin and `asker`, a person no other case charges, with the demo's Stripe key Finding. */
+  async function askerTeam(asker: string) {
+    const team = await newTeamOf([
+      [ADMIN, "admin"],
+      [asker, "member"],
+    ]);
+    return { team, finding: await seedFinding(withTeam, team, DEMO_OBSERVATIONS.secret) };
+  }
+  const newAsker = () => `user_asker_${randomUUID().replaceAll("-", "")}`;
+
+  it("charges each of the question's calls to the person who asked it", async () => {
+    const asker = newAsker();
+    const { team, finding } = await askerTeam(asker);
+    const { app } = chatApp({ reserve: limitedSpending.reserve, settle: limitedSpending.settle });
+
+    const answer = await ask(app, team, asker, {
+      finding_id: finding.id,
+      question: "What is this?",
+    });
+
+    expect(answer.status).toBe(200);
+    const rows = await ledger(team);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.person_id)).toEqual([asker, asker]);
+    expect(await limitedSpending.spentInTotal(team, asker)).toBeCloseTo(USAGE.cost, 10);
+  });
+
+  it("answers 429 person_total with the thank-you words and no call once the asker's spending in another Team reached the limit", async () => {
+    const asker = newAsker();
+    const elsewhere = await askerTeam(asker);
+    while ((await limitedSpending.spentInTotal(elsewhere.team, asker)) < TOTAL_SPENDING_LIMIT_USD) {
+      const reserved = await limitedSpending.reserve(elsewhere.team, {
+        path: "judge",
+        model: "test/judge-model",
+        person: asker,
+      });
+      if ("limited" in reserved) throw new Error("expected a reservation");
+    }
+    const { team, finding } = await askerTeam(asker);
+    const { app, calls } = chatApp({ reserve: limitedSpending.reserve });
+
+    const answer = await ask(app, team, asker, {
+      finding_id: finding.id,
+      question: "What is this?",
+    });
+
+    expect(answer.status).toBe(429);
+    expect(ChatLimitedBody.parse(answer.body)).toEqual({ error: THANK_YOU, limit: "person_total" });
+    expect(calls).toHaveLength(0);
+    expect(await ledger(team)).toHaveLength(0);
+  });
+
+  it("ends an answer whose later call reached the limit with the thank-you words, marked person_total", async () => {
+    const { team, finding } = await guardTeam();
+    let made = 0;
+    const { app } = chatApp({
+      reply: (() => {
+        let n = 0;
+        return () =>
+          ++n === 1
+            ? streamedToolCalls(["status_history"], { texts: ["Reading the history. "] })
+            : streamedAnswer(ANSWER, USAGE);
+      })(),
+      reserve: (t, call) =>
+        ++made === 2
+          ? Promise.resolve({ limited: TOTAL_SPENDING_LIMIT_USD, total: true })
+          : spending.reserve(t, call),
+    });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+
+    expect(answer.status).toBe(200);
+    expect(answer.events.at(-1)).toEqual({
+      type: "failed",
+      error: THANK_YOU,
+      limit: "person_total",
+    });
   });
 });
 

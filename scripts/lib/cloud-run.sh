@@ -3,7 +3,8 @@
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
 # scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
 # (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creation
-# settings' form checks, the Team creators list among them (team_creation_settings_problems), so a preview refuses
+# settings' form checks, the Team creators list among them (team_creation_settings_problems), and the Total spending
+# limit's (total_spending_limit_problem, #1710), so a preview refuses
 # before its build what the deploy would refuse after it (#774, #732, #900); scripts/release-check.sh runs the key's
 # check before a release's full lane and build (#785). Sourced, never run; the script
 # sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling
@@ -200,6 +201,21 @@ operators_problem() {
   fi
 }
 
+# Each person's Total spending limit (#1710), as loadConfig and judgeSettings read WARDEN_TOTAL_SPENDING_LIMIT_USD:
+# digits, with a decimal point and digits or none. Stricter on one point: no blank around it.
+readonly DOLLARS_PATTERN='^[0-9]+([.][0-9]+)?$'
+readonly DOLLARS_RULE="a dollar amount: digits, with a decimal point and digits or none, such as 0.50 (no \$ or sign)"
+
+# Prints the problem with WARDEN_TOTAL_SPENDING_LIMIT_USD, or nothing when it's unset or empty (the server's default,
+# $0.50) or in the form the server reads (DOLLARS_RULE): a value the server refuses would stop the revision at its
+# start, after the database was migrated, and every Judge run in the Scan Job.
+total_spending_limit_problem() {
+  local limit=${WARDEN_TOTAL_SPENDING_LIMIT_USD:-}
+  if [[ -n $limit ]] && ! ascii_match "$limit" "$DOLLARS_PATTERN"; then
+    echo "WARDEN_TOTAL_SPENDING_LIMIT_USD must be $DOLLARS_RULE"
+  fi
+}
+
 # <message>: the message, then exit 1.
 fail() {
   echo "$PROGRAM: $1" >&2
@@ -326,7 +342,9 @@ scan_job_name() { echo "projects/$GCP_PROJECT_ID/locations/$REGION/jobs/$1"; }
 # WARDEN_JUDGE_KEYS set (a repo variable, any non-empty value) the Job gets their keys too; a preview shares them,
 # under the same $15 cap on the OpenRouter key. Unset or empty, as until the owner has made the three secrets
 # (gcp-setup.sh's hand-made list), the Job gets none, so a deploy doesn't fail on a missing secret, and a Judge run
-# stops on its own config error naming OPENROUTER_API_KEY. Any other arguments stop the script before a gcloud call.
+# stops on its own config error naming OPENROUTER_API_KEY. WARDEN_TOTAL_SPENDING_LIMIT_USD (#1710), when set, reaches
+# the Job as given (each caller passes the repository variable on). Any other arguments stop the script before a gcloud
+# call.
 # Returns gcloud's status.
 update_scan_job() {
   # Read here, not inside the $(...) below, so an unset one stops the script (set -u) rather than only the subshell.
@@ -342,6 +360,12 @@ update_scan_job() {
   secret=$(pinned warden-github-app-private-key) || exit 1
   secrets+=("GITHUB_APP_PRIVATE_KEY=$secret")
   judge_secrets secrets
+  # Each person's Total spending limit (#1710), only when set, as given: a Judge run stops at it. Unset or empty, the
+  # Job gets none, and the server's default, $0.50, holds.
+  local env=("GITHUB_APP_CLIENT_ID=$client_id")
+  if [[ -n ${WARDEN_TOTAL_SPENDING_LIMIT_USD:-} ]]; then
+    env+=("WARDEN_TOTAL_SPENDING_LIMIT_USD=$WARDEN_TOTAL_SPENDING_LIMIT_USD")
+  fi
   update_job "$job" "$1" "$account" server/src/scan-job.ts "$database" "$user" "$(dict "${secrets[@]}")" \
-    "GITHUB_APP_CLIENT_ID=$client_id" --task-timeout=3600s
+    "${env[@]}" --task-timeout=3600s
 }

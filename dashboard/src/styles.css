@@ -4069,6 +4069,14 @@ html:has(.signed-out-frame) {
   color: var(--accent);
 }
 
+/* The Feedback button under the thank-you line at the asker's Total spending limit (#1710): a text button on a line of
+   its own, flush with the message's text. */
+.chat-message.from-warden .chat-feedback {
+  display: block;
+  margin-top: 8px;
+  padding: 0;
+}
+
 /* The detail card: the item the chat is talking about, in its own tint, fading in. */
 .detail-card {
   padding: 8px 8px 16px 16px;

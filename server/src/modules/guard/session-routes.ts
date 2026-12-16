@@ -30,6 +30,7 @@ function sessionBody(record: SessionRecord): AgentSessionBody {
     started_at: record.startedAt.toISOString(),
     ended_at: record.endedAt?.toISOString() ?? null,
     judged_at: record.judgedAt?.toISOString() ?? null,
+    ...(record.totalLimitReached === true ? { total_limit_reached: true } : {}),
   };
 }
 
@@ -40,6 +41,7 @@ function meSession(session: DeveloperSession): MeSession {
     ended_at: session.endedAt?.toISOString() ?? null,
     judged_at: session.judgedAt?.toISOString() ?? null,
     outcome: session.outcome,
+    ...(session.totalLimitReached === true ? { total_limit_reached: true } : {}),
   };
 }
 
