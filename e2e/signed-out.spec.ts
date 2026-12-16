@@ -1,7 +1,7 @@
 // The signed-out overview (spec #845, stories 1 and 2, slice 4 #884): a signed-out person reads what each of Warden's
-// installs sees, changes and sends where, and signs in with Discord or email from there. No one is signed in: each
-// test is tagged as signing in itself, and signs no one in. The Clerk stand-in records each `sso` call on
-// `window.__WARDEN_E2E_SSO_CALLS__`; a real Discord round trip is a live-only preview step (slice 6).
+// installs sees, changes and sends where, and signs in with GitHub, Google, Discord (#1721) or email from there. No one
+// is signed in: each test is tagged as signing in itself, and signs no one in. The Clerk stand-in records each `sso`
+// call on `window.__WARDEN_E2E_SSO_CALLS__`; a real round trip through a provider is a live-only preview step.
 import type { Page } from "@playwright/test";
 import { INSTALL_CARDS } from "../dashboard/src/install-cards.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
@@ -24,6 +24,14 @@ const HOOK_LEAVES = [
   "Langfuse: metadata only, never content, for a Judge run on OpenRouter.",
   "A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
 ];
+/** The sign-in buttons' providers, in the page's order (#1721). */
+const PROVIDERS = ["GitHub", "Google", "Discord"] as const;
+/** Each `sso` call the stand-in for Clerk recorded on this page. */
+const ssoCalls = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __WARDEN_E2E_SSO_CALLS__?: object[] }).__WARDEN_E2E_SSO_CALLS__ ?? [],
+  );
 /** The cards' disclosure's summary (#1536): the cards sit folded under it, after the sign-ins. */
 const SUMMARY = "What each install sees, changes and sends";
 /** The windows the page is checked in: a phone's first screen, a small laptop's, a wide one's (#1536). */
@@ -41,7 +49,7 @@ const RETURN_LINES: Record<string, string | null> = {
 for (const colorScheme of ["light", "dark"] as const) {
   for (const path of ["/?sign-in=choose", "/people"]) {
     test(
-      `signed out at ${path} in ${colorScheme}, the bar's link home and both sign-ins come first in the window, then the folded cards, all meeting the accessibility floor at each width`,
+      `signed out at ${path} in ${colorScheme}, the bar's link home and every sign-in come first in the window, then the folded cards, all meeting the accessibility floor at each width`,
       SIGNS_IN_ITSELF,
       async ({ page }) => {
         await page.emulateMedia({ colorScheme });
@@ -60,14 +68,21 @@ for (const colorScheme of ["light", "dark"] as const) {
             await expect(page.getByText(returnLine!, { exact: true })).toBeVisible();
           }
 
-          // Both sign-ins sit in the window as the page opens, before the visitor scrolls.
-          const discord = page.getByRole("button", { name: "Sign in with Discord" });
+          // Every sign-in sits in the window as the page opens, before the visitor scrolls, in its order (#1721):
+          // GitHub, Google, Discord, then the email link, each under the one before.
+          const buttons = PROVIDERS.map((provider) =>
+            page.getByRole("button", { name: `Sign in with ${provider}`, exact: true }),
+          );
+          await expect(page.getByRole("button", { name: /^Sign in with / })).toHaveCount(3);
           const email = page.getByRole("link", { name: "Sign in with email" });
-          for (const signIn of [discord, email]) {
+          const signIns = [...buttons, email];
+          let above = 0;
+          for (const signIn of signIns) {
             await expect(signIn).toBeVisible();
             const box = await signIn.boundingBox();
-            expect(box!.y, `${size.width}px`).toBeGreaterThanOrEqual(0);
+            expect(box!.y, `${size.width}px`).toBeGreaterThanOrEqual(above);
             expect(box!.y + box!.height, `${size.width}px`).toBeLessThanOrEqual(size.height);
+            above = box!.y + box!.height;
           }
 
           // The cards' disclosure is closed on load: no card shows until it opens.
@@ -92,8 +107,8 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(page.getByRole("region")).toHaveCount(CARDS.length);
 
           await expectNoSidewaysScroll(page);
-          await expectTargets([home, summary, discord, email, ...links]);
-          await expectRings(page, [home, summary, discord, email, ...links]);
+          await expectTargets([home, summary, ...signIns, ...links]);
+          await expectRings(page, [home, summary, ...signIns, ...links]);
         }
       },
     );
@@ -209,22 +224,19 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test(
-  "Sign in with Discord asks Clerk for Discord's sso, and Sign in with email opens Clerk's sign-in with sign-up",
+  "Sign in with GitHub asks Clerk for GitHub's sso, and Sign in with email opens Clerk's sign-in with sign-up",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
+    // One provider end to end (#1721); the component tests cover each provider's strategy.
     await page.goto("/?sign-in=choose");
-    await page.getByRole("button", { name: "Sign in with Discord" }).click();
+    const github = page.getByRole("button", { name: "Sign in with GitHub", exact: true });
+    await github.click();
     await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __WARDEN_E2E_SSO_CALLS__?: object[] })
-              .__WARDEN_E2E_SSO_CALLS__ ?? [],
-        ),
-      )
+      .poll(() => ssoCalls(page))
       .toEqual([
-        { strategy: "oauth_discord", redirectUrl: "/", redirectCallbackUrl: "/sso-callback" },
+        { strategy: "oauth_github", redirectUrl: "/", redirectCallbackUrl: "/sso-callback" },
       ]);
+    await expect(github).toHaveAttribute("aria-busy", "true");
 
     await page.getByRole("link", { name: "Sign in with email" }).click();
     await expect(page).toHaveURL(/\/\?sign-in=email$/);
@@ -282,13 +294,7 @@ test(
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign in with Discord" }).click();
     await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __WARDEN_E2E_SSO_CALLS__?: object[] })
-              .__WARDEN_E2E_SSO_CALLS__ ?? [],
-        ),
-      )
+      .poll(() => ssoCalls(page))
       .toEqual([
         { strategy: "oauth_discord", redirectUrl: deepLink, redirectCallbackUrl: "/sso-callback" },
       ]);

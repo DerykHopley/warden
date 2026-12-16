@@ -7,9 +7,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goTo } from "../src/navigate.ts";
 import {
-  DISCORD_FAILED,
   emailFormLinksHome,
   SignedOutOverview,
+  signInFailed,
   SSO_CALLBACK_PATH,
 } from "../src/SignedOutOverview.tsx";
 import { deferred } from "./fake-api.ts";
@@ -199,39 +199,127 @@ describe("Sign in with Discord", () => {
     act(() => window.dispatchEvent(pageShow(true)));
     expect(discordButton()).not.toHaveAttribute("aria-busy");
     expect(discordButton()).not.toHaveAttribute("aria-disabled");
-    expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByText(signInFailed("Discord"))).not.toBeInTheDocument();
 
     await user.click(discordButton());
     expect(clerk.ssoCalls).toHaveLength(2);
   });
 
-  it.each([
-    ["answers with an error", async () => ({ error: new Error("Discord is not enabled") })],
-    [
-      "throws",
-      async () => {
-        throw new TypeError("Failed to fetch");
-      },
-    ],
-  ])(
-    "when sso %s, says so under the button, and the button can be pressed again",
-    async (_how, answer) => {
-      clerk.sso = answer;
+  // An sso that answers with an error is each provider's failure test below; this is the one that throws.
+  it("when sso throws, says so under the button, and the button can be pressed again", async () => {
+    clerk.sso = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+    await user.click(discordButton());
+    expect(await screen.findByText(signInFailed("Discord"))).toHaveAttribute("role", "alert");
+    expect(discordButton()).not.toHaveAttribute("aria-busy");
+    expect(discordButton()).not.toHaveAttribute("aria-disabled");
+
+    await user.click(discordButton());
+    expect(clerk.ssoCalls).toHaveLength(2);
+  });
+});
+
+// #1721: Warden is open to anyone, so GitHub and Google sit beside Discord, each Warden's own button, in that order.
+describe("Sign in with GitHub, Google or Discord (#1721)", () => {
+  const PROVIDERS = [
+    ["GitHub", "oauth_github"],
+    ["Google", "oauth_google"],
+    ["Discord", "oauth_discord"],
+  ] as const;
+  const button = (provider: string) =>
+    screen.getByRole("button", { name: `Sign in with ${provider}` });
+
+  it("shows GitHub, Google and Discord, then the email link, in that order, and no other sign-in button", () => {
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    const inOrder = [
+      button("GitHub"),
+      button("Google"),
+      button("Discord"),
+      screen.getByRole("link", { name: "Sign in with email" }),
+    ];
+    for (let i = 1; i < inOrder.length; i++) {
+      expect(
+        inOrder[i - 1]!.compareDocumentPosition(inOrder[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(screen.getAllByRole("button", { name: /^Sign in with / })).toHaveLength(3);
+    for (const [provider] of PROVIDERS) expect(button(provider)).toHaveClass("primary");
+  });
+
+  it.each(PROVIDERS)(
+    "Sign in with %s calls Clerk's sso once with %s, the return path and the callback path, and keeps the return path",
+    async (provider, strategy) => {
+      const user = userEvent.setup();
+      render(
+        <SignedOutOverview sessionEnded={false} returnPath="/setup/github?installation_id=1" />,
+      );
+
+      await user.click(button(provider));
+      expect(clerk.ssoCalls).toEqual([
+        {
+          strategy,
+          redirectUrl: "/setup/github?installation_id=1",
+          redirectCallbackUrl: "/sso-callback",
+        },
+      ]);
+      expect(sessionStorage.getItem("warden.returnPath")).toBe("/setup/github?installation_id=1");
+      expect(button(provider)).toHaveAttribute("aria-busy", "true");
+    },
+  );
+
+  it.each(PROVIDERS)(
+    "when %s's sso fails, says that provider's line, and every button is idle again, so the next press starts its sign-in",
+    async (provider) => {
+      clerk.sso = async () => ({ error: new Error(`${provider} is not enabled`) });
       const user = userEvent.setup();
       render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
 
-      await user.click(discordButton());
-      expect(await screen.findByText(DISCORD_FAILED)).toHaveAttribute("role", "alert");
-      expect(DISCORD_FAILED).toBe(
-        "Discord sign-in couldn't start. Try again, or sign in with email.",
+      await user.click(button(provider));
+      const line = await screen.findByRole("alert");
+      expect(line).toHaveTextContent(
+        `${provider} sign-in couldn't start. Try again, or sign in with email.`,
       );
-      expect(discordButton()).not.toHaveAttribute("aria-busy");
-      expect(discordButton()).not.toHaveAttribute("aria-disabled");
+      for (const [other] of PROVIDERS) {
+        expect(button(other)).not.toHaveAttribute("aria-busy");
+        expect(button(other)).not.toHaveAttribute("aria-disabled");
+      }
 
-      await user.click(discordButton());
-      expect(clerk.ssoCalls).toHaveLength(2);
+      clerk.sso = async () => ({ error: null });
+      for (const [other] of PROVIDERS) await user.click(button(other));
+      expect(clerk.ssoCalls.map((call) => call.strategy)).toEqual([
+        PROVIDERS.find(([name]) => name === provider)![1],
+        "oauth_github",
+      ]);
+      // GitHub's start answered without an error, so the page is leaving: the line is cleared, and the rest wait.
+      expect(line).toBeEmptyDOMElement();
     },
   );
+
+  it("while one sign-in starts, the other buttons start nothing and say so (aria-disabled, not busy)", async () => {
+    const first = deferred<{ error: unknown }>();
+    clerk.sso = () => first.promise;
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+    await user.click(button("Google"));
+    expect(button("Google")).toHaveAttribute("aria-busy", "true");
+    for (const other of ["GitHub", "Discord"]) {
+      expect(button(other)).toHaveAttribute("aria-disabled", "true");
+      expect(button(other)).not.toHaveAttribute("aria-busy");
+      await user.click(button(other));
+    }
+    expect(clerk.ssoCalls.map((call) => call.strategy)).toEqual(["oauth_google"]);
+
+    await act(async () => first.resolve({ error: new Error("refused") }));
+    expect(screen.getByRole("alert")).toHaveTextContent(signInFailed("Google"));
+    for (const other of ["GitHub", "Discord"]) {
+      expect(button(other)).not.toHaveAttribute("aria-disabled");
+    }
+  });
 });
 
 /** Clerk's answer to a new sign-in while its client already holds a session: a 400 with `session_exists`. */
@@ -274,7 +362,7 @@ describe("Sign in with Discord, when Clerk already holds a session (#937)", () =
         ]),
       );
       await act(async () => {});
-      expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+      expect(screen.queryByText(signInFailed("Discord"))).not.toBeInTheDocument();
       // The page is leaving for the task address, as it does for Discord.
       expect(discordButton()).toHaveAttribute("aria-busy", "true");
     },
@@ -305,7 +393,7 @@ describe("Sign in with Discord, when Clerk already holds a session (#937)", () =
 
       await user.click(discordButton());
       await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith(expected));
-      expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+      expect(screen.queryByText(signInFailed("Discord"))).not.toBeInTheDocument();
     },
   );
 
@@ -317,7 +405,7 @@ describe("Sign in with Discord, when Clerk already holds a session (#937)", () =
     await user.click(discordButton());
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/findings"));
     expect(clerk.setActiveCalls).toEqual([]);
-    expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByText(signInFailed("Discord"))).not.toBeInTheDocument();
   });
 
   it("when setting the session active fails, says the sign-in couldn't start, and the button can be pressed again", async () => {
@@ -330,7 +418,7 @@ describe("Sign in with Discord, when Clerk already holds a session (#937)", () =
     render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
 
     await user.click(discordButton());
-    expect(await screen.findByText(DISCORD_FAILED)).toBeInTheDocument();
+    expect(await screen.findByText(signInFailed("Discord"))).toBeInTheDocument();
     expect(discordButton()).not.toHaveAttribute("aria-busy");
   });
 });

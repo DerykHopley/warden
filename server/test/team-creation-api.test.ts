@@ -352,6 +352,24 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
     },
   );
 
+  // #1721: Warden is open to anyone, so a refusal names no community a Team is kept for; the reason stays in the body.
+  it("refuses someone outside the Discord server in words that name no community", async () => {
+    const { discordCheck } = stubDiscord("not_in_discord_server");
+    const { clerk } = fakeClerk();
+    const { create } = creating({
+      teamCreation: { clerk, discordServerId: SERVER_ID, discordCheck },
+    });
+
+    const answer = await create(newUser(), { name: "Acme" });
+
+    expect(answer.status).toBe(403);
+    expect(answer.body).toEqual({
+      error: "Creating a Team isn't open to you yet; you can still join a Team by Invitation",
+      code: "team_creation_refused",
+      reason: "not_in_discord_server",
+    });
+  });
+
   it("fails closed with no Discord check wired: 503 discord_unreachable, and one error line says so", async () => {
     const { clerk, sent } = fakeClerk();
     const { create, lines } = creating({ teamCreation: { clerk, discordServerId: SERVER_ID } });

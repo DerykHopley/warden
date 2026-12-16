@@ -1,8 +1,7 @@
-// What a signed-out person sees (spec #845, stories 1 and 2). The signed-out overview: "Sign in with Discord" and a
-// link to the email form, then what each of Warden's installs sees, changes and sends where (INSTALL_CARDS), folded
-// in a disclosure (#1536). Not the
-// Overview page (`/overview`), which is a signed-in Team's. Also the email form, which an invitation's link opens at
-// once, and the page Clerk's Discord sign-in comes back to.
+// What a signed-out person sees (spec #845, stories 1 and 2). The signed-out overview: "Sign in with GitHub", "Google"
+// and "Discord" (#1721) and a link to the email form, then what each of Warden's installs sees, changes and sends where
+// (INSTALL_CARDS), folded in a disclosure (#1536). Not the Overview page (`/overview`), which is a signed-in Team's.
+// Also the email form, which an invitation's link opens at once, and the page each provider's sign-in comes back to.
 import { HandleSSOCallback, SignIn, useClerk, useSignIn } from "@clerk/react";
 import { isClerkAPIResponseError } from "@clerk/react/errors";
 import { useEffect, useId, useRef, useState } from "react";
@@ -25,7 +24,24 @@ export { SSO_CALLBACK_PATH };
 /** The email form's address at `/`: a real one, so a reload keeps Clerk's form. */
 export const EMAIL_SIGN_IN = emailSignInAt("/");
 
-export const DISCORD_FAILED = "Discord sign-in couldn't start. Try again, or sign in with email.";
+/**
+ * The providers Warden's own sign-in buttons start, in the page's order (#1721): the list is fixed here, not read from
+ * Clerk, so the buttons stay Warden's. Each must be turned on in the Clerk instance, or its start fails.
+ */
+export const SSO_PROVIDERS = [
+  { name: "GitHub", strategy: "oauth_github" },
+  { name: "Google", strategy: "oauth_google" },
+  { name: "Discord", strategy: "oauth_discord" },
+] as const satisfies readonly { name: string; strategy: SSOStrategy }[];
+
+/** The strategies Clerk's `sso` takes (@clerk/react names no type for them). */
+type SSOStrategy = Parameters<ReturnType<typeof useSignIn>["signIn"]["sso"]>[0]["strategy"];
+
+type SSOProvider = (typeof SSO_PROVIDERS)[number];
+
+/** The line under the sign-in buttons when a provider's start fails. */
+export const signInFailed = (provider: string) =>
+  `${provider} sign-in couldn't start. Try again, or sign in with email.`;
 
 const SESSION_ENDED = "Your session has ended: sign in again";
 
@@ -81,7 +97,7 @@ export function SignedOutOverview({
         </p>
         {returnLine !== null && <p className="muted signed-out-return">{returnLine}</p>}
         {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
-        <DiscordSignIn returnPath={returnPath} />
+        <SSOSignIn returnPath={returnPath} />
         <p className="email-sign-in">
           <a href={emailSignInAt(returnPath)}>Sign in with email</a>
         </p>
@@ -129,44 +145,47 @@ function InstallCardView({ card }: { card: InstallCard }) {
 }
 
 /**
- * Starts Clerk's Discord sign-in, which leaves for Discord once it answers without an error: the button stays busy
- * until the page goes, or comes back from the back/forward cache. An error, or a throw (Clerk's Discord connection off, a lost connection), is one line under it.
- * A session made comes back to `returnPath`; one that needs more comes back to `/sso-callback`, which reads the
- * return path this keeps in the tab. A refusal because Clerk already holds a session (`session_exists`) takes the
- * person on with that session instead (`continueHeldSession`).
+ * Warden's own sign-in buttons, one per provider in `SSO_PROVIDERS` (#1721), each starting Clerk's sign-in for it,
+ * which leaves for the provider once it answers without an error: the pressed button stays busy until the page goes,
+ * or comes back from the back/forward cache, and the others start nothing meanwhile (`aria-disabled`), so one sign-in
+ * starts at a time. An error, or a throw (that provider's connection off in Clerk, a lost connection), is one line
+ * under the buttons naming the provider, and every button is ready again. A session made comes back to `returnPath`;
+ * one that needs more comes back to `/sso-callback`, which reads the return path this keeps in the tab. A refusal
+ * because Clerk already holds a session (`session_exists`) takes the person on with that session instead
+ * (`continueHeldSession`).
  */
-function DiscordSignIn({ returnPath }: { returnPath: string }) {
+function SSOSignIn({ returnPath }: { returnPath: string }) {
   const { signIn } = useSignIn();
   const clerk = useClerk();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState<SSOProvider | null>(null);
+  const [failed, setFailed] = useState<SSOProvider | null>(null);
   // State lags a render behind a quick second press; the ref doesn't, so that press starts nothing.
   const starting = useRef(false);
 
-  // Back from Discord, the browser may restore this page from its back/forward cache just as it left: busy, so the
-  // button would start nothing. A restored page is one that never left, so the button is ready again.
+  // Back from the provider, the browser may restore this page from its back/forward cache just as it left: busy, so
+  // no button would start anything. A restored page is one that never left, so the buttons are ready again.
   useEffect(() => {
     function onPageShow(event: PageTransitionEvent) {
       if (!event.persisted) return;
       starting.current = false;
-      setBusy(false);
-      setFailed(false);
+      setBusy(null);
+      setFailed(null);
     }
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
-  async function start() {
+  async function start(provider: SSOProvider) {
     if (starting.current) return;
     starting.current = true;
-    setBusy(true);
-    setFailed(false);
+    setBusy(provider);
+    setFailed(null);
     let failure: unknown;
     keepReturnPath(returnPath);
     try {
       // Paths, as Clerk's own custom-flow guide passes them: Clerk resolves them on Warden's origin.
       const { error } = await signIn.sso({
-        strategy: "oauth_discord",
+        strategy: provider.strategy,
         redirectUrl: returnPath,
         redirectCallbackUrl: SSO_CALLBACK_PATH,
       });
@@ -178,25 +197,31 @@ function DiscordSignIn({ returnPath }: { returnPath: string }) {
     }
     if (sessionExists(failure) && (await continueHeldSession(clerk, returnPath))) return;
     starting.current = false;
-    setBusy(false);
-    setFailed(true);
+    setBusy(null);
+    setFailed(provider);
   }
 
   return (
-    <div className="discord-sign-in">
-      {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
-      <button
-        type="button"
-        className="primary"
-        aria-busy={busy || undefined}
-        aria-disabled={busy || undefined}
-        onClick={() => void start()}
-      >
-        Sign in with Discord
-      </button>
+    <div className="sso-sign-in">
+      <div className="sso-sign-in-buttons">
+        {SSO_PROVIDERS.map((provider) => (
+          // Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. The others are
+          // aria-disabled, not busy, while one starts.
+          <button
+            key={provider.strategy}
+            type="button"
+            className="primary"
+            aria-busy={busy === provider || undefined}
+            aria-disabled={busy !== null || undefined}
+            onClick={() => void start(provider)}
+          >
+            {`Sign in with ${provider.name}`}
+          </button>
+        ))}
+      </div>
       {/* In the page from the start, empty until sso fails, so a screen reader reads its words when they come. */}
-      <p className="row-message discord-sign-in-line" role="alert">
-        {failed ? DISCORD_FAILED : null}
+      <p className="row-message sso-sign-in-line" role="alert">
+        {failed === null ? null : signInFailed(failed.name)}
       </p>
     </div>
   );
@@ -293,12 +318,12 @@ export function EmailSignInPage({
 }
 
 /**
- * Where Clerk's Discord sign-in comes back to, signed out: Clerk's own `<HandleSSOCallback>` finishes it. A session
- * made loads the app at the return path the Discord start kept (#892), `/` without one; a sign-in or sign-up that needs
- * more goes to the email form at that path, where Clerk's sign-in-or-up shows what is still needed. That form opens at
- * its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's docs name no route of it that continues an
- * attempt (the custom-flow guide's `/sign-in/continue` is the app's own page). Whether a Discord person with a missing
- * requirement gets through is spec #845 slice 6's live check.
+ * Where Clerk's GitHub, Google or Discord sign-in comes back to, signed out: Clerk's own `<HandleSSOCallback>` finishes
+ * it, for any provider. A session made loads the app at the return path the start kept (#892), `/` without one; a
+ * sign-in or sign-up that needs more goes to the email form at that path, where Clerk's sign-in-or-up shows what is
+ * still needed. That form opens at its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's docs name no
+ * route of it that continues an attempt (the custom-flow guide's `/sign-in/continue` is the app's own page). Whether a
+ * Discord person with a missing requirement gets through is spec #845 slice 6's live check.
  */
 export function SSOCallbackPage() {
   // Read as the page opens, and forgotten once used: the shell may read it too, if Clerk signs the person in first.
