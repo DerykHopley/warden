@@ -194,6 +194,38 @@ test("pinned at 1400px, the page ends at or left of the panel's left edge", asyn
   expect(box.x + box.width).toBe(await viewportRight(page));
 });
 
+// #1719: the page behind the panel scrolled down a step at each key while a question was typed. Pinned at 1600px; at
+// 1024px Pin isn't offered (from 1100px), so the panel opens floating there, as a pinned choice shows at that width.
+for (const width of [1600, 1024] as const) {
+  test(`typing a long question into Ask Warden at ${width}px leaves the page's scroll where it was (#1719)`, async ({
+    page,
+  }) => {
+    await openAt(page, width);
+    await askWarden(page).click();
+    if (width === 1600) {
+      await panel(page).getByRole("button", { name: "Pin" }).click();
+      await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
+    } else {
+      await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+    }
+    // The page has room to scroll down, so a scroll would show.
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      ),
+    ).toBeGreaterThan(200);
+    const before = await page.evaluate(() => window.scrollY);
+
+    await panel(page).getByRole("textbox", { name: "Message" }).click();
+    await page.keyboard.type(
+      "Why is this Finding open, which repo does it come from, and what would I change to close it? " +
+        "Say what the fix touches, who on the Team should look at it, and what to check once it lands.",
+    );
+
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+}
+
 // The keys' steps and limits, and aria-valuenow, are AskWardenPanel.test.tsx's; here, that a real key moves the panel.
 test("the divider takes focus; → narrows and ← widens the panel by 24px", async ({ page }) => {
   await pinnedAt1400(page);
