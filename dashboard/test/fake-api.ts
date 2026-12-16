@@ -136,7 +136,7 @@ export type Routes = {
   newChat?: () => Answer;
   /** DELETE /api/chat/conversations: Clear chat. */
   clearChat?: () => Answer;
-  /** POST /api/feedback, with the parsed body: a piece of Feedback from the page footer (#1712). */
+  /** POST /api/feedback, with the parsed body: a piece of Feedback from the Feedback button (#1712). */
   sendFeedback?: (body: unknown) => Answer;
   /** GET /api/feedback: every piece, to an Operator (#1712). */
   feedback?: () => Answer;

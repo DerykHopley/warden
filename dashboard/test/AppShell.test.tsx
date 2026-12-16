@@ -1552,20 +1552,62 @@ describe("Feedback in the shell (#1712)", () => {
       ],
     });
 
+  /** The buttons in the window's bottom-right dock, in their order there. */
+  const dockButtons = () =>
+    Array.from(document.querySelectorAll(".ask-warden-dock button"), (button) =>
+      button.textContent?.trim(),
+    );
+
+  it("in a Team, the Feedback button sits in the dock just before the Ask Warden button, with no page footer", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
+    expect(dockButtons()).toEqual(["Feedback", "Ask Warden"]);
+    expect(screen.queryByRole("contentinfo")).toBeNull();
+    // Outside the page's main area, so a page change never takes it away.
+    expect(within(screen.getByRole("main")).queryByRole("button", { name: "Feedback" })).toBeNull();
+  });
+
+  // Where the Ask Warden button doesn't show (no Team, Name your Team, an address Warden doesn't have), the Feedback
+  // button takes its place alone, so every signed-in page has it.
   it.each([
-    { state: "in a Team", team: "org_a", role: "member", path: "/people" },
     { state: "with no Team", team: null, role: null, path: "/" },
-  ])("$state, the page footer has the Feedback link", async ({ team, role, path }) => {
+    { state: "on Name your Team", team: "org_a", role: "member", path: "/teams/new" },
+    { state: "at an address Warden doesn't have", team: "org_a", role: "member", path: "/nowhere" },
+  ])("$state, the Feedback button sits alone in the dock", async ({ team, role, path }) => {
     window.history.replaceState(null, "", path);
     clerk.auth.orgId = team;
-    serve({ me: () => me(team, role), members: () => json(200, { members: [] }) });
+    serve({ me: () => me(team, role) });
     render(<App />);
 
     await vi.waitFor(() => expect(callsTo("/api/me").length).toBeGreaterThan(0));
-    const footer = within(await screen.findByRole("contentinfo"));
-    expect(footer.getByRole("button", { name: "Feedback" })).toBeVisible();
-    // Outside the page's main area, so a page change never takes it away.
-    expect(within(screen.getByRole("main")).queryByRole("button", { name: "Feedback" })).toBeNull();
+    await vi.waitFor(() => expect(dockButtons()).toEqual(["Feedback"]));
+    expect(screen.getByRole("button", { name: "Feedback" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ask Warden" })).toBeNull();
+  });
+
+  it("keeps an open Feedback form, with its text, when the Ask Warden panel opens and closes", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+    const user = userEvent.setup();
+    const askWarden = await screen.findByRole("button", { name: "Ask Warden" });
+
+    await user.click(screen.getByRole("button", { name: "Feedback" }));
+    await user.type(screen.getByRole("textbox", { name: "Your Feedback" }), "Half written.");
+    await user.click(askWarden);
+    await user.click(
+      within(screen.getByRole("complementary", { name: "Ask Warden" })).getByRole("button", {
+        name: "Close Ask Warden",
+      }),
+    );
+
+    expect(screen.getByRole("textbox", { name: "Your Feedback" })).toHaveValue("Half written.");
+    expect(dockButtons()).toEqual(["Feedback", "Send", "Cancel", "Ask Warden"]);
   });
 
   it.each([

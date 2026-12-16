@@ -1,4 +1,4 @@
-// Feedback (#1712): a signed-in person sends it from the page footer, with or without a Team; only an Operator reads
+// Feedback (#1712): a signed-in person sends it from the Feedback button, with or without a Team; only an Operator reads
 // and deletes it. A piece holds the text, the page's path, whether its sender may be contacted, and when it was sent:
 // never a Finding, a Repo name or session content, so the page is a path alone, with no query or fragment.
 import { z } from "zod";

@@ -74,7 +74,7 @@ a Team is created, never when someone joins a Team by Invitation (#845, ADR 0011
 _Avoid_: alpha gate, sign-up gate, whitelist
 
 **Feedback**:
-What a signed-in person tells the people who run Warden, from the Feedback link in any page's footer: their words,
+What a signed-in person tells the people who run Warden, from the Feedback button beside Ask Warden on any page: their words,
 with the page they sent it from and whether they may be contacted about it. It belongs to the sender, not to a
 Team, and only Operators read it (#1712). Counted as pieces: "a piece of Feedback".
 _Avoid_: a feedback, comment, ticket, report

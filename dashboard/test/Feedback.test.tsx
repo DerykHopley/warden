@@ -1,4 +1,4 @@
-// Feedback (#1712): the page footer's form sends a piece with the page it came from to `POST /api/feedback`, and says
+// Feedback (#1712): the Feedback button's form, beside the Ask Warden button, sends a piece with the page it came from to `POST /api/feedback`, and says
 // it was sent; the Feedback page lists every piece to an Operator, newest first as the server answers them, with the
 // sender's email only when they ticked the box, and deletes one after a confirm. Anyone else gets the API's 404, and
 // the page hands the address back to the shell, which shows what an unknown address shows. Each is rendered alone,
@@ -12,7 +12,7 @@ import { dayAndTimeWords } from "../src/date-words.ts";
 import {
   EMAIL_UNREAD,
   FEEDBACK_SENT,
-  FeedbackFooter,
+  FeedbackButton,
   FeedbackPage,
   NOT_SHARED,
 } from "../src/Feedback.tsx";
@@ -34,26 +34,28 @@ const props = () => ({
   onNotFound: vi.fn(),
 });
 
-describe("FeedbackFooter", () => {
-  const feedbackLink = () => screen.getByRole("button", { name: "Feedback" });
+describe("FeedbackButton", () => {
+  const feedbackButton = () => screen.getByRole("button", { name: "Feedback" });
   const textBox = () => screen.getByRole("textbox", { name: "Your Feedback" });
   const contactBox = () => screen.getByRole("checkbox", { name: "You can contact me about this" });
   const send = () => screen.getByRole("button", { name: "Send" });
+  // The sent line has no role to find it by, so the test reads the one polite live region the button renders.
+  const sentLine = () => document.querySelector('[aria-live="polite"]');
 
   async function openAndType(text: string) {
     const user = userEvent.setup();
-    await user.click(feedbackLink());
+    await user.click(feedbackButton());
     await user.type(textBox(), text);
     return user;
   }
 
   it("opens a form of a text box of at most 2,000 characters and an unticked contact box", async () => {
-    render(<FeedbackFooter {...props()} />);
-    expect(feedbackLink()).toHaveAttribute("aria-expanded", "false");
+    render(<FeedbackButton {...props()} />);
+    expect(feedbackButton()).toHaveAttribute("aria-expanded", "false");
 
-    await userEvent.setup().click(feedbackLink());
+    await userEvent.setup().click(feedbackButton());
 
-    expect(feedbackLink()).toHaveAttribute("aria-expanded", "true");
+    expect(feedbackButton()).toHaveAttribute("aria-expanded", "true");
     expect(textBox()).toHaveAttribute("maxLength", "2000");
     expect(textBox()).toHaveFocus();
     expect(contactBox()).not.toBeChecked();
@@ -68,7 +70,7 @@ describe("FeedbackFooter", () => {
       },
     });
     window.history.replaceState(null, "", "/teams/new?from=switcher#top");
-    render(<FeedbackFooter {...props()} />);
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("Naming a Team took a while.");
     await user.click(contactBox());
 
@@ -79,13 +81,43 @@ describe("FeedbackFooter", () => {
       { text: "Naming a Team took a while.", page: "/teams/new", contactOk: true },
     ]);
     expect(screen.queryByRole("textbox", { name: "Your Feedback" })).not.toBeInTheDocument();
-    expect(feedbackLink()).toHaveFocus();
+    expect(feedbackButton()).toHaveFocus();
+  });
+
+  // The sent line floats over the page's corner, so it doesn't stay there: the person's next click or key takes it
+  // away, and its live region stays in the page, empty, for the next send.
+  it.each([
+    {
+      act: "a click",
+      next: (user: ReturnType<typeof userEvent.setup>) => user.click(document.body),
+    },
+    { act: "a key", next: (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Tab}") },
+  ])("takes the sent line away at the person's next press: $act", async ({ next }) => {
+    serve({ sendFeedback: () => new Response(null, { status: 201 }) });
+    render(<FeedbackButton {...props()} />);
+    const user = await openAndType("Clear enough.");
+    await user.click(send());
+    expect(await screen.findByText(FEEDBACK_SENT)).toBe(sentLine());
+
+    await next(user);
+
+    expect(sentLine()).toBeEmptyDOMElement();
+  });
+
+  // A live region, not a status: the button sits beside every page, and a page's own status line (an invitation's
+  // sent line, Setup's) stays the page's one status, so a screen reader and a test each find it alone (#1712).
+  it("keeps its sent line as a polite live region in the page from the start, with no status role", () => {
+    render(<FeedbackButton {...props()} />);
+
+    expect(sentLine()).toBeEmptyDOMElement();
+    expect(sentLine()).toHaveAttribute("aria-atomic", "true");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("sends once for a double click", async () => {
     const answer = deferred<Response>();
     serve({ sendFeedback: () => answer.promise });
-    render(<FeedbackFooter {...props()} />);
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("Twice?");
 
     await user.dblClick(send());
@@ -102,7 +134,7 @@ describe("FeedbackFooter", () => {
           error: "Feedback holds at most 2,000 characters; shorten it and send again",
         }),
     });
-    render(<FeedbackFooter {...props()} />);
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("Too long, the server says.");
 
     await user.click(send());
@@ -122,7 +154,7 @@ describe("FeedbackFooter", () => {
           { "Retry-After": "2501" },
         ),
     });
-    render(<FeedbackFooter {...props()} />);
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("A sixth.");
 
     await user.click(send());
@@ -134,7 +166,7 @@ describe("FeedbackFooter", () => {
 
   it("says the server isn't answering when the send gets no answer", async () => {
     fetchMock.mockRejectedValue(new TypeError("offline"));
-    render(<FeedbackFooter {...props()} />);
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("Hello?");
 
     await user.click(send());
@@ -145,7 +177,7 @@ describe("FeedbackFooter", () => {
   it("ends the session on a 401", async () => {
     serve({ sendFeedback: () => json(401, { error: "Not signed in" }) });
     const given = props();
-    render(<FeedbackFooter {...given} />);
+    render(<FeedbackButton {...given} />);
     const user = await openAndType("Signed out?");
 
     await user.click(send());
@@ -153,15 +185,15 @@ describe("FeedbackFooter", () => {
     await vi.waitFor(() => expect(given.onSessionEnded).toHaveBeenCalledOnce());
   });
 
-  it("closes on Cancel and on Esc, sending nothing, and hands focus back to the link", async () => {
-    render(<FeedbackFooter {...props()} />);
+  it("closes on Cancel and on Esc, sending nothing, and hands focus back to the Feedback button", async () => {
+    render(<FeedbackButton {...props()} />);
     const user = await openAndType("Never mind.");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Your Feedback" })).not.toBeInTheDocument();
-    expect(feedbackLink()).toHaveFocus();
+    expect(feedbackButton()).toHaveFocus();
 
-    await user.click(feedbackLink());
+    await user.click(feedbackButton());
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("textbox", { name: "Your Feedback" })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();

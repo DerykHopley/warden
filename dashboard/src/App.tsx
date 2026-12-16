@@ -17,7 +17,7 @@ import {
 } from "react";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
-import { FEEDBACK_PATH, FeedbackFooter, FeedbackPage } from "./Feedback.tsx";
+import { FEEDBACK_PATH, FeedbackButton, FeedbackPage } from "./Feedback.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import type { HeaderStart } from "./first-day.ts";
 import { firstDayHeaderShows } from "./first-day-path.ts";
@@ -400,6 +400,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setPageContext(null);
   }
   const { openFloating, uncover } = panelState;
+  // Where the closed panel's button goes in the shell's dock, beside Feedback, once the dock is in the page.
+  const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
 
   // While anyone's first day shows (#945, #1379), the header shows the pages their first-day path has reached (spec
   // #1275, story 5), from what the Team has started (`firstDayHeaderShows`): an Admin's by `adminHeaderShows` (Findings
@@ -570,8 +572,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
             />
           )}
         </main>
-        {/* For anyone signed in, on every page, whether or not they're in a Team (#1712). */}
-        <FeedbackFooter getToken={getToken} onSessionEnded={onSessionEnded} />
+      </div>
+      {/* The window's bottom-right dock: the Feedback button for anyone signed in, on every page, in a Team or not
+          (#1712), then the closed Ask Warden button where the panel shows, which the panel puts in the slot. Before
+          the panel, so Tab reaches the page's controls, Feedback, then the panel's. */}
+      <div className="ask-warden-dock">
+        <FeedbackButton getToken={getToken} onSessionEnded={onSessionEnded} />
+        <div className="ask-warden-slot" ref={setDockSlot} />
       </div>
       {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
           is focused (pressed in Your sessions). */}
@@ -586,6 +593,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           refreshMe={me.refresh}
           onSessionEnded={onSessionEnded}
           chat={chat}
+          dock={dockSlot}
         />
       )}
     </div>

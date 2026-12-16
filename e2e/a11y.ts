@@ -72,14 +72,15 @@ export const ringBox = (target: Locator, grow: number) =>
 
 /**
  * The window's bottom edge, which a focused control's ring stays above: the closed Ask Warden strip's top under 640px,
- * where the strip runs across the window's bottom, else the window's own.
+ * where the strip runs across the window's bottom, else the window's own. The strip is the button's dock, which holds
+ * Feedback too: the button's own slot in it takes no box (#1712).
  */
 export const windowBottomEdge = (page: Page) =>
   page
     .getByRole("button", { name: /^Ask Warden/ })
     .evaluate((button) =>
       window.innerWidth < 640
-        ? button.parentElement!.getBoundingClientRect().top
+        ? button.closest(".ask-warden-dock")!.getBoundingClientRect().top
         : document.documentElement.clientHeight,
     );
 

@@ -91,7 +91,7 @@ test("Tab reaches the Level line's link, What Warden checked's button, each card
   expect(reached.slice(0, 5)).toEqual(cards.map((title) => `card:${title}`));
   expect(reached.slice(5, 19)).toEqual(tabs);
   expect(reached.slice(19, 26)).toEqual(rows.map((title) => `row:${title}`));
-  // After the last row, the page footer's Feedback (#1712), then the closed Ask Warden panel's button; then focus
+  // After the last row, the dock's Feedback (#1712), then the closed Ask Warden panel's button beside it; then focus
   // leaves the page's controls. Grace's stored conversation (#1188) may hold turns from other chat tests, so the
   // button's "· N messages" isn't fixed here.
   expect(reached[26]).toBe("button:Feedback");
@@ -111,7 +111,8 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   // and none waits on it (#87).
   await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
 
-  // The page footer's Feedback (#1712) ends the page's controls, before the panel's.
+  // The dock's Feedback (#1712) comes after the page's controls, before the panel's; from 1100px the floating panel
+  // makes room for the page, and the dock sits at the page's bottom right, left of it.
   await lastRow.focus();
   expect(await tabThrough(page, 11)).toEqual([
     "button:Feedback",

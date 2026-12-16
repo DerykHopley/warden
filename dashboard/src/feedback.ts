@@ -1,4 +1,4 @@
-// Feedback's calls (#1712): `POST /api/feedback` from the page footer, for anyone signed in; `GET /api/feedback` and
+// Feedback's calls (#1712): `POST /api/feedback` from the Feedback button, for anyone signed in; `GET /api/feedback` and
 // `DELETE /api/feedback/:id` for the Operators, which answer 404 to everyone else, as the API does for no route.
 import { FeedbackListBody, type FeedbackItem, type SendFeedbackBody } from "@warden/contracts";
 import {

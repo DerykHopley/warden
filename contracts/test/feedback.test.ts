@@ -1,4 +1,4 @@
-// Feedback (#1712): what a signed-in person sends from the footer, and what an Operator's Feedback page reads.
+// Feedback (#1712): what a signed-in person sends from the Feedback button, and what an Operator's Feedback page reads.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {

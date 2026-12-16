@@ -1,5 +1,6 @@
-// Feedback (#1712). `FeedbackFooter` is the page footer's Feedback link on every signed-in page, a Team's or the Name
-// your Team page: it opens a form whose Send stores the text, the page it's on and the tick box, and says it was sent.
+// Feedback (#1712). `FeedbackButton` is the Feedback button in the window's bottom-right dock on every signed-in page,
+// beside the Ask Warden button where that shows and in its place where it doesn't (the Name your Team page): it opens a
+// form above itself whose Send stores the text, the page it's on and the tick box, and says it was sent.
 // `FeedbackPage`, at `/feedback`, lists every piece to an Operator, newest first, each with Delete behind a confirm;
 // anyone else gets the API's 404, and the page hands the address back to the shell, which shows what it shows for an
 // address Warden doesn't have.
@@ -14,7 +15,7 @@ import { CallRefused, useWardenCall } from "./warden-call.tsx";
 /** The Feedback page's path: not a header page link; an Operator opens it by its address. */
 export const FEEDBACK_PATH = "/feedback";
 
-/** The footer's line once a piece is stored. */
+/** The line over the Feedback button once a piece is stored. */
 export const FEEDBACK_SENT = "Sent. Thank you for your Feedback.";
 
 /** An unticked piece's email, on the Feedback page. */
@@ -23,12 +24,12 @@ export const NOT_SHARED = "not shared";
 /** A ticked piece's email when Clerk couldn't be read for it, or no longer holds its sender. */
 export const EMAIL_UNREAD = "shared, but Clerk couldn't give it just now";
 
-/** The page the footer's form sends: the address bar's path alone, never its query or fragment. */
+/** The page the Feedback form sends: the address bar's path alone, never its query or fragment. */
 const sentFrom = () => location.pathname.slice(0, FEEDBACK_PAGE_MAX);
 
 type Props = { getToken: GetToken; onSessionEnded: () => void };
 
-export function FeedbackFooter({ getToken, onSessionEnded }: Props) {
+export function FeedbackButton({ getToken, onSessionEnded }: Props) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [contactOk, setContactOk] = useState(false);
@@ -37,22 +38,34 @@ export function FeedbackFooter({ getToken, onSessionEnded }: Props) {
   const [sentLine, setSentLine] = useState<string | null>(null);
   // State lags a render behind a quick second press; the ref doesn't, so a double click sends one piece.
   const sending = useRef(false);
-  const linkRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const formId = useId();
-  // Focus moves once the render that opens or closes the form lands: to the text box, or back to the link.
-  const focusNext = useRef<"text" | "link" | null>(null);
+  // Focus moves once the render that opens or closes the form lands: to the text box, or back to the button.
+  const focusNext = useRef<"text" | "button" | null>(null);
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
     if (target === "text") textRef.current?.focus();
-    if (target === "link") linkRef.current?.focus();
+    if (target === "button") buttonRef.current?.focus();
   });
+  // The sent line floats over the page's corner: the person's next click or key, anywhere, takes it away. Its status
+  // stays in the page, empty, so a screen reader hears the next one.
+  useEffect(() => {
+    if (sentLine === null) return;
+    const clear = () => setSentLine(null);
+    document.addEventListener("pointerdown", clear, true);
+    document.addEventListener("keydown", clear, true);
+    return () => {
+      document.removeEventListener("pointerdown", clear, true);
+      document.removeEventListener("keydown", clear, true);
+    };
+  }, [sentLine]);
 
   const close = useCallback(() => {
     setOpen(false);
     setRefusal(null);
-    focusNext.current = "link";
+    focusNext.current = "button";
   }, []);
 
   function toggle() {
@@ -92,76 +105,78 @@ export function FeedbackFooter({ getToken, onSessionEnded }: Props) {
     }
   }
 
+  // The button first, then what it opens: Tab goes from the button into the form, and from the form's last button on to
+  // the Ask Warden button beside it. The form and the sent line float above the dock (styles.css, `.feedback-form`).
   return (
-    <footer className="app-footer">
-      <div className="app-footer-inner">
-        <button
-          type="button"
-          className="text-button feedback-link"
-          ref={linkRef}
-          aria-expanded={open}
-          aria-controls={open ? formId : undefined}
-          onClick={toggle}
+    <>
+      <button
+        type="button"
+        className="secondary feedback-button"
+        ref={buttonRef}
+        aria-expanded={open}
+        aria-controls={open ? formId : undefined}
+        onClick={toggle}
+      >
+        Feedback
+      </button>
+      {/* In the page from the start, empty until a send is stored, so a screen reader reads it when it comes. A polite
+          live region, as a status is, but with no status role: the button sits beside every page, and a page's own
+          status line (an invitation's sent line, Setup's) stays its only one. */}
+      <p className="feedback-sent" aria-live="polite" aria-atomic="true">
+        {sentLine}
+      </p>
+      {open && (
+        <form
+          id={formId}
+          className="feedback-form"
+          aria-label="Send Feedback"
+          onSubmit={(event) => void send(event)}
+          onKeyDown={(event) => onEscape(event, close)}
         >
-          Feedback
-        </button>
-        {/* In the page from the start, empty until a send is stored, so a screen reader reads it when it comes. */}
-        <p className="feedback-sent" role="status">
-          {sentLine}
-        </p>
-        {open && (
-          <form
-            id={formId}
-            className="feedback-form"
-            aria-label="Send Feedback"
-            onSubmit={(event) => void send(event)}
-            onKeyDown={(event) => onEscape(event, close)}
-          >
-            <label className="field">
-              <span className="field-label">Your Feedback</span>
-              <textarea
-                ref={textRef}
-                required
-                rows={4}
-                maxLength={FEEDBACK_TEXT_MAX}
-                value={text}
-                aria-describedby={`${formId}-hint`}
-                onChange={(event) => setText(event.target.value)}
-              />
-            </label>
-            <p id={`${formId}-hint`} className="field-hint">
-              Up to 2,000 characters. Warden keeps what you write, this page's address and the time,
-              and nothing from your Team.
-            </p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={contactOk}
-                onChange={(event) => setContactOk(event.target.checked)}
-              />
-              You can contact me about this
-            </label>
-            <div className="form-actions">
-              {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
-              <button
-                type="submit"
-                className="primary"
-                aria-busy={busy || undefined}
-                aria-disabled={busy || undefined}
-              >
-                Send
-              </button>
-              <button type="button" className="secondary" disabled={busy} onClick={close}>
-                Cancel
-              </button>
-            </div>
-            <p className="row-message feedback-line" role="alert">
-              {refusal}
-            </p>
-          </form>
-        )}
-      </div>
-    </footer>
+          <label className="field">
+            <span className="field-label">Your Feedback</span>
+            <textarea
+              ref={textRef}
+              required
+              rows={4}
+              maxLength={FEEDBACK_TEXT_MAX}
+              value={text}
+              aria-describedby={`${formId}-hint`}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+          <p id={`${formId}-hint`} className="field-hint">
+            Up to 2,000 characters. Warden keeps what you write, this page's address and the time,
+            and nothing from your Team.
+          </p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={contactOk}
+              onChange={(event) => setContactOk(event.target.checked)}
+            />
+            You can contact me about this
+          </label>
+          <div className="form-actions">
+            {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
+            <button
+              type="submit"
+              className="primary"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+            >
+              Send
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+          </div>
+          <p className="row-message feedback-line" role="alert">
+            {refusal}
+          </p>
+        </form>
+      )}
+    </>
   );
 }
 

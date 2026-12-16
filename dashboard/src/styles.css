@@ -150,67 +150,10 @@ body {
   container: app-column / inline-size;
 }
 
-/* The page footer (#1712), under the page in the same column, after a --line rule: the Feedback link, then its line
-   ("Sent. …") beside it, or its form under it once opened, at most 640px wide. Its links line up with the page's
-   1480px column. It holds the room under the column's last line for the closed panel's button, which floats over the
-   bottom right, so the button never covers the form or its line. */
-.app-footer {
-  border-top: 1px solid var(--line);
-}
-
-.app-footer-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 12px;
-  max-width: 1480px;
-  margin: 0 auto;
-  padding: 8px 16px 96px;
-}
-
-/* A text button at whatever y the page's height leaves it: 45px, as Firefox measures a 44px box there just under 44. */
-button.feedback-link {
-  min-height: 45px;
-}
-
-.feedback-sent {
-  margin: 0;
-  font-size: 0.875rem;
-}
-
-/* Empty, it stays in the page (and the accessibility tree), so a screen reader hears "Sent" when it comes. */
-.feedback-sent:empty {
-  margin: 0;
-  padding: 0;
-}
-
-/* The form takes the footer's whole row, so it always wraps under the link (a capped row would fit beside it from
-   about 700px), and its own parts hold the 640px cap; its tick box stays at the left like the Laptop profile's. */
-.feedback-form {
-  display: flex;
-  flex: 1 0 100%;
-  flex-direction: column;
-  gap: 12px;
-  margin: 8px 0 0;
-}
-
-.feedback-form > * {
-  max-width: 640px;
-}
-
-.feedback-form .check {
-  align-self: flex-start;
-}
-
-/* The form's line (why it wasn't sent) stays in the page while empty, so a screen reader hears its words change, but
-   takes no room until it has some. */
-.feedback-line {
-  margin: 0;
-}
-
-.feedback-line:empty {
-  margin: 0;
-  padding: 0;
+/* Room under the page's last line for the window's bottom-right dock (Feedback, and the closed panel's button), which
+   floats over the page's bottom right. */
+.app-column .page {
+  padding-bottom: 96px;
 }
 
 /* The Feedback page (#1712), an Operator's: one entry per piece, newest first, each on --surface with its text, then
@@ -261,7 +204,8 @@ button.feedback-link {
   overflow-wrap: anywhere;
 }
 
-/* The sender's email, a mailto link: a 45px-high target, as the footer's link. */
+/* The sender's email, a mailto link: a 45px-high target, as it sits at whatever y the page leaves it (Firefox measures
+   a 44px box there just under 44). */
 .feedback-facts a {
   display: inline-flex;
   align-items: center;
@@ -3730,16 +3674,100 @@ html:has(.signed-out-frame) {
 
 /* The Ask Warden panel (docs/design.md: Side panel, Layout, Motion). Closed, it is a button over the page's bottom
    right; floating, it sits over the page at the right; pinned, beside the page, the window's full height; under 640px
-   an open panel fills the screen. */
+   an open panel fills the screen. The dock holds Feedback (#1712), then the closed panel's button 8px to its right, in
+   one row: the panel puts its button in the dock's slot, which adds no box of its own. */
 .ask-warden-dock {
   position: fixed;
   right: 16px;
   bottom: 16px;
   z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-warden-slot {
+  display: contents;
+}
+
+/* Pinned, or floating from 1100px where the frame makes room for it, the panel sits beside the page: the dock keeps to
+   the page's bottom right, 16px left of the panel (and its inset). Under 1100px a floating panel lies over the page's
+   bottom right, and under 640px an open one fills the window, so the dock waits until it closes, out of sight and out
+   of Tab's way. */
+.app-frame:has(> .ask-warden.pinned) > .ask-warden-dock {
+  right: calc(var(--panel-width) + 16px);
+}
+
+.app-frame:has(> .ask-warden.full-screen) > .ask-warden-dock {
+  display: none;
+}
+
+@media (min-width: 1100px) {
+  .app-frame:has(> .ask-warden.floating) > .ask-warden-dock {
+    right: calc(var(--panel-width) + 2 * var(--panel-inset) + 16px);
+  }
+}
+
+@media (max-width: 1099px) {
+  .app-frame:has(> .ask-warden.floating) > .ask-warden-dock {
+    display: none;
+  }
+}
+
+/* Feedback's form, and its sent line, open above the dock at its right edge, as a box on --surface with a --line
+   border, at most 360px wide, so it fits a 390px page column with 16px to spare; a form taller than the window scrolls
+   inside itself. Its tick box stays at the left like the Laptop profile's. */
+.feedback-form,
+.feedback-sent {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  margin: 0;
+}
+
+.feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.feedback-form .check {
+  align-self: flex-start;
+}
+
+/* Empty, the sent line stays in the page (and the accessibility tree), so a screen reader hears "Sent" when it comes,
+   with no box. */
+.feedback-sent:not(:empty) {
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 8px 12px;
+  font-size: 0.875rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* The form's line (why it wasn't sent) stays in the page while empty, so a screen reader hears its words change, but
+   takes no room until it has some. */
+.feedback-line {
+  margin: 0;
+}
+
+.feedback-line:empty {
+  margin: 0;
+  padding: 0;
 }
 
 /* Under 640px the page's text runs the window's full width, so the closed button sits in a strip across the window's
-   bottom, which the page scrolls under: no line shows cut off beside the button (#424). The page's bottom padding
+   bottom, which the page scrolls under: no line shows cut off beside the button (#424). Feedback sits in the same
+   strip, before the button, or alone where the panel doesn't show (#1712). The page's bottom padding
    (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control's whole ring or
    a landed anchor above it: the strip's 77px (16px padding round the 44px button, and its 1px rule) and the ring's
    5px, --ring-reach (#1257). A media query, not the column's container query: the button is outside the column, and while it
@@ -3758,6 +3786,12 @@ html:has(.signed-out-frame) {
     padding: 16px;
     background: var(--bg);
     border-top: 1px solid var(--line);
+  }
+
+  /* The strip spans the window, so Feedback's form and line keep 16px from its right edge, as the buttons do. */
+  .feedback-form,
+  .feedback-sent {
+    right: 16px;
   }
 }
 
