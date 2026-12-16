@@ -1389,7 +1389,7 @@ html {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 20rem;
+  max-width: 320px;
 }
 
 .sso-sign-in-line:empty {

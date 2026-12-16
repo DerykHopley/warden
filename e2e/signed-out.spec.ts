@@ -24,9 +24,8 @@ const HOOK_LEAVES = [
   "Langfuse: metadata only, never content, for a Judge run on OpenRouter.",
   "A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
 ];
-/** The sign-in buttons' providers, in the page's order (#1721), and the strategy each asks Clerk for. */
+/** The sign-in buttons' providers, in the page's order (#1721). */
 const PROVIDERS = ["GitHub", "Google", "Discord"] as const;
-const STRATEGIES = { GitHub: "oauth_github", Google: "oauth_google", Discord: "oauth_discord" };
 /** Each `sso` call the stand-in for Clerk recorded on this page. */
 const ssoCalls = (page: Page) =>
   page.evaluate(
@@ -225,25 +224,19 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test(
-  "Sign in with GitHub, Google or Discord asks Clerk for that provider's sso, and Sign in with email opens Clerk's sign-in with sign-up",
+  "Sign in with GitHub asks Clerk for GitHub's sso, and Sign in with email opens Clerk's sign-in with sign-up",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
-    // A fresh page for each: once one starts, the page is leaving for its provider, and the others wait (#1721).
-    for (const provider of PROVIDERS) {
-      await page.goto("/?sign-in=choose");
-      const button = page.getByRole("button", { name: `Sign in with ${provider}`, exact: true });
-      await button.click();
-      await expect
-        .poll(() => ssoCalls(page))
-        .toEqual([
-          {
-            strategy: STRATEGIES[provider],
-            redirectUrl: "/",
-            redirectCallbackUrl: "/sso-callback",
-          },
-        ]);
-      await expect(button).toHaveAttribute("aria-busy", "true");
-    }
+    // One provider end to end (#1721); the component tests cover each provider's strategy.
+    await page.goto("/?sign-in=choose");
+    const github = page.getByRole("button", { name: "Sign in with GitHub", exact: true });
+    await github.click();
+    await expect
+      .poll(() => ssoCalls(page))
+      .toEqual([
+        { strategy: "oauth_github", redirectUrl: "/", redirectCallbackUrl: "/sso-callback" },
+      ]);
+    await expect(github).toHaveAttribute("aria-busy", "true");
 
     await page.getByRole("link", { name: "Sign in with email" }).click();
     await expect(page).toHaveURL(/\/\?sign-in=email$/);

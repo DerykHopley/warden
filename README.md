@@ -11,8 +11,10 @@ about a Finding. A person fixes it, or, for risky agent configuration, merges a 
 
 ![Warden's landing page: "Secure agents. Secure business.", beside an example Agent session in which the Judge flags a secret sent off the machine](docs/images/landing.png)
 
-**Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Warden is open to anyone: sign in
-with GitHub, Google, Discord or email (through Clerk), then join a Team by Invitation or create your own.
+**Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Anyone may sign in, with
+GitHub, Google, Discord or email (through Clerk), then join a Team by Invitation. Whether you can create your own Team
+is the deploy's Team creation limit (`WARDEN_TEAM_CREATION_LIMIT`): with `open` anyone can, under the default `discord`
+only members of its Discord server who sign in with Discord, and anyone on its Team creators list.
 
 **Showcase:** [Warden on the Turing College showcase](https://showcase.turingcollege.com/project/8b59cfb1-ffde-4f3a-a28f-4a1ed3d3dea6).
 

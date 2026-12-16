@@ -43,8 +43,6 @@ type SSOProvider = (typeof SSO_PROVIDERS)[number];
 export const signInFailed = (provider: string) =>
   `${provider} sign-in couldn't start. Try again, or sign in with email.`;
 
-export const DISCORD_FAILED = signInFailed("Discord");
-
 const SESSION_ENDED = "Your session has ended: sign in again";
 
 /** The query key that carries an invitation's ticket, on the link Clerk sends an invitee back with (#636). */
@@ -321,11 +319,11 @@ export function EmailSignInPage({
 
 /**
  * Where Clerk's GitHub, Google or Discord sign-in comes back to, signed out: Clerk's own `<HandleSSOCallback>` finishes
- * it, for any provider. A session made loads the app at the return path the start kept (#892), `/` without one; a sign-in or sign-up that needs
- * more goes to the email form at that path, where Clerk's sign-in-or-up shows what is still needed. That form opens at
- * its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's docs name no route of it that continues an
- * attempt (the custom-flow guide's `/sign-in/continue` is the app's own page). Whether a Discord person with a missing
- * requirement gets through is spec #845 slice 6's live check.
+ * it, for any provider. A session made loads the app at the return path the start kept (#892), `/` without one; a
+ * sign-in or sign-up that needs more goes to the email form at that path, where Clerk's sign-in-or-up shows what is
+ * still needed. That form opens at its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's docs name no
+ * route of it that continues an attempt (the custom-flow guide's `/sign-in/continue` is the app's own page). Whether a
+ * Discord person with a missing requirement gets through is spec #845 slice 6's live check.
  */
 export function SSOCallbackPage() {
   // Read as the page opens, and forgotten once used: the shell may read it too, if Clerk signs the person in first.
