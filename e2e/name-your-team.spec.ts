@@ -401,8 +401,7 @@ test.describe("Name your Team (spec #845)", () => {
     {
       story: "story 5",
       person: LENORE,
-      words:
-        "Creating a Team is open to the Discord server's members; you can still join a Team by Invitation.",
+      words: "Creating a Team isn't open to you yet; you can still join a Team by Invitation.",
       before: () => {},
     },
     {

@@ -1380,11 +1380,19 @@ html {
   text-decoration: underline;
 }
 
-.discord-sign-in {
+.sso-sign-in {
   max-width: 560px;
 }
 
-.discord-sign-in-line:empty {
+/* #1721: GitHub, Google and Discord, one primary Button a row, each as wide as the widest, so they read as one list. */
+.sso-sign-in-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 20rem;
+}
+
+.sso-sign-in-line:empty {
   margin: 0;
   padding: 0;
 }

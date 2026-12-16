@@ -10,6 +10,7 @@ import {
   DISCORD_FAILED,
   emailFormLinksHome,
   SignedOutOverview,
+  signInFailed,
   SSO_CALLBACK_PATH,
 } from "../src/SignedOutOverview.tsx";
 import { deferred } from "./fake-api.ts";
@@ -232,6 +233,108 @@ describe("Sign in with Discord", () => {
       expect(clerk.ssoCalls).toHaveLength(2);
     },
   );
+});
+
+// #1721: Warden is open to anyone, so GitHub and Google sit beside Discord, each Warden's own button, in that order.
+describe("Sign in with GitHub, Google or Discord (#1721)", () => {
+  const PROVIDERS = [
+    ["GitHub", "oauth_github"],
+    ["Google", "oauth_google"],
+    ["Discord", "oauth_discord"],
+  ] as const;
+  const button = (provider: string) =>
+    screen.getByRole("button", { name: `Sign in with ${provider}` });
+
+  it("shows GitHub, Google and Discord, then the email link, in that order, and no other sign-in button", () => {
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+    const inOrder = [
+      button("GitHub"),
+      button("Google"),
+      button("Discord"),
+      screen.getByRole("link", { name: "Sign in with email" }),
+    ];
+    for (let i = 1; i < inOrder.length; i++) {
+      expect(
+        inOrder[i - 1]!.compareDocumentPosition(inOrder[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(screen.getAllByRole("button", { name: /^Sign in with / })).toHaveLength(3);
+    for (const [provider] of PROVIDERS) expect(button(provider)).toHaveClass("primary");
+  });
+
+  it.each(PROVIDERS)(
+    "Sign in with %s calls Clerk's sso once with %s, the return path and the callback path, and keeps the return path",
+    async (provider, strategy) => {
+      const user = userEvent.setup();
+      render(
+        <SignedOutOverview sessionEnded={false} returnPath="/setup/github?installation_id=1" />,
+      );
+
+      await user.click(button(provider));
+      expect(clerk.ssoCalls).toEqual([
+        {
+          strategy,
+          redirectUrl: "/setup/github?installation_id=1",
+          redirectCallbackUrl: "/sso-callback",
+        },
+      ]);
+      expect(sessionStorage.getItem("warden.returnPath")).toBe("/setup/github?installation_id=1");
+      expect(button(provider)).toHaveAttribute("aria-busy", "true");
+    },
+  );
+
+  it.each(PROVIDERS)(
+    "when %s's sso fails, says that provider's line, and every button is idle again, so the next press starts its sign-in",
+    async (provider) => {
+      clerk.sso = async () => ({ error: new Error(`${provider} is not enabled`) });
+      const user = userEvent.setup();
+      render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+      await user.click(button(provider));
+      const line = await screen.findByRole("alert");
+      expect(line).toHaveTextContent(
+        `${provider} sign-in couldn't start. Try again, or sign in with email.`,
+      );
+      expect(signInFailed(provider)).toBe(
+        `${provider} sign-in couldn't start. Try again, or sign in with email.`,
+      );
+      for (const [other] of PROVIDERS) {
+        expect(button(other)).not.toHaveAttribute("aria-busy");
+        expect(button(other)).not.toHaveAttribute("aria-disabled");
+      }
+
+      clerk.sso = async () => ({ error: null });
+      for (const [other] of PROVIDERS) await user.click(button(other));
+      expect(clerk.ssoCalls.map((call) => call.strategy)).toEqual([
+        PROVIDERS.find(([name]) => name === provider)![1],
+        "oauth_github",
+      ]);
+      // GitHub's start answered without an error, so the page is leaving: the line is cleared, and the rest wait.
+      expect(line).toBeEmptyDOMElement();
+    },
+  );
+
+  it("while one sign-in starts, the other buttons start nothing and say so (aria-disabled, not busy)", async () => {
+    const first = deferred<{ error: unknown }>();
+    clerk.sso = () => first.promise;
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+    await user.click(button("Google"));
+    expect(button("Google")).toHaveAttribute("aria-busy", "true");
+    for (const other of ["GitHub", "Discord"]) {
+      expect(button(other)).toHaveAttribute("aria-disabled", "true");
+      expect(button(other)).not.toHaveAttribute("aria-busy");
+      await user.click(button(other));
+    }
+    expect(clerk.ssoCalls.map((call) => call.strategy)).toEqual(["oauth_google"]);
+
+    await act(async () => first.resolve({ error: new Error("refused") }));
+    expect(screen.getByRole("alert")).toHaveTextContent(signInFailed("Google"));
+    for (const other of ["GitHub", "Discord"]) {
+      expect(button(other)).not.toHaveAttribute("aria-disabled");
+    }
+  });
 });
 
 /** Clerk's answer to a new sign-in while its client already holds a session: a 400 with `session_exists`. */

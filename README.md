@@ -11,8 +11,8 @@ about a Finding. A person fixes it, or, for risky agent configuration, merges a 
 
 ![Warden's landing page: "Secure agents. Secure business.", beside an example Agent session in which the Judge flags a secret sent off the machine](docs/images/landing.png)
 
-**Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Sign-in is through Clerk, and
-you join a Team there by Invitation, so without one you may not get past sign-in.
+**Live app:** [warden-4yxtzarx4q-ew.a.run.app](https://warden-4yxtzarx4q-ew.a.run.app). Warden is open to anyone: sign in
+with GitHub, Google, Discord or email (through Clerk), then join a Team by Invitation or create your own.
 
 **Showcase:** [Warden on the Turing College showcase](https://showcase.turingcollege.com/project/8b59cfb1-ffde-4f3a-a28f-4a1ed3d3dea6).
 

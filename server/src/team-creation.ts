@@ -215,11 +215,13 @@ function clerkAnswer(error: unknown): { status?: number; clerkCode?: string } {
   return { status: error.status, clerkCode: error.errors[0]?.code };
 }
 
+/** Not on the list, and not let in by the Discord server: the same words, naming no community (#1721). */
+const NOT_OPEN_TO_YOU_YET =
+  "Creating a Team isn't open to you yet; you can still join a Team by Invitation";
+
 const REFUSALS: Record<TeamCreationRefusalReason, string> = {
-  not_on_team_creators_list:
-    "Creating a Team isn't open to you yet; you can still join a Team by Invitation",
-  not_in_discord_server:
-    "Creating a Team is open to the Discord server's members; you can still join a Team by Invitation",
+  not_on_team_creators_list: NOT_OPEN_TO_YOU_YET,
+  not_in_discord_server: NOT_OPEN_TO_YOU_YET,
   not_signed_in_with_discord:
     "Sign in with Discord to create a Team; you can still join a Team by Invitation",
 };
