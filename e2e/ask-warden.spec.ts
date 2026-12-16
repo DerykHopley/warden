@@ -91,15 +91,15 @@ const slidIn = (page: Page) =>
 /** The viewport's right edge, left of any scroll bar: where a pinned panel ends. */
 const viewportRight = (page: Page) => page.evaluate(() => document.documentElement.clientWidth);
 
-/** Pins the panel at 1400px wide, from the closed button. */
-async function pinnedAt1400(page: Page) {
-  await openAt(page, 1400);
+/** Pins the panel at the given width (1400px by default), from the closed button. */
+async function pinnedAt(page: Page, width = 1400) {
+  await openAt(page, width);
   await askWarden(page).click();
   await panel(page).getByRole("button", { name: "Pin" }).click();
   await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
 }
 
-// The starting state by width: closed at 1024px (the floating test) and at 1400px (pinnedAt1400) opens from the
+// The starting state by width: closed at 1024px (the floating test) and at 1400px (pinnedAt) opens from the
 // button; pinned at 1700px is story 9's. Each width's rule is panel.test.ts's.
 
 test("opened at 1024px, the panel floats over the page beside the sidebar; Esc closes it and puts focus back on its button", async ({
@@ -193,7 +193,7 @@ test("story 9: at 1100px New chat, Clear chat and Pin are icon buttons named by 
 });
 
 test("pinned at 1400px, the page ends at or left of the panel's left edge", async ({ page }) => {
-  await pinnedAt1400(page);
+  await pinnedAt(page);
   const main = (await page.locator("main.page").boundingBox())!;
   const box = (await panel(page).boundingBox())!;
   expect(main.x + main.width).toBeLessThanOrEqual(box.x);
@@ -202,18 +202,21 @@ test("pinned at 1400px, the page ends at or left of the panel's left edge", asyn
 
 // #1719: the page behind the panel scrolled down a step at each key while a question was typed. Pinned at 1600px; at
 // 1024px Pin isn't offered (from 1100px), so the panel opens floating there, as a pinned choice shows at that width.
-for (const width of [1600, 1024] as const) {
+for (const { width, open } of [
+  { width: 1600, open: (page: Page) => pinnedAt(page, 1600) },
+  {
+    width: 1024,
+    open: async (page: Page) => {
+      await openAt(page, 1024);
+      await askWarden(page).click();
+      await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+    },
+  },
+]) {
   test(`typing a long question into Ask Warden at ${width}px leaves the page's scroll where it was (#1719)`, async ({
     page,
   }) => {
-    await openAt(page, width);
-    await askWarden(page).click();
-    if (width === 1600) {
-      await panel(page).getByRole("button", { name: "Pin" }).click();
-      await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
-    } else {
-      await expect(panel(page)).toHaveAttribute("data-shown", "floating");
-    }
+    await open(page);
     // The page has room to scroll down, so a scroll would show.
     expect(
       await page.evaluate(
@@ -234,7 +237,7 @@ for (const width of [1600, 1024] as const) {
 
 // The keys' steps and limits, and aria-valuenow, are AskWardenPanel.test.tsx's; here, that a real key moves the panel.
 test("the divider takes focus; → narrows and ← widens the panel by 24px", async ({ page }) => {
-  await pinnedAt1400(page);
+  await pinnedAt(page);
   await divider(page).focus();
   await expect(divider(page)).toBeFocused();
 
@@ -247,7 +250,7 @@ test("the divider takes focus; → narrows and ← widens the panel by 24px", as
 test("dragging the divider past either end stops at 680 or 320px, and stores the width when the drag ends", async ({
   page,
 }) => {
-  await pinnedAt1400(page);
+  await pinnedAt(page);
   const right = await viewportRight(page);
   const grip = (await divider(page).boundingBox())!;
   const y = grip.y + grip.height / 2;
@@ -296,7 +299,7 @@ test("at 1100px, dragging the divider past the cap stops at the width that leave
 test("a person's choice survives a reload and wins over the width default: pinned at a width, at 1400px", async ({
   page,
 }) => {
-  await pinnedAt1400(page);
+  await pinnedAt(page);
   await divider(page).focus();
   await page.keyboard.press("ArrowLeft");
   await page.reload();
@@ -745,7 +748,7 @@ const HEADER_ROWS = [390, 1024, 1600, "pinned at 320px"] as const;
  */
 async function headerOpened(page: Page, row: (typeof HEADER_ROWS)[number]) {
   if (row === "pinned at 320px") {
-    await pinnedAt1400(page);
+    await pinnedAt(page);
     const grip = (await divider(page).boundingBox())!;
     const y = grip.y + grip.height / 2;
     await page.mouse.move(grip.x + grip.width / 2, y);
