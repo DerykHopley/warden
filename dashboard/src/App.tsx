@@ -17,6 +17,7 @@ import {
 } from "react";
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
+import { FEEDBACK_PATH, FeedbackFooter, FeedbackPage } from "./Feedback.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import type { HeaderStart } from "./first-day.ts";
 import { firstDayHeaderShows } from "./first-day-path.ts";
@@ -351,6 +352,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const outsideATeam = me.result !== "loading" && me.result.kind === "team-not-opened";
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
+  // The Feedback page (#1712), opened by its address: in a Team or not, as only Operators read it, whoever they are.
+  // The server answers anyone else 404, and the page says there's no page here.
+  const readsFeedback = signedIn !== null && landing === null && path === FEEDBACK_PATH;
   // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
@@ -527,7 +531,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {(noTeam || namesTeam) && (
+          {readsFeedback && <FeedbackPage getToken={getToken} onSessionEnded={onSessionEnded} />}
+          {(noTeam || namesTeam) && !readsFeedback && (
             <NameYourTeamPage
               getToken={getToken}
               onSessionEnded={onSessionEnded}
@@ -535,7 +540,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               invitations={noTeam ? switcher : null}
             />
           )}
-          {signedIn !== null && !noTeam && !namesTeam && page === undefined && (
+          {signedIn !== null && !noTeam && !namesTeam && !readsFeedback && page === undefined && (
             <p className="muted">There's no page here. Choose one above.</p>
           )}
           {signedIn !== null && !noTeam && page !== undefined && (
@@ -552,6 +557,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
             />
           )}
         </main>
+        {/* For anyone signed in, on every page, whether or not they're in a Team (#1712). */}
+        <FeedbackFooter getToken={getToken} onSessionEnded={onSessionEnded} />
       </div>
       {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
           is focused (pressed in Your sessions). */}

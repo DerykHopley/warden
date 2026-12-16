@@ -1,5 +1,5 @@
 // The Kysely table types for what the migrations in server/migrations make. Every table here but the CVE snapshot's
-// (last, and named in `NOT_TEAM_DATA`) is Team-owned and kept apart by row-level security (ADR 0006);
+// and Feedback's (last, and named in `NOT_TEAM_DATA`) is Team-owned and kept apart by row-level security (ADR 0006);
 // `findUnprotectedTables` checks that on the real schema. The enum columns
 // carry the contracts' types, which the migrations' check constraints match.
 import type { ColumnType, Generated, JSONColumnType } from "kysely";
@@ -509,5 +509,21 @@ export interface Database {
     advisory: string;
     ranges: { introduced: string | null; fixed: string | null; last_affected: string | null }[];
     fixed: string[];
+  };
+
+  /**
+   * A piece of Feedback (0042_feedback, #1712): its sender's, not a Team's, so under no row-level security. Read and
+   * written only by server/src/feedback.ts: sent, listed and deleted, never changed.
+   */
+  feedback: {
+    id: string;
+    /** The sender's Clerk user id. */
+    user_id: string;
+    text: string;
+    /** The dashboard path it was sent from. */
+    page: string;
+    /** "You can contact me about this": only then does an Operator see the sender's email. */
+    contact_ok: boolean;
+    sent_at: Generated<Date>;
   };
 }

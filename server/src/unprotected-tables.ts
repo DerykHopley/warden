@@ -21,6 +21,10 @@ const NOT_TEAM_DATA: Record<string, string> = {
   cve_kev: CVE_REFERENCE_DATA("CISA's Known Exploited Vulnerabilities entries"),
   cve_epss: CVE_REFERENCE_DATA("FIRST's EPSS scores"),
   cve_osv: CVE_REFERENCE_DATA("OSV's affected and fixed versions"),
+  // The owner's decision on #1712 (0042_feedback).
+  feedback:
+    "Feedback belongs to its sender, not a Team, and holds no Team data; only server/src/feedback.ts reads or " +
+    "writes it, whose checks keep it to its sender's send and the Operators' reads and deletes",
 };
 
 // Protected: row-level security enabled and forced (so the owner is bound too), with a Team policy covering each of

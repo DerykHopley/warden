@@ -122,6 +122,7 @@ import {
   type Team,
 } from "./session.ts";
 import { DISCORD_SERVER } from "./fake-discord.ts";
+import { EDITH } from "./fake-clerk.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -689,6 +690,9 @@ export default async function globalSetup() {
           // have someone the list lets in (spec #845, story 3); and Marlyn, likewise, whose new Team's Admin skips
           // inviting on Me (e2e/me.spec.ts, #1533).
           WARDEN_TEAM_CREATORS: [RUTH.userId, MARLYN.userId].join(","),
+          // The Operators list (#1712): Edith alone, in no Team, so e2e/feedback.spec.ts reads and deletes Feedback
+          // as her, and everyone else, Admins included, gets the Feedback page's 404.
+          WARDEN_OPERATORS: EDITH.userId,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
           WARDEN_PROFILE_SECRETS_KEY: profileSecretsKey.toString("hex"),

@@ -1536,3 +1536,66 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
     expect(screen.getByText(ON_WORDS)).toBeInTheDocument();
   });
 });
+
+describe("Feedback in the shell (#1712)", () => {
+  const onePiece = () =>
+    json(200, {
+      feedback: [
+        {
+          id: "00000000-0000-4000-8000-000000000001",
+          text: "The Findings page is clear.",
+          page: "/findings",
+          sentAt: "2026-12-15T10:00:00.000Z",
+          contactOk: false,
+          email: null,
+        },
+      ],
+    });
+
+  it.each([
+    { state: "in a Team", team: "org_a", role: "member", path: "/people" },
+    { state: "with no Team", team: null, role: null, path: "/" },
+  ])("$state, the page footer has the Feedback link", async ({ team, role, path }) => {
+    window.history.replaceState(null, "", path);
+    clerk.auth.orgId = team;
+    serve({ me: () => me(team, role), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    await vi.waitFor(() => expect(callsTo("/api/me").length).toBeGreaterThan(0));
+    const footer = within(await screen.findByRole("contentinfo"));
+    expect(footer.getByRole("button", { name: "Feedback" })).toBeVisible();
+    // Outside the page's main area, so a page change never takes it away.
+    expect(within(screen.getByRole("main")).queryByRole("button", { name: "Feedback" })).toBeNull();
+  });
+
+  it.each([
+    { state: "with no Team", team: null, role: null },
+    { state: "in a Team", team: "org_a", role: "admin" },
+  ])(
+    "$state, /feedback opened directly shows an Operator the Feedback page",
+    async ({ team, role }) => {
+      window.history.replaceState(null, "", "/feedback");
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), feedback: onePiece });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { level: 1, name: "Feedback" })).toBeVisible();
+      expect(main.getByText("The Findings page is clear.")).toBeVisible();
+      expect(main.queryByRole("form", { name: "Name your Team" })).toBeNull();
+      expect(screen.queryByText("There's no page here. Choose one above.")).toBeNull();
+      expect(location.pathname).toBe("/feedback");
+    },
+  );
+
+  it("to anyone else, /feedback says there's no page here, as the API's 404 does", async () => {
+    window.history.replaceState(null, "", "/feedback");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "admin"), feedback: () => json(404, { error: "Not found" }) });
+    render(<App />);
+
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByText("There's no page here.")).toBeVisible();
+    expect(main.queryByRole("heading", { name: "Feedback" })).toBeNull();
+  });
+});

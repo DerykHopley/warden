@@ -74,7 +74,7 @@ test("Tab reaches the Level line's link, What Warden checked's button, each card
     "a:see the journey",
     "button:Show the Rules by topic",
   ]);
-  const reached = await tabThrough(page, 5 + 14 + 7 + 2);
+  const reached = await tabThrough(page, 5 + 14 + 7 + 3);
 
   // eslint-disable-next-line warden/no-evaluate-all -- CSS selectors only: no accessible name to compute
   const cards = await page.locator(".finding-card .card-title").allTextContents();
@@ -91,10 +91,12 @@ test("Tab reaches the Level line's link, What Warden checked's button, each card
   expect(reached.slice(0, 5)).toEqual(cards.map((title) => `card:${title}`));
   expect(reached.slice(5, 19)).toEqual(tabs);
   expect(reached.slice(19, 26)).toEqual(rows.map((title) => `row:${title}`));
-  // After the last row, the closed Ask Warden panel's button; then focus leaves the page's controls. Grace's stored
-  // conversation (#1188) may hold turns from other chat tests, so the button's "· N messages" isn't fixed here.
-  expect(reached[26]).toMatch(/^button:Ask Warden( · \d+ messages?)?$/);
-  expect(reached.slice(27)).toEqual(["body"]);
+  // After the last row, the page footer's Feedback (#1712), then the closed Ask Warden panel's button; then focus
+  // leaves the page's controls. Grace's stored conversation (#1188) may hold turns from other chat tests, so the
+  // button's "· N messages" isn't fixed here.
+  expect(reached[26]).toBe("button:Feedback");
+  expect(reached[27]).toMatch(/^button:Ask Warden( · \d+ messages?)?$/);
+  expect(reached.slice(28)).toEqual(["body"]);
 });
 
 test("Tab reaches the open panel's controls after the page's, in order, and then leaves them", async ({
@@ -109,8 +111,10 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   // and none waits on it (#87).
   await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
 
+  // The page footer's Feedback (#1712) ends the page's controls, before the panel's.
   await lastRow.focus();
-  expect(await tabThrough(page, 10)).toEqual([
+  expect(await tabThrough(page, 11)).toEqual([
+    "button:Feedback",
     "button:New chat",
     "button:Clear chat",
     "button:Pin",
@@ -126,7 +130,8 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   await panel.getByRole("button", { name: "Pin" }).click();
   await expect(panel).toHaveAttribute("data-shown", "pinned");
   await lastRow.focus();
-  expect(await tabThrough(page, 11)).toEqual([
+  expect(await tabThrough(page, 12)).toEqual([
+    "button:Feedback",
     "div:Resize Ask Warden",
     "button:New chat",
     "button:Clear chat",

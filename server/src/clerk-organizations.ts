@@ -2,6 +2,7 @@
 // lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization. Team
 // creation creates an Organization, and deletes one it couldn't write a Team for (spec #845).
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
+import type { SenderEmails } from "./feedback.ts";
 import type {
   ClerkInvitationRequest,
   ClerkInvited,
@@ -254,6 +255,45 @@ export function clerkDiscordToken(api: DiscordTokenApi): DiscordTokens {
         token: first.token,
         scopes: Array.isArray(first.scopes) ? first.scopes : undefined,
       };
+    },
+  };
+}
+
+/**
+ * The call the Feedback list makes (#1712), as `createClerkClient(...).users` has it in @clerk/backend 3.32.0: one
+ * `GET /users` filtered to these ids (Clerk takes up to 100), with no count request beside it as `getUserList` makes.
+ */
+export type SenderEmailApi = {
+  getUserListWithoutCount(params: { userId?: string[]; limit?: number }): Promise<{
+    data: {
+      id: string;
+      primaryEmailAddressId: string | null;
+      emailAddresses: { id: string; emailAddress: string }[];
+    }[];
+  }>;
+};
+
+/** Clerk takes up to 100 user ids in one list call. */
+const USER_IDS_PER_CALL = 100;
+
+/**
+ * Feedback senders' primary emails from Clerk, as the SDK's `User.primaryEmailAddress` finds it: the address whose id
+ * is `primaryEmailAddressId`. A sender Clerk no longer holds, or one with no primary email, is left out. A refusal
+ * throws as it came. It keeps nothing and logs nothing.
+ */
+export function clerkSenderEmails(api: SenderEmailApi): SenderEmails {
+  return {
+    emailsOf: async (userIds) => {
+      const emails = new Map<string, string>();
+      for (let start = 0; start < userIds.length; start += USER_IDS_PER_CALL) {
+        const userId = userIds.slice(start, start + USER_IDS_PER_CALL);
+        const { data } = await api.getUserListWithoutCount({ userId, limit: userId.length });
+        for (const user of data) {
+          const primary = user.emailAddresses.find(({ id }) => id === user.primaryEmailAddressId);
+          if (primary !== undefined) emails.set(user.id, primary.emailAddress);
+        }
+      }
+      return emails;
     },
   };
 }

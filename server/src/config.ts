@@ -45,6 +45,20 @@ const optionalKey = optional
 /** A Clerk user id, as a session token's `sub` holds it. */
 const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
 
+/**
+ * An optional list of Clerk user ids, comma-separated, each trimmed: empty when unset or empty, so a list of who may
+ * do something fails closed. Anything in it that isn't a Clerk user id refuses the whole setting, never printing it.
+ */
+const clerkUserIds = optional.transform((value, ctx) => {
+  if (value === undefined) return [];
+  const ids = value.split(",").map((id) => id.trim());
+  if (!ids.every((id) => CLERK_USER_ID.test(id))) {
+    ctx.addIssue({ code: "custom", message: "holds something that isn't a Clerk user id" });
+    return z.NEVER;
+  }
+  return ids;
+});
+
 const Env = z.object({
   CLERK_SECRET_KEY: required,
   CLERK_JWT_KEY: optional,
@@ -92,15 +106,12 @@ const Env = z.object({
    * Who may create a new Team (#723): Clerk user ids, comma-separated. Unset or empty, nobody may: the list fails
    * closed, so invite-only doesn't rest on the Clerk Dashboard's sign-up setting alone.
    */
-  WARDEN_TEAM_CREATORS: optional.transform((value, ctx) => {
-    if (value === undefined) return [];
-    const ids = value.split(",").map((id) => id.trim());
-    if (!ids.every((id) => CLERK_USER_ID.test(id))) {
-      ctx.addIssue({ code: "custom", message: "holds something that isn't a Clerk user id" });
-      return z.NEVER;
-    }
-    return ids;
-  }),
+  WARDEN_TEAM_CREATORS: clerkUserIds,
+  /**
+   * Who reads and deletes Feedback (#1712), the Operators: Clerk user ids, comma-separated, read as the Team creators
+   * are. Unset or empty, nobody does: the list fails closed, and the Feedback page and its API answer 404 to everyone.
+   */
+  WARDEN_OPERATORS: clerkUserIds,
   /**
    * The Team creation limit (spec #845, ADR 0011): `discord` (the default, unset or empty) lets in the Discord server's
    * members and the Team creators list; `open` lets anyone in. Any other value, in any case, stops the start.
@@ -240,6 +251,8 @@ export type Config = {
   judgeLocalhost: boolean;
   /** WARDEN_TEAM_CREATORS: the Clerk user ids who may create a new Team; empty, nobody may. */
   teamCreators: string[];
+  /** WARDEN_OPERATORS: the Clerk user ids who read and delete Feedback (#1712); empty, nobody does. */
+  operators: string[];
   /** WARDEN_TEAM_CREATION_LIMIT: who besides the Team creators list may create a Team (spec #845). */
   teamCreationLimit: TeamCreationLimit;
   /** WARDEN_DISCORD_SERVER_ID: the Discord server `discord` checks; none, and `discord` is the Team creators list alone. */
@@ -332,6 +345,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     profileSecretsKey: data.WARDEN_PROFILE_SECRETS_KEY,
     judgeLocalhost,
     teamCreators: data.WARDEN_TEAM_CREATORS,
+    operators: data.WARDEN_OPERATORS,
     teamCreationLimit: data.WARDEN_TEAM_CREATION_LIMIT,
     discordServerId: data.WARDEN_DISCORD_SERVER_ID,
     openRouterApiKey: data.OPENROUTER_API_KEY,

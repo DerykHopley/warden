@@ -150,9 +150,124 @@ body {
   container: app-column / inline-size;
 }
 
-/* Room under the page's last line for the closed panel's button, which floats over the page's bottom right. */
-.app-column .page {
-  padding-bottom: 96px;
+/* The page footer (#1712), under the page in the same column, after a --line rule: the Feedback link, then its line
+   ("Sent. …") beside it, or its form under it once opened, at most 640px wide. Its links line up with the page's
+   1480px column. It holds the room under the column's last line for the closed panel's button, which floats over the
+   bottom right, so the button never covers the form or its line. */
+.app-footer {
+  border-top: 1px solid var(--line);
+}
+
+.app-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 8px 16px 96px;
+}
+
+/* A text button at whatever y the page's height leaves it: 45px, as Firefox measures a 44px box there just under 44. */
+button.feedback-link {
+  min-height: 45px;
+}
+
+.feedback-sent {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.feedback-sent:empty {
+  display: none;
+}
+
+/* The form takes the footer's whole row, so it always wraps under the link (a capped row would fit beside it from
+   about 700px), and its own parts hold the 640px cap; its tick box stays at the left like the Laptop profile's. */
+.feedback-form {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 12px;
+  margin: 8px 0 0;
+}
+
+.feedback-form > * {
+  max-width: 640px;
+}
+
+.feedback-form .check {
+  align-self: flex-start;
+}
+
+/* The form's line (why it wasn't sent) stays in the page while empty, so a screen reader hears its words change, but
+   takes no room until it has some. */
+.feedback-line {
+  margin: 0;
+}
+
+.feedback-line:empty {
+  display: none;
+}
+
+/* The Feedback page (#1712), an Operator's: one entry per piece, newest first, each on --surface with its text, then
+   its page, time and email under labels in --muted, then Delete, or its confirm in its place. A long word or address
+   wraps inside the entry at any width. */
+.feedback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+  margin-top: 16px;
+}
+
+.feedback-piece {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.feedback-text {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feedback-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: center;
+  margin: 0 0 12px;
+  font-size: 0.875rem;
+}
+
+/* Each label and its value is a row of the list's grid: their pair's div adds no box of its own. */
+.feedback-facts > div {
+  display: contents;
+}
+
+.feedback-facts dt {
+  color: var(--muted);
+}
+
+.feedback-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The sender's email, a mailto link: a 45px-high target, as the footer's link. */
+.feedback-facts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 45px;
+  color: var(--accent);
+}
+
+.feedback-piece .delete-confirm {
+  margin: 0;
 }
 
 .card {

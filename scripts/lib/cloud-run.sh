@@ -191,6 +191,15 @@ team_creators_problem() {
   fi
 }
 
+# Prints the problem with WARDEN_OPERATORS (who reads Feedback, #1712), or nothing when it's unset or empty (nobody)
+# or in the Team creators' form, which loadConfig reads it in too. The list itself is never printed.
+operators_problem() {
+  local operators=${WARDEN_OPERATORS:-}
+  if [[ -n $operators ]] && ! ascii_match "$operators" "$TEAM_CREATORS_PATTERN"; then
+    echo "WARDEN_OPERATORS must be $TEAM_CREATORS_RULE"
+  fi
+}
+
 # <message>: the message, then exit 1.
 fail() {
   echo "$PROGRAM: $1" >&2

@@ -42,6 +42,7 @@ import {
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
+import type { Feedback } from "./feedback.ts";
 import type { FirstDayStartOf } from "./first-day-start.ts";
 import {
   DecisionRefused,
@@ -86,6 +87,8 @@ export type AppDeps = {
   members: Members;
   /** `POST /api/teams` (spec #845): the Team creation limit, Clerk's Organization and the Team, together. */
   teamCreation: TeamCreation;
+  /** `/api/feedback` (#1712): any signed-in person sends a piece; only the Operators list and delete them. */
+  feedback: Feedback;
   /** The Findings module, with each module's move rule, through withTeam on the server's pool. */
   findings: Findings;
   /** Queued Scans, through withTeam on the server's pool. */
@@ -955,6 +958,26 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const session = await signIn(c);
     if (session instanceof Response) return session;
     return deps.teamCreation.answer(c, session);
+  });
+
+  // Feedback (#1712): any signed-in person, in a Team or not, so signIn alone. Reading and deleting answer 404 to
+  // everyone but an Operator, which the Feedback module decides.
+  app.post("/api/feedback", async (c) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    return deps.feedback.send(c, session);
+  });
+
+  app.get("/api/feedback", async (c) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    return deps.feedback.list(c, session);
+  });
+
+  app.delete("/api/feedback/:id", async (c) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    return deps.feedback.remove(c, session, pathId(c.req.param("id")));
   });
 
   for (const mountModule of deps.moduleRoutes) mountModule(app, requireRole);

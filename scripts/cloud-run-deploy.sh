@@ -41,6 +41,9 @@
 #        WARDEN_TEAM_CREATORS (Clerk user ids, comma-separated; optional, in the form the server reads, checked before
 #        anything changes, never printed): set, the revision gets it as given, and those people may create a new Team;
 #        unset or empty, it gets none, and the list is empty. A preview reads the same list. No job gets it.
+#        WARDEN_OPERATORS (Clerk user ids, comma-separated; optional, in the same form, checked the same way, never
+#        printed; #1712): set, the revision gets it as given, and those people read and delete Feedback; unset or
+#        empty, it gets none, and nobody does. A preview reads the same list. No job gets it.
 #        WARDEN_TEAM_CREATION_LIMIT (discord or open) and WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional
 #        and in the form the server reads, checked before anything changes (#900): set, the revision gets each as
 #        given; unset or empty, it gets none, and the server's default holds (discord with no Discord server: only the
@@ -180,6 +183,11 @@ deploy_revision() {
   if [[ -n ${WARDEN_TEAM_CREATORS:-} ]]; then
     env+=("WARDEN_TEAM_CREATORS=$WARDEN_TEAM_CREATORS")
   fi
+  # Who reads Feedback (#1712), likewise: only when set, as given (main checked its form); unset or empty, the revision
+  # gets none, and nobody reads Feedback. The Scan Jobs never get it.
+  if [[ -n ${WARDEN_OPERATORS:-} ]]; then
+    env+=("WARDEN_OPERATORS=$WARDEN_OPERATORS")
+  fi
   # The Judge's three, only when WARDEN_JUDGE_KEYS is set, as for the Scan Job (update_scan_job): Ask Warden (#1135)
   # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them (the threat
   # model's accepted residual risk on previews sharing the OpenRouter key). Unset or empty, the revision gets none,
@@ -289,6 +297,9 @@ main() {
   local problems
   problems=$(team_creation_settings_problems)
   [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"
+  # The Operators (#1712), in the same form and likewise never printed.
+  problem=$(operators_problem)
+  [[ -z $problem ]] || usage_error "$problem"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
 

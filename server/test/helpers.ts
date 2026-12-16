@@ -34,6 +34,7 @@ import {
   type Findings,
   type TransactionLimits,
 } from "../src/findings/index.ts";
+import { createFeedback, type SenderEmails } from "../src/feedback.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createFirstDayStart } from "../src/first-day-start.ts";
 import type { Database } from "../src/schema.ts";
@@ -884,6 +885,11 @@ export function testApp(options: {
    * by default, so the leave step closes nothing.
    */
   closeLeaversDevices?: CloseLeaversDevices;
+  /**
+   * Feedback's pool (the app's role), Operators and Clerk email lookup (#1712), as index.ts wires them; none by default,
+   * so its routes fail as with no database.
+   */
+  feedback?: { pool: pg.Pool; operators?: string[]; senderEmails?: SenderEmails };
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -927,6 +933,14 @@ export function testApp(options: {
         clerkTimeoutMs: options.teamCreation?.clerkTimeoutMs,
         now: options.teamCreation?.now,
       }),
+      feedback: options.feedback
+        ? createFeedback({
+            pool: options.feedback.pool,
+            operators: options.feedback.operators ?? [],
+            senderEmails: options.feedback.senderEmails ?? { emailsOf: clerkRefuses },
+            logger,
+          })
+        : { send: noDatabase, list: noDatabase, remove: noDatabase },
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,

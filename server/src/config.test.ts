@@ -112,6 +112,7 @@ describe("loadConfig", () => {
       "WARDEN_SCAN_JOB",
       "WARDEN_PSEUDONYM_KEY",
       "WARDEN_TEAM_CREATORS",
+      "WARDEN_OPERATORS",
     ].flatMap((name) => WHITESPACE.map((blank) => [name, blank])),
   )("reads a whitespace-only %s %j as unset", (name, blank) => {
     expect(loadConfig({ ...env, [name]: blank })).toEqual(loadConfig(env));
@@ -720,6 +721,29 @@ describe("loadConfig", () => {
     ])("refuses %s, naming the variable and never its value", (_name, value) => {
       const error = configError(() => loadConfig({ ...env, WARDEN_TEAM_CREATORS: value }));
       expect(error.variables).toEqual(["WARDEN_TEAM_CREATORS"]);
+      expect(error.message).not.toContain(value);
+    });
+  });
+
+  describe("the Operators (WARDEN_OPERATORS, #1712)", () => {
+    it("is empty, so nobody reads Feedback, when unset or empty", () => {
+      expect(loadConfig(env).operators).toEqual([]);
+      expect(loadConfig({ ...env, WARDEN_OPERATORS: "" }).operators).toEqual([]);
+    });
+
+    it("reads Clerk user ids, comma-separated, trimming spaces", () => {
+      expect(loadConfig({ ...env, WARDEN_OPERATORS: "user_2abc, user_e2e_ada" }).operators).toEqual(
+        ["user_2abc", "user_e2e_ada"],
+      );
+    });
+
+    it.each([
+      ["an email address", "owner@example.com"],
+      ["an empty entry", "user_2abc,,user_3def"],
+      ["an organization id", "org_2abc"],
+    ])("refuses %s, naming the variable and never its value", (_name, value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_OPERATORS: value }));
+      expect(error.variables).toEqual(["WARDEN_OPERATORS"]);
       expect(error.message).not.toContain(value);
     });
   });
