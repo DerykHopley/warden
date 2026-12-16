@@ -59,6 +59,7 @@ import {
   newTeam,
   seedFinding,
   sessionToken,
+  spentInTotal,
   testApp,
   testKey,
 } from "./helpers.ts";
@@ -567,13 +568,13 @@ describe("POST /api/chat/answers at the asker's Total spending limit (#1710)", (
     const rows = await ledger(team);
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.person_id)).toEqual([asker, asker]);
-    expect(await limitedSpending.spentInTotal(team, asker)).toBeCloseTo(USAGE.cost, 10);
+    expect(await spentInTotal(withTeam, team, asker)).toBeCloseTo(USAGE.cost, 10);
   });
 
   it("answers 429 person_total with the thank-you words and no call once the asker's spending in another Team reached the limit", async () => {
     const asker = newAsker();
     const elsewhere = await askerTeam(asker);
-    while ((await limitedSpending.spentInTotal(elsewhere.team, asker)) < TOTAL_SPENDING_LIMIT_USD) {
+    while ((await spentInTotal(withTeam, elsewhere.team, asker)) < TOTAL_SPENDING_LIMIT_USD) {
       const reserved = await limitedSpending.reserve(elsewhere.team, {
         path: "judge",
         model: "test/judge-model",

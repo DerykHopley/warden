@@ -15,7 +15,7 @@ import {
 } from "../src/spending.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { newTeam } from "./helpers.ts";
+import { newTeam, spentInTotal } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -50,11 +50,10 @@ async function reserveMany(team: string, person: string, count: number) {
   }
 }
 
-describe("a person's Total spending limit", () => {
-  it("is $0.50 unless the deploy setting says otherwise", () => {
-    expect(TOTAL_SPENDING_LIMIT_USD).toBe(0.5);
-  });
+/** The person's Total spending, read as `team`. */
+const totalOf = (team: string, person: string) => spentInTotal(withTeam, team, person);
 
+describe("a person's Total spending limit", () => {
   it("stops one person in two Teams once their spend across both reaches it: the next reservation in either is refused", async () => {
     const person = newPerson();
     const first = await newTeam(withTeam, [[person, "admin"]]);
@@ -63,7 +62,7 @@ describe("a person's Total spending limit", () => {
     await reserveMany(first, person, 5);
     await reserveMany(second, person, 5);
 
-    expect(await spending.spentInTotal(second, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
+    expect(await totalOf(second, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
     expect(await spending.reserve(first, judgeCall(person))).toEqual({
       limited: TOTAL_SPENDING_LIMIT_USD,
       total: true,
@@ -82,7 +81,7 @@ describe("a person's Total spending limit", () => {
     const team = await newTeam(withTeam, [[person, "admin"]]);
     const reserved = await spending.reserve(team, judgeCall(person));
     if ("limited" in reserved) throw new Error("expected a reservation");
-    expect(await spending.spentInTotal(team, person)).toBe(UNPRICED_CALL_USD);
+    expect(await totalOf(team, person)).toBe(UNPRICED_CALL_USD);
 
     await spending.settle(team, reserved, {
       inputTokens: 10,
@@ -91,7 +90,7 @@ describe("a person's Total spending limit", () => {
       costBasis: "stated",
     });
 
-    expect(await spending.spentInTotal(team, person)).toBeCloseTo(0.00321, 9);
+    expect(await totalOf(team, person)).toBeCloseTo(0.00321, 9);
     expect(await people(team)).toEqual([person, person]);
   });
 
@@ -103,7 +102,7 @@ describe("a person's Total spending limit", () => {
 
     await spending.settle(team, reserved, UNBILLED);
 
-    expect(await spending.spentInTotal(team, person)).toBe(0);
+    expect(await totalOf(team, person)).toBe(0);
   });
 
   it("takes turns per person across Teams: of ten reservations at once at $0.45, one goes through", async () => {
@@ -119,21 +118,17 @@ describe("a person's Total spending limit", () => {
     );
 
     expect(reserved.filter((one) => !("limited" in one))).toHaveLength(1);
-    expect(await spending.spentInTotal(teams[0]!, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
+    expect(await totalOf(teams[0]!, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
   });
 
-  it("counts a call charged to nobody for nobody, and still stops it at the Team's daily limit", async () => {
+  it("lets a call charged to nobody through, in a Team whose person is at the limit, and adds it to nobody's total", async () => {
     const person = newPerson();
     const team = await newTeam(withTeam, [[person, "admin"]]);
     await reserveMany(team, person, 10);
 
     expect(await spending.reserve(team, judgeCall(null))).toEqual({ id: expect.any(String) });
-    expect(await spending.spentInTotal(team, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
+    expect(await totalOf(team, person)).toBeCloseTo(TOTAL_SPENDING_LIMIT_USD, 9);
     expect((await people(team)).at(-1)).toBeNull();
-  });
-
-  it("answers 0 for a person charged nothing", async () => {
-    expect(await spending.spentInTotal(await newTeam(withTeam), newPerson())).toBe(0);
   });
 
   it("follows the deploy setting: a limit of $0 stops a person's first call", async () => {

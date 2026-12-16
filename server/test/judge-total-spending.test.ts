@@ -4,6 +4,7 @@
 // as `createJudge` makes it, on the suite's shared database, with OpenRouter faked at its HTTP boundary. Each case has
 // a Team, people and a session of its own.
 import { randomBytes, randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { judgeSettings } from "../src/config.ts";
@@ -11,9 +12,11 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
 import {
   createAgentSessions,
+  JUDGE_CLAIM_MINUTES,
   type AgentSessions,
   type AgentSessionTables,
 } from "../src/modules/guard/agent-sessions.ts";
+import { JUDGE_SWEEP_LIMIT } from "../src/modules/guard/daily-step.ts";
 import { createHookSettings } from "../src/modules/guard/hook-settings.ts";
 import { createJudge } from "../src/modules/guard/judge.ts";
 import { openRouterModel } from "../src/modules/guard/judge-model.ts";
@@ -23,7 +26,7 @@ import { judge, MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict, withUsage } from "./fake-openrouter.ts";
-import { logEntries, newTeam } from "./helpers.ts";
+import { logEntries, newTeam, spentInTotal } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -127,9 +130,12 @@ const sessionRow = (team: string, sessionId: string) =>
       .executeTakeFirstOrThrow(),
   );
 
+/** The person's Total spending, read as `team`. */
+const totalOf = (team: string, person: string) => spentInTotal(withTeam, team, person);
+
 /** Charges `person` up to `usd` in `team`, as reserved calls of $0.05 do. */
 async function spendUpTo(team: string, person: string, usd: number) {
-  while ((await spending.spentInTotal(team, person)) < usd - 1e-9) {
+  while ((await totalOf(team, person)) < usd - 1e-9) {
     const reserved = await spending.reserve(team, { path: "chat", model: "test/m", person });
     if ("limited" in reserved) throw new Error("expected a reservation");
   }
@@ -145,7 +151,7 @@ describe("who a Judge run is charged to", () => {
     await expect(run(id, sessionId)).resolves.toMatchObject({ kind: "judged" });
 
     expect(await charged(id)).toEqual([developer, developer]);
-    expect(await spending.spentInTotal(id, developer)).toBeCloseTo(0.00321, 9);
+    expect(await totalOf(id, developer)).toBeCloseTo(0.00321, 9);
   });
 
   it("charges a Guard Local session to its Device's person, whether or not a pseudonym is linked yet", async () => {
@@ -192,8 +198,8 @@ describe("who a Judge run is charged to", () => {
     await expect(run(id, sessionId, { own: true })).resolves.toMatchObject({ kind: "judged" });
 
     expect(await charged(id)).toEqual([]);
-    expect(await spending.spentInTotal(id, developer)).toBe(0);
-    expect(await spending.spentInTotal(id, admin)).toBe(0);
+    expect(await totalOf(id, developer)).toBe(0);
+    expect(await totalOf(id, admin)).toBe(0);
   });
 });
 
@@ -218,6 +224,44 @@ describe("a Judge run at its person's Total spending limit", () => {
       judgedAt: null,
       totalLimitReached: true,
     });
+  });
+
+  it("drops the mark when a later run stops for another reason, so only the latest run's stop reads as the limit", async () => {
+    const { id, developer } = await team();
+    const sessionId = await endedSession(id, { person: developer });
+    const claimed = async () => {
+      const claim = await sessions.claim(id, sessionId);
+      if (claim.kind !== "claimed") throw new Error("expected a claim");
+      return claim;
+    };
+    await sessions.release(id, sessionId, await claimed(), { totalLimited: true });
+    expect(await sessions.record(id, sessionId)).toMatchObject({ totalLimitReached: true });
+
+    // A later run released for another reason: the Team's daily limit, a model that failed.
+    await sessions.release(id, sessionId, await claimed());
+
+    expect(await sessionRow(id, sessionId)).toEqual({ judged_at: null, total_limit_at: null });
+    expect(await sessions.record(id, sessionId)).not.toHaveProperty("totalLimitReached");
+  });
+
+  it("is left out of the daily sweep, which still lists the Team's other missed sessions", async () => {
+    const { id, developer } = await team();
+    await spendUpTo(id, developer, TOTAL_SPENDING_LIMIT_USD);
+    const stopped = await endedSession(id, { person: developer });
+    await run(id, stopped);
+    const missed = await endedSession(id);
+    for (const sessionId of [stopped, missed]) {
+      await withTeam(id, (tx) =>
+        tx
+          .$extendTables<AgentSessionTables>()
+          .updateTable("agent_sessions")
+          .set({ ended_at: sql<Date>`now() - make_interval(mins => ${JUDGE_CLAIM_MINUTES + 5})` })
+          .where("session_id", "=", sessionId)
+          .execute(),
+      );
+    }
+
+    expect(await sessions.listMissed(id, JUDGE_SWEEP_LIMIT)).toEqual([missed]);
   });
 
   it("still judges the session on the Team's own model", async () => {

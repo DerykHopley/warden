@@ -161,7 +161,8 @@ export interface AgentSessions {
   claim(team: string, sessionId: string): Promise<Claim>;
   /**
    * Clears the session's claim, for a run that ends without marking it judged: only while it is still `claim`, so a
-   * run that outlived its claim leaves the next run's.
+   * run that outlived its claim leaves the next run's. It marks the session as stopped at its person's Total spending
+   * limit (#1710) when `why.totalLimited`, and clears that mark otherwise.
    */
   release(
     team: string,
@@ -194,8 +195,10 @@ export interface AgentSessions {
   deleteExpiredEvents(team: string): Promise<number>;
   /**
    * The Team's missed sessions, at most `limit`, oldest end first: each ended more than JUDGE_CLAIM_MINUTES ago (so
-   * its own run had its chance), holds an event still, and no claim in force holds it. A start that failed, a limited
-   * run, a run that died and events that came late all leave a session so.
+   * its own run had its chance), holds an event still, and no claim in force holds it. A start that failed, a run at
+   * the Team's daily limit, a run that died and events that came late all leave a session so. One whose last run
+   * stopped at its person's Total spending limit (#1710) is left out, even after the limit is raised: its events
+   * expire as any session's do.
    */
   listMissed(team: string, limit: number): Promise<string[]>;
 }
@@ -358,11 +361,11 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
         tx
           .$extendTables<AgentSessionTables>()
           .updateTable("agent_sessions")
-          .set(
-            why.totalLimited === true
-              ? { judging_until: null, total_limit_at: sql<Date>`now()` }
-              : { judging_until: null },
-          )
+          // Any other reason clears the mark, so only the latest run's stop reads as the limit.
+          .set({
+            judging_until: null,
+            total_limit_at: why.totalLimited === true ? sql<Date>`now()` : null,
+          })
           .where("session_id", "=", sessionId)
           .where("judging_until", "=", sql<Date>`${until}::timestamptz`)
           .execute(),
@@ -447,6 +450,9 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
               where("judging_until", "<=", sql<Date>`now()`),
             ]),
           )
+          // Its last run stopped at its person's Total spending limit (#1710), which is never reset: a sweep would only
+          // be refused again, and take a place another developer's missed session needs.
+          .where("total_limit_at", "is", null)
           .where(
             sql<boolean>`exists (select 1 from agent_events e
               where e.team_id = agent_sessions.team_id and e.session_id = agent_sessions.session_id)`,

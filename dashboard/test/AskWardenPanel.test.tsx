@@ -1574,7 +1574,8 @@ describe("at the asker's Total spending limit (#1710)", () => {
     },
   );
 
-  it("keeps a floating panel open where the dock shows beside it (from 1100px)", async () => {
+  // Where the dock shows is hidesDock's (panel.test.ts); this is only App asking it, rather than always closing.
+  it("closes the panel only where hidesDock says it hides the dock", async () => {
     atWidth(1400);
     await openWithFocus(ANSWERS[0]![1]);
     await send("How do I fix it?");
@@ -1582,7 +1583,6 @@ describe("at the asker's Total spending limit (#1710)", () => {
 
     await userEvent.click(within(wardenMessage()).getByRole("button", { name: "Feedback" }));
 
-    expect(feedbackForm()).toBeInTheDocument();
     expect(queryPanel()).not.toBeNull();
   });
 

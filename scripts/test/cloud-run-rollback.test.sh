@@ -321,5 +321,11 @@ bad_input "under $locale, ROLLBACK_FROM=warden-rel-é" "isn't a revision name" L
 bad_input "an unset GCP_PROJECT_ID" "GCP_PROJECT_ID" GCP_PROJECT_ID= --
 bad_input "an unset CLOUD_SQL_CONNECTION" "CLOUD_SQL_CONNECTION" CLOUD_SQL_CONNECTION= --
 bad_input "an unset WARDEN_GITHUB_APP_CLIENT_ID" "WARDEN_GITHUB_APP_CLIENT_ID" WARDEN_GITHUB_APP_CLIENT_ID= --
+# The Total spending limit (#1710) is checked as the deploy checks it, before anything changes: a value the server
+# refuses would stop every Judge run in the Scan Job, after traffic had moved.
+bad_input "a Total spending limit with a dollar sign" "WARDEN_TOTAL_SPENDING_LIMIT_USD must be" \
+  'WARDEN_TOTAL_SPENDING_LIMIT_USD=$2' --
+bad_input "a negative Total spending limit" "WARDEN_TOTAL_SPENDING_LIMIT_USD must be" \
+  WARDEN_TOTAL_SPENDING_LIMIT_USD=-1 --
 
 echo "cloud-run-rollback: all passed"

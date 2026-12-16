@@ -10,7 +10,7 @@ import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts"
 import { createSpending, TOTAL_SPENDING_LIMIT_USD } from "../src/spending.ts";
 import type { WithTeam } from "../src/with-team.ts";
 import { ownDatabase } from "./databases.ts";
-import { ADMIN, seedTeam } from "./helpers.ts";
+import { ADMIN, seedTeam, spentInTotal } from "./helpers.ts";
 
 const team = `org_upgrade_${randomUUID()}`;
 const SESSION = `sess-${randomUUID()}`;
@@ -59,7 +59,7 @@ describe("0043_total_spending_limit on a database 0042 wrote", () => {
   it("counts nothing for anyone: the Team's Admin starts at zero and may reserve", async () => {
     const spending = createSpending({ withTeam, totalLimitUsd: TOTAL_SPENDING_LIMIT_USD });
 
-    expect(await spending.spentInTotal(team, ADMIN)).toBe(0);
+    expect(await spentInTotal(withTeam, team, ADMIN)).toBe(0);
     await expect(
       spending.reserve(team, { path: "judge", model: "test/model", person: ADMIN }),
     ).resolves.toEqual({ id: expect.any(String) });

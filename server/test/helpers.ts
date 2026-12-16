@@ -626,6 +626,20 @@ export const judgeSettingsWithoutTotal = (env: Record<string, string | undefined
 });
 
 /**
+ * What `person`'s paid calls have cost in all, across every Team, in US dollars (#1710): their `person_spending` row,
+ * read in a transaction of `team` as the server's spending store reads it; 0 when they have none.
+ */
+export const spentInTotal = (withTeam: WithTeam, team: string, person: string) =>
+  withTeam(team, async (tx) => {
+    const row = await tx
+      .selectFrom("person_spending")
+      .select("spent_usd")
+      .where("user_id", "=", person)
+      .executeTakeFirst();
+    return Number(row?.spent_usd ?? 0);
+  });
+
+/**
  * Judges `team`'s ended session `sessionId` as the Judge Job does, on `withTeam`, with OpenRouter faked to break
  * AGENT_SENDS_SECRETS on its first event: one Open Finding on the session.
  */

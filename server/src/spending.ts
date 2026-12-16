@@ -111,11 +111,6 @@ export interface Spending {
   settle(team: string, reservation: Reservation, cost: Settlement): Promise<void>;
   /** What the Team has spent since the start of the current UTC day, on every path, in US dollars. */
   spentToday(team: string): Promise<number>;
-  /**
-   * What the person's paid calls have cost in all, across every Team, in US dollars (#1710): read in a transaction of
-   * `team`, one of theirs, as every call here runs in a Team's; the total itself is no Team's.
-   */
-  spentInTotal(team: string, person: string): Promise<number>;
 }
 
 /** What the Team `tx` is scoped to has spent today: on `path`, or on every path without one. */
@@ -129,20 +124,18 @@ async function spentIn(tx: Transaction<Database>, path?: SpendingPath): Promise<
   return Number(spent);
 }
 
-/** The person's Total spending, read in `tx`; with `lock`, their row is made when missing and locked to the end. */
-async function totalOf(tx: Transaction<Database>, person: string, lock = false): Promise<number> {
-  if (lock) {
-    await tx
-      .insertInto("person_spending")
-      .values({ user_id: person })
-      .onConflict((conflict) => conflict.column("user_id").doNothing())
-      .execute();
-  }
+/** The person's Total spending, read in `tx`, their row made when missing and locked to the transaction's end. */
+async function lockedTotalOf(tx: Transaction<Database>, person: string): Promise<number> {
+  await tx
+    .insertInto("person_spending")
+    .values({ user_id: person })
+    .onConflict((conflict) => conflict.column("user_id").doNothing())
+    .execute();
   const row = await tx
     .selectFrom("person_spending")
     .select("spent_usd")
     .where("user_id", "=", person)
-    .$if(lock, (query) => query.forUpdate())
+    .forUpdate()
     .executeTakeFirst();
   return Number(row?.spent_usd ?? 0);
 }
@@ -200,7 +193,7 @@ export function createSpending({
         if (person !== null) {
           // The person's row is locked to the transaction's end too: their next reservation, in any Team, reads their
           // total after this one's cost is in.
-          const total = await totalOf(tx, person, true);
+          const total = await lockedTotalOf(tx, person);
           if (totalLimitUsd !== undefined && total >= totalLimitUsd) {
             return { limited: total, total: true };
           }
@@ -272,10 +265,6 @@ export function createSpending({
 
     spentToday(team) {
       return withTeam(team, (tx) => spentIn(tx));
-    },
-
-    spentInTotal(team, person) {
-      return withTeam(team, (tx) => totalOf(tx, person));
     },
   };
 }
