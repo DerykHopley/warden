@@ -519,9 +519,9 @@ export function AskWardenPanel(props: {
   chat: AskWardenChat;
   /**
    * The shell's dock in the window's bottom-right corner, where the closed button goes, after the Feedback button
-   * (#1712); nothing shows until it's mounted. With none given, the panel places its closed button in a dock of its own.
+   * (#1712); nothing shows until it's mounted.
    */
-  dock?: HTMLElement | null;
+  dock: HTMLElement | null;
 }) {
   const { panel, context, getToken, team, onSessionEnded, chat } = props;
   const { messages, answering } = chat;
@@ -682,7 +682,6 @@ export function AskWardenPanel(props: {
         {askWardenLabel(sent)}
       </button>
     );
-    if (props.dock === undefined) return <div className="ask-warden-dock">{button}</div>;
     return props.dock === null ? null : createPortal(button, props.dock);
   }
 

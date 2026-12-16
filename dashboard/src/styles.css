@@ -107,12 +107,14 @@
 
 /* The page scrolls a focused control's box into view, but its ring reaches 5px past it (3px wide, 2px out): this much
    scroll padding at the window's top and bottom keeps the whole ring in the window when Tab or Shift+Tab reaches a
-   control at its edge (#1257). Under 640px the bottom's is the closed Ask Warden strip's height as well (below), and
-   a landing section takes it back with its scroll margin. --ring-reach is that 5px, declared here, beside its use,
+   control at its edge (#1257). At the bottom it's the height of the dock (Feedback and the closed Ask Warden button)
+   as well, which floats over the page's bottom right: its 44px buttons and the 16px under them, so a focused control
+   at the dock's x is never under it (#1712). Under 640px the dock is a strip with its own height (below), and a
+   landing section takes it back with its scroll margin. --ring-reach is that 5px, declared here, beside its use,
    rather than with the design tokens under :root. */
 html {
   --ring-reach: 5px;
-  scroll-padding-block: var(--ring-reach);
+  scroll-padding-block: var(--ring-reach) calc(60px + var(--ring-reach));
 }
 
 body {
@@ -5138,7 +5140,7 @@ button.text-button {
    390px, which the page's scroll padding keeps clear of (#1248). 44px, not 32px: WebKit scrolls the inline link's
    text into view without its 12px padding, so the margin holds that padding too (#1315). The page's scroll padding
    adds to this margin, so since #1257 a focused step's ring stops a further --ring-reach clear of the strip, or of the
-   window's bottom from 640px. Positioned, so a wrapped link's box paints above the step's next line and every point in
+   dock from 640px (#1712). Positioned, so a wrapped link's box paints above the step's next line and every point in
    it follows the link: inline, the line under it was hit first, and a click on the bottom of the box missed (#1264). */
 .module-steps a {
   position: relative;

@@ -18,6 +18,9 @@ export const FEEDBACK_PATH = "/feedback";
 /** The line over the Feedback button once a piece is stored. */
 export const FEEDBACK_SENT = "Sent. Thank you for your Feedback.";
 
+/** How long the sent line stays whatever the person presses, so a screen reader speaks it first. */
+const SENT_HOLD_MS = 5_000;
+
 /** An unticked piece's email, on the Feedback page. */
 export const NOT_SHARED = "not shared";
 
@@ -49,14 +52,19 @@ export function FeedbackButton({ getToken, onSessionEnded }: Props) {
     if (target === "text") textRef.current?.focus();
     if (target === "button") buttonRef.current?.focus();
   });
-  // The sent line floats over the page's corner: the person's next click or key, anywhere, takes it away. Its status
-  // stays in the page, empty, so a screen reader hears the next one.
+  // The sent line floats over the page's corner: a click or key, anywhere, takes it away, but not in its first
+  // SENT_HOLD_MS. A screen reader speaks a polite line once the person pauses, and a line already gone at their next key
+  // (a Tab on from Feedback, or the screen reader's own) was never spoken. Its live region stays in the page, empty, so
+  // a screen reader hears the next one.
   useEffect(() => {
     if (sentLine === null) return;
     const clear = () => setSentLine(null);
-    document.addEventListener("pointerdown", clear, true);
-    document.addEventListener("keydown", clear, true);
+    const listen = setTimeout(() => {
+      document.addEventListener("pointerdown", clear, true);
+      document.addEventListener("keydown", clear, true);
+    }, SENT_HOLD_MS);
     return () => {
+      clearTimeout(listen);
       document.removeEventListener("pointerdown", clear, true);
       document.removeEventListener("keydown", clear, true);
     };

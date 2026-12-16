@@ -3,7 +3,7 @@
 // sender's email only when they ticked the box, and deletes one after a confirm. Anyone else gets the API's 404, and
 // the page hands the address back to the shell, which shows what an unknown address shows. Each is rendered alone,
 // with spy props; AppShell.test.tsx covers where the shell shows them.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FeedbackItem } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,8 +42,7 @@ describe("FeedbackButton", () => {
   // The sent line has no role to find it by, so the test reads the one polite live region the button renders.
   const sentLine = () => document.querySelector('[aria-live="polite"]');
 
-  async function openAndType(text: string) {
-    const user = userEvent.setup();
+  async function openAndType(text: string, user = userEvent.setup()) {
     await user.click(feedbackButton());
     await user.type(textBox(), text);
     return user;
@@ -84,25 +83,44 @@ describe("FeedbackButton", () => {
     expect(feedbackButton()).toHaveFocus();
   });
 
-  // The sent line floats over the page's corner, so it doesn't stay there: the person's next click or key takes it
-  // away, and its live region stays in the page, empty, for the next send.
+  // The sent line floats over the page's corner, so it doesn't stay there: a click or key takes it away, and its live
+  // region stays in the page, empty, for the next send. Not one in its first 5 seconds, though: a screen reader speaks
+  // a polite line once the person pauses, and one already gone at the next key (a Tab on from Feedback, or the screen
+  // reader's own) was never spoken.
   it.each([
     {
       act: "a click",
       next: (user: ReturnType<typeof userEvent.setup>) => user.click(document.body),
     },
     { act: "a key", next: (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Tab}") },
-  ])("takes the sent line away at the person's next press: $act", async ({ next }) => {
-    serve({ sendFeedback: () => new Response(null, { status: 201 }) });
-    render(<FeedbackButton {...props()} />);
-    const user = await openAndType("Clear enough.");
-    await user.click(send());
-    expect(await screen.findByText(FEEDBACK_SENT)).toBe(sentLine());
+  ])(
+    "keeps the sent line through $act in its first 5 seconds, then takes it away at the next",
+    async ({ next }) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        serve({ sendFeedback: () => new Response(null, { status: 201 }) });
+        render(<FeedbackButton {...props()} />);
+        const user = await openAndType(
+          "Clear enough.",
+          userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
+        );
+        await user.click(send());
+        expect(await screen.findByText(FEEDBACK_SENT)).toBe(sentLine());
 
-    await next(user);
+        await next(user);
+        act(() => vi.advanceTimersByTime(4_900));
+        await next(user);
+        expect(sentLine()).toHaveTextContent(FEEDBACK_SENT);
 
-    expect(sentLine()).toBeEmptyDOMElement();
-  });
+        act(() => vi.advanceTimersByTime(100));
+        expect(sentLine()).toHaveTextContent(FEEDBACK_SENT);
+        await next(user);
+        expect(sentLine()).toBeEmptyDOMElement();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   // A live region, not a status: the button sits beside every page, and a page's own status line (an invitation's
   // sent line, Setup's) stays the page's one status, so a screen reader and a test each find it alone (#1712).

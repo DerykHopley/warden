@@ -29,10 +29,20 @@ async function sendFeedback(page: Page, text: string, contactOk = false) {
   await expect(form).toBeHidden();
 }
 
+/**
+ * The window's inside: its width and height left and above any scroll bar, where the fixed dock lines up, as
+ * `viewportRight` in ask-warden.spec.ts reads it. The viewport's own size counts a scroll bar in.
+ */
+const windowInside = (page: Page) =>
+  page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  }));
+
 /** The whole of `locator` shows inside the window, none of it cut off at an edge. */
 async function expectInWindow(page: Page, locator: Locator) {
   const box = (await locator.boundingBox())!;
-  const { width, height } = page.viewportSize()!;
+  const { width, height } = await windowInside(page);
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -47,7 +57,7 @@ async function expectFeedbackInCorner(page: Page, beside: "alone" | "Ask Warden"
   const feedback = (await page
     .getByRole("button", { name: "Feedback", exact: true })
     .boundingBox())!;
-  const { width } = page.viewportSize()!;
+  const { width } = await windowInside(page);
   if (beside === "alone") {
     expect(feedback.x + feedback.width).toBeCloseTo(width - 16, 0);
     return;
@@ -79,8 +89,7 @@ test("a person in a Team sends Feedback from Findings, and one in no Team from N
     await klara.setViewportSize({ width: 390, height: 844 });
     await klara.goto("/teams/new");
     await expect(klara.getByRole("form", { name: "Name your Team" })).toBeVisible();
-    // No Ask Warden button on Name your Team: Feedback takes its place.
-    await expect(klara.getByRole("button", { name: /^Ask Warden/ })).toHaveCount(0);
+    // No Ask Warden button on Name your Team (AppShell.test.tsx proves it): Feedback takes its place.
     await expectFeedbackInCorner(klara, "alone");
     await sendFeedback(klara, `From Name your Team ${mark}`);
   } finally {

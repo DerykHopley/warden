@@ -1,7 +1,8 @@
 // docs/design.md, Accessibility floor: a control the keyboard reaches shows its whole focus ring. When Tab or Shift+Tab
 // moves focus to a control at the window's edge, the page scrolls so the ring (3px wide, 2px out) is in the window too,
-// not only the control, and under 640px stays above the closed Ask Warden strip across the window's bottom (#1257). A
-// browser scrolls a focused control's box into view, so its ring was left 1 to 5px past the edge, or under the strip.
+// not only the control, and stays above the dock of Feedback and the closed Ask Warden button: under 640px a strip
+// across the window's bottom (#1257), from 640px a row over the page's bottom right (#1712). A browser scrolls a
+// focused control's box into view, so its ring was left 1 to 5px past the edge, or under the strip.
 // As Ada on Me, whose laptop link form no test submits: its Link button, between the user name field and "How do I
 // find it?". Chromium and WebKit only: Firefox scrolls a focused control only once about half of it has left the
 // window, and then to the window's middle, so a control in view keeps its ring past the edge whatever the page's
@@ -10,12 +11,13 @@ import { blurAndScrollBy, focusInPlace, ringBox, ringGrow, windowBottomEdge } fr
 import { ACME, ADA, expect, test } from "./session.ts";
 
 /**
- * Under 640px, where the strip is the bottom edge, and above it, where nothing depends on the width; at the window
- * heights the issue's examples used.
+ * Under 640px, where the strip is the bottom edge, and above it, where the dock floats over the page's bottom right
+ * (#1712); at the window heights the issue's examples used.
  */
 const WINDOWS = [
   { width: 390, height: 700 },
   { width: 1024, height: 600 },
+  { width: 1600, height: 600 },
 ] as const;
 
 /** How far past the window's edge the test puts the button's ring, its box still inside, before focus reaches it. */
