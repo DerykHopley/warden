@@ -117,6 +117,15 @@ html {
   scroll-padding-block: var(--ring-reach) calc(60px + var(--ring-reach));
 }
 
+/* While focus is in the Ask Warden panel, the bottom scroll padding drops back to the ring's 5px. The pinned panel
+   sticks to the window, its Message box within the dock's 60px of the window's bottom, beside the dock, and no scroll
+   of the page moves it: with the dock's height there, each key typed scrolled the page down a step to bring the caret
+   above it (#1719). It wins over the strip's padding under 640px (below) too, where an open panel fills the window and
+   the strip hides. */
+html:has(.ask-warden:focus-within) {
+  scroll-padding-bottom: var(--ring-reach);
+}
+
 body {
   margin: 0;
   background: var(--bg);
