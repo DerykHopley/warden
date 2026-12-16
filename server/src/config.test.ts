@@ -113,6 +113,7 @@ describe("loadConfig", () => {
       "WARDEN_PSEUDONYM_KEY",
       "WARDEN_TEAM_CREATORS",
       "WARDEN_OPERATORS",
+      "WARDEN_TOTAL_SPENDING_LIMIT_USD",
     ].flatMap((name) => WHITESPACE.map((blank) => [name, blank])),
   )("reads a whitespace-only %s %j as unset", (name, blank) => {
     expect(loadConfig({ ...env, [name]: blank })).toEqual(loadConfig(env));
@@ -748,6 +749,39 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the Total spending limit (WARDEN_TOTAL_SPENDING_LIMIT_USD, #1710)", () => {
+    it("is $0.50 when unset or empty", () => {
+      expect(loadConfig(env).totalSpendingLimitUsd).toBe(0.5);
+      expect(
+        loadConfig({ ...env, WARDEN_TOTAL_SPENDING_LIMIT_USD: "" }).totalSpendingLimitUsd,
+      ).toBe(0.5);
+    });
+
+    it.each([
+      ["0", 0],
+      ["0.01", 0.01],
+      ["2", 2],
+      ["12.5", 12.5],
+    ])("reads %s as $%s", (value, usd) => {
+      expect(
+        loadConfig({ ...env, WARDEN_TOTAL_SPENDING_LIMIT_USD: value }).totalSpendingLimitUsd,
+      ).toBe(usd);
+    });
+
+    it.each([
+      ["a dollar sign", "$0.50"],
+      ["a negative amount", "-1"],
+      ["a word", "half"],
+      ["a comma", "0,50"],
+      ["a bare point", "."],
+    ])("refuses %s, naming the variable", (_name, value) => {
+      const error = configError(() =>
+        loadConfig({ ...env, WARDEN_TOTAL_SPENDING_LIMIT_USD: value }),
+      );
+      expect(error.variables).toEqual(["WARDEN_TOTAL_SPENDING_LIMIT_USD"]);
+    });
+  });
+
   describe("the Team creation limit (WARDEN_TEAM_CREATION_LIMIT, spec #845)", () => {
     it.each(["discord", "open"] as const)("reads %s", (limit) => {
       expect(loadConfig({ ...env, WARDEN_TEAM_CREATION_LIMIT: limit }).teamCreationLimit).toBe(
@@ -903,6 +937,7 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
       model: "test/model",
       allowLocalhost: false,
       langfuse: undefined,
+      totalSpendingLimitUsd: 0.5,
     });
   });
 
@@ -917,6 +952,7 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
         LANGFUSE_PUBLIC_KEY: "",
         LANGFUSE_SECRET_KEY: "",
         LANGFUSE_BASE_URL: "",
+        WARDEN_TOTAL_SPENDING_LIMIT_USD: "",
       },
     ],
   ])(
@@ -927,6 +963,7 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
         model: DEFAULT_JUDGE_MODEL,
         allowLocalhost: false,
         langfuse: undefined,
+        totalSpendingLimitUsd: 0.5,
       });
       expect(DEFAULT_JUDGE_MODEL).toBe("anthropic/claude-haiku-5.5");
     },
@@ -967,6 +1004,16 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
       expect(error.message).not.toContain("langfuse.example");
     },
   );
+
+  // Read as loadConfig reads it, so the Judge and Ask Warden stop a person at the same total.
+  it("reads the Total spending limit, and refuses a bad one naming the variable", () => {
+    expect(judgeSettings({ WARDEN_TOTAL_SPENDING_LIMIT_USD: "0.02" }).totalSpendingLimitUsd).toBe(
+      0.02,
+    );
+    expect(
+      configError(() => judgeSettings({ WARDEN_TOTAL_SPENDING_LIMIT_USD: "-1" })).variables,
+    ).toEqual(["WARDEN_TOTAL_SPENDING_LIMIT_USD"]);
+  });
 
   it("turns localhost on with WARDEN_JUDGE_LOCALHOST=1", () => {
     expect(judgeSettings({ WARDEN_JUDGE_LOCALHOST: "1" }).allowLocalhost).toBe(true);

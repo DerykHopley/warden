@@ -3,8 +3,9 @@
 // (`createChatAgent`, #1157), which may read the Finding's Status history and Fix PR with its two tools between calls.
 // The Team and the person come from the session only; the Finding, its CVE record and the tools' reads go through the
 // Team's own connection. Each question is counted against the person's hourly limit before anything is read. Each call
-// is reserved on the spending ledger's `chat` path under the chat's own daily limit before it's made, never retried,
-// and settled when it ends: the first before the answer begins, so a refused question is still a 429 or a 502; each
+// is reserved on the spending ledger's `chat` path under the chat's own daily limit, and charged to the person who
+// asked under their Total spending limit across every Team (#1710), before it's made, never retried, and settled when
+// it ends: the first before the answer begins, so a refused question is still a 429 or a 502; each
 // later one inside the answer, so a limit or failure there ends it with a `failed` event, and none once the person has
 // left. A ledger that can't reserve is the app's error, never the model's. A failure logs its step and status (or a
 // tool's name) only, never the question, the record, a tool's result or the answer. Each question that reaches the
@@ -87,6 +88,8 @@ const BETWEEN_CALLS = "\n\n";
 const LIMIT_WORDS: Record<ChatLimit, string> = {
   person_hourly: `You can ask at most ${CHAT_QUESTIONS_PER_HOUR} questions an hour. Try again later.`,
   team_daily: "Your Team's questions are used up for today. Ask again tomorrow (UTC).",
+  // The owner's words (#1710): the panel links the Feedback form after them.
+  person_total: "Thank you for trying Warden. If you found this useful let us know.",
 };
 
 const limited = (limit: ChatLimit): ChatLimitedBody => ({ error: LIMIT_WORDS[limit], limit });
@@ -100,6 +103,9 @@ const STANDING: Pick<Settlement, "inputTokens" | "outputTokens" | "costUsd"> = {
 
 /** The question a trace is about: its Team and the focused Finding's module and Rule id, never the Finding's id. */
 type Traced = Pick<ChatTrace, "team" | "module" | "rule">;
+
+/** Who a question's calls are charged to (#1710): the Team it's asked in, and the person who asked it. */
+type Asker = { team: string; person: string };
 
 /** A call that began: the model it asked, and when. */
 type Started = { model: string; at: Date };
@@ -122,11 +128,17 @@ type Continued = {
 class AnswerEnded extends Error {
   override name = "AnswerEnded";
   readonly outcome: "limited" | "failed" | "left";
-  constructor(outcome: "limited" | "failed" | "left") {
+  /** Which spending limit a limited call reached. */
+  readonly limit: SpendingLimit;
+  constructor(outcome: "limited" | "failed" | "left", limit: SpendingLimit = "team_daily") {
     super(`Ask Warden's answer ended ${outcome}`);
     this.outcome = outcome;
+    this.limit = limit;
   }
 }
+
+/** The spending limits a call's reservation can reach: the Team's today, or the asker's Total spending limit. */
+type SpendingLimit = Extract<ChatLimit, "team_daily" | "person_total">;
 
 /** A reserved call failed before its stream began: already settled, logged and traced by `open`. */
 class CallNotOpened extends Error {
@@ -239,19 +251,22 @@ export function chatRoutes(deps: {
   });
 
   /**
-   * Reserves and opens one call. A limited reservation is `{limited}`. A reservation that failed (the ledger down) is
+   * Reserves and opens one call, charged to `person`, who asked (#1710). A limited reservation is `{limited}`, naming
+   * the limit it reached. A reservation that failed (the ledger down) is
    * thrown as it came, before any call is made. A call that failed before its stream began is settled (to nothing when
    * it never ran), logged, traced into `calls`, and thrown as CallNotOpened, so the caller tells the two apart.
    */
   async function open(
-    team: string,
+    { team, person }: Asker,
     messages: AgentMessage[],
     options: Parameters<AgentCall>[1],
     calls: TracedCall[],
-  ): Promise<Opened | { limited: true }> {
+  ): Promise<Opened | { limited: SpendingLimit }> {
     const m = model!;
-    const reservation = await spending.reserve(team, { path: "chat", model: m.model });
-    if ("limited" in reservation) return { limited: true };
+    const reservation = await spending.reserve(team, { path: "chat", model: m.model, person });
+    if ("limited" in reservation) {
+      return { limited: reservation.total === true ? "person_total" : "team_daily" };
+    }
     const started: Started = { model: m.model, at: new Date() };
     try {
       return { reservation, started, stream: await m.stream(messages, options) };
@@ -277,6 +292,7 @@ export function chatRoutes(deps: {
    * can't store ends failed.
    */
   function answerBody(
+    person: string,
     traced: Traced,
     tools: ChatTools,
     messages: AgentMessage[],
@@ -314,7 +330,7 @@ export function chatRoutes(deps: {
             if (!writing) throw new AnswerEnded("left");
             let next;
             try {
-              next = await open(team, callMessages, options, calls);
+              next = await open({ team, person }, callMessages, options, calls);
             } catch (error) {
               if (!(error instanceof CallNotOpened)) {
                 logger.error("Ask Warden's call couldn't be reserved", {
@@ -324,7 +340,7 @@ export function chatRoutes(deps: {
               }
               throw new AnswerEnded("failed");
             }
-            if ("limited" in next) throw new AnswerEnded("limited");
+            if ("limited" in next) throw new AnswerEnded("limited", next.limited);
             current = next;
           }
           const { reservation, stream, started } = current;
@@ -393,7 +409,10 @@ export function chatRoutes(deps: {
             end = wrote ? { type: "done" } : { type: "refused" };
             outcome = wrote ? "answered" : "refused";
           } else if (error instanceof AnswerEnded && error.outcome === "limited") {
-            end = { type: "failed", error: LIMIT_WORDS.team_daily };
+            end =
+              error.limit === "person_total"
+                ? { type: "failed", error: LIMIT_WORDS.person_total, limit: "person_total" }
+                : { type: "failed", error: LIMIT_WORDS.team_daily };
             outcome = "limited";
           } else {
             if (error instanceof ToolFailed) {
@@ -490,7 +509,7 @@ export function chatRoutes(deps: {
       // A failed reservation (the ledger down) isn't the model's failure: it goes to the app's error handler as it came.
       let first;
       try {
-        first = await open(team, messages, { tools: CHAT_TOOLS }, calls);
+        first = await open({ team, person }, messages, { tools: CHAT_TOOLS }, calls);
       } catch (error) {
         if (!(error instanceof CallNotOpened)) throw error;
         await sendTrace({ ...traced, outcome: "failed", calls });
@@ -499,10 +518,10 @@ export function chatRoutes(deps: {
       if ("limited" in first) {
         // No call was made, so the trace has no generation.
         await sendTrace({ ...traced, outcome: "limited", calls: [] });
-        return c.json(limited("team_daily"), 429);
+        return c.json(limited(first.limited), 429);
       }
 
-      return c.body(answerBody(traced, tools, messages, first, calls, continued), 200, {
+      return c.body(answerBody(person, traced, tools, messages, first, calls, continued), 200, {
         "Content-Type": "application/x-ndjson",
         "Cache-Control": "no-store",
       });

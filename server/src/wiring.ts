@@ -93,7 +93,7 @@ export function judge({
   return createJudge({
     agentSessions: createAgentSessions({ withTeam }),
     findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
-    spending: createSpending({ withTeam }),
+    spending: createSpending({ withTeam, totalLimitUsd: settings.totalSpendingLimitUsd }),
     tracing:
       settings.langfuse === undefined
         ? undefined

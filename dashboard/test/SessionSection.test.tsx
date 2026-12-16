@@ -230,6 +230,15 @@ describe("the Session section's record", () => {
     expect(row.Judged!.querySelector("time")).toBeNull();
   });
 
+  it("reads Not judged: explore limit reached for a record left unjudged at the Total spending limit (#1710)", async () => {
+    const { section } = show(evidence(), {
+      sessionRecord: () => json(200, record({ judged_at: null, total_limit_reached: true })),
+    });
+    const row = await rows(section);
+    expect(row.Judged).toHaveTextContent(/^Not judged: explore limit reached$/);
+    expect(row.Judged!.querySelector("time")).toBeNull();
+  });
+
   it("shows Loading the session… muted while the record loads, with the hash and events already shown", async () => {
     const held = deferred<Response>();
     const { section } = show(evidence(), { sessionRecord: () => held.promise });

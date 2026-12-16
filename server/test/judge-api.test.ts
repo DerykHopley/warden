@@ -13,7 +13,6 @@ import {
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { judgeSettings } from "../src/config.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
 import { type ClerkOrganizations, createMembers, linkVerified } from "../src/members.ts";
@@ -40,7 +39,16 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { ALICE, issued, ORG_A, PSEUDONYM_KEY, teamWithProfile } from "./device-fixtures.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, logEntries, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  judgeSettingsWithoutTotal,
+  logEntries,
+  newTeam,
+  noClerk,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const MEMBER = "user_member";
 
@@ -224,7 +232,7 @@ async function judgeRun(
     sessionId,
     judge: judge({
       withTeam,
-      settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
       fetch: fake.fetch,
       logger: createLogger(() => {}),
     }),
@@ -271,7 +279,7 @@ it("opens one Open High Finding on the Agent session for a key sent to a pastebi
     sessionId,
     judge: judge({
       withTeam,
-      settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
       fetch: fake.fetch,
       logger: createLogger(() => {}),
     }),
@@ -341,7 +349,7 @@ it("makes no call for a Team at its daily spending limit: the session stays unju
     sessionId,
     judge: judge({
       withTeam,
-      settings: judgeSettings({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
+      settings: judgeSettingsWithoutTotal({ OPENROUTER_API_KEY: KEY, WARDEN_JUDGE_MODEL: MODEL }),
       fetch: fake.fetch,
       logger: createLogger(() => {}),
     }),

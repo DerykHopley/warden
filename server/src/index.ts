@@ -342,7 +342,7 @@ const appDeps: AppDeps = {
       // The agent's tools read them (#1157); the route writes neither.
       fixPrs,
       writeGrants,
-      spending: createSpending({ withTeam }),
+      spending: createSpending({ withTeam, totalLimitUsd: config.totalSpendingLimitUsd }),
       model:
         config.openRouterApiKey === undefined
           ? undefined

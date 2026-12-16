@@ -5,7 +5,16 @@
 // anyone else gets the API's 404, and the page hands the address back to the shell, which shows what it shows for an
 // address Warden doesn't have.
 import { FEEDBACK_PAGE_MAX, FEEDBACK_TEXT_MAX, type FeedbackItem } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { deleteFeedback, listFeedback, sendFeedback } from "./feedback.ts";
@@ -32,7 +41,17 @@ const sentFrom = () => location.pathname.slice(0, FEEDBACK_PAGE_MAX);
 
 type Props = { getToken: GetToken; onSessionEnded: () => void };
 
-export function FeedbackButton({ getToken, onSessionEnded }: Props) {
+/** Opens the Feedback form from elsewhere in the page, as pressing Feedback does when it's shut. */
+export type FeedbackOpener = { open: () => void };
+
+export function FeedbackButton({
+  getToken,
+  onSessionEnded,
+  ref,
+}: Props & {
+  /** Ask Warden's Feedback button, after an answer at the Total spending limit (#1710), opens this same form. */
+  ref?: Ref<FeedbackOpener>;
+}) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [contactOk, setContactOk] = useState(false);
@@ -76,11 +95,21 @@ export function FeedbackButton({ getToken, onSessionEnded }: Props) {
     focusNext.current = "button";
   }, []);
 
-  function toggle() {
-    if (open) return close();
+  const show = useCallback(() => {
     setOpen(true);
     setSentLine(null);
     focusNext.current = "text";
+  }, []);
+  // Opens the form, or with it open already, moves focus into its text box.
+  useImperativeHandle(
+    ref,
+    () => ({ open: () => (textRef.current === null ? show() : textRef.current.focus()) }),
+    [show],
+  );
+
+  function toggle() {
+    if (open) return close();
+    show();
   }
 
   async function send(event: FormEvent) {

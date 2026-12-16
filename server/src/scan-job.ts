@@ -301,7 +301,9 @@ export async function runJudgeJob({
   }
   if (run.kind === "limited") {
     logger.info(
-      "judge run: the Team's daily spending limit is reached; the session stays unjudged",
+      run.total === true
+        ? "judge run: the person's Total spending limit is reached; the session stays unjudged"
+        : "judge run: the Team's daily spending limit is reached; the session stays unjudged",
       { team, sessionId, spent: run.spent },
     );
     return 0;

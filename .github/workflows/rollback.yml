@@ -83,6 +83,8 @@ jobs:
           WARDEN_GITHUB_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_APP_CLIENT_ID }}
           # The Judge's keys (#482): optional, as on a release.
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
+          # Each person's Total spending limit (#1710): optional, as on a release; the Scan Job is set afresh here too.
+          WARDEN_TOTAL_SPENDING_LIMIT_USD: ${{ vars.WARDEN_TOTAL_SPENDING_LIMIT_USD }}
           REVISION: ${{ inputs.revision }}
           ROLLBACK_FROM: ${{ inputs.from }}
         # The inputs go in as environment variables, never into the script's text, and the script checks each is a

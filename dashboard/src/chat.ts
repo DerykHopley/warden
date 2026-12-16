@@ -41,11 +41,12 @@ export const NO_FINDING =
 /**
  * How a question ended. `answered`: the answer streamed, and `ending` is the line after its text (null when the text
  * stands as it is). `refused`: the server refused it before any answer, in `words`. `session-ended`: the session
- * ended, so nothing shows. `aborted`: the caller stopped it, so nothing more shows.
+ * ended, so nothing shows. `aborted`: the caller stopped it, so nothing more shows. `feedback`: it ended at the
+ * asker's Total spending limit (#1710), so a Feedback button follows its words.
  */
 export type AskResult =
-  | { kind: "answered"; ending: string | null }
-  | { kind: "refused"; words: string }
+  | { kind: "answered"; ending: string | null; feedback?: true }
+  | { kind: "refused"; words: string; feedback?: true }
   | { kind: "session-ended" }
   | { kind: "aborted" };
 
@@ -73,30 +74,36 @@ const wordsOf = async (res: Response) => {
   return error === null ? NOT_ANSWERING : sentence(error);
 };
 
-/** The words for a question refused before any answer, by its status. */
-async function refusalWords(res: Response): Promise<string> {
+/** A question refused before any answer, worded by its status. */
+async function refusalOf(res: Response): Promise<Extract<AskResult, { kind: "refused" }>> {
+  const refused = (words: string) => ({ kind: "refused", words }) as const;
   switch (res.status) {
     case 400:
     case 413:
     case 502:
     case 503:
-      return wordsOf(res);
+      return refused(await wordsOf(res));
     case 403:
-      return CHOOSE_A_TEAM;
+      return refused(CHOOSE_A_TEAM);
     case 404:
-      return FINDING_GONE;
+      return refused(FINDING_GONE);
     case 409:
-      return TEAM_NOT_OPENED;
+      return refused(TEAM_NOT_OPENED);
     case 429: {
       const retryAfter = retryAfterOf(res);
       const limited = ChatLimitedBody.safeParse(await res.json().catch(() => null));
-      if (!limited.success) return tryAgainIn(retryAfter);
-      return limited.data.limit === "person_hourly"
-        ? tryAgainIn(retryAfter, "questions this hour")
-        : sentence(limited.data.error);
+      if (!limited.success) return refused(tryAgainIn(retryAfter));
+      switch (limited.data.limit) {
+        case "person_hourly":
+          return refused(tryAgainIn(retryAfter, "questions this hour"));
+        case "person_total":
+          return { ...refused(sentence(limited.data.error)), feedback: true };
+        default:
+          return refused(sentence(limited.data.error));
+      }
     }
     default:
-      return NOT_ANSWERING;
+      return refused(NOT_ANSWERING);
   }
 }
 
@@ -150,7 +157,10 @@ async function readAnswer(
       onText(event.text);
       return undefined;
     }
-    return { kind: "answered", ending: endingOf(event, said) };
+    const ending = endingOf(event, said);
+    return event.type === "failed" && event.limit === "person_total"
+      ? { kind: "answered", ending, feedback: true }
+      : { kind: "answered", ending };
   };
   /** Whether the end event came while the body was still open. */
   let ended = false;
@@ -185,8 +195,8 @@ async function readAnswer(
 
 /**
  * Asks Warden `question` about one Finding, handing each piece of the answer to `onText` as it arrives. The route has
- * its own 429s (the person's hourly limit and the Team's daily one), so they come back here to be worded apart from the
- * sign-in check's. Aborting `signal` stops the request and its answer.
+ * its own 429s (the person's hourly limit, the Team's daily one and the person's Total spending limit), so they come
+ * back here to be worded apart from the sign-in check's. Aborting `signal` stops the request and its answer.
  */
 export async function askWarden(
   getToken: GetToken,
@@ -205,7 +215,7 @@ export async function askWarden(
     // `ownLimit` sends every 429 back as the Response, so only no answer at all is left.
     return { kind: "refused", words: NOT_ANSWERING };
   }
-  if (res.status !== 200) return { kind: "refused", words: await refusalWords(res) };
+  if (res.status !== 200) return refusalOf(res);
   if (res.body === null) return { kind: "answered", ending: STOPPED };
   return readAnswer(res.body, signal, onText);
 }

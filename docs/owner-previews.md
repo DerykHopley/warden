@@ -32,6 +32,9 @@ replace the preview.
    unset or empty, the preview's Team creators list is empty. Set in another form (an empty entry, a trailing
    comma, an email, an `org_` id), the check fails naming it, without printing the list. `WARDEN_OPERATORS` is
    optional too, in the same form and checked the same way; unset or empty, nobody is an Operator on the preview.
+   `WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD` is optional too, a dollar amount such as `0.50`, checked as
+   `WARDEN_TOTAL_SPENDING_LIMIT_USD` (digits, with a decimal point and digits or none); in another form the check
+   fails naming it.
    The Team creation limit's
    `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` are optional too, and each is checked in the form the
    server reads (`discord` or `open`; 17 to 20 digits): a value in another form fails the run, naming the variable,
@@ -77,7 +80,12 @@ replace the preview.
    reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview ("[Creating a
    Team](people.md#creating-a-team)"). With the optional repository variable `WARDEN_OPERATORS` set, it also gets
    `WARDEN_OPERATORS`, as given, so those people read and delete Feedback on the preview ("[Feedback](people.md#feedback)");
-   unset or empty, it gets none. No job gets any of the four.
+   unset or empty, it gets none. No job gets any of the four. With the optional repository variable
+   `WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD` set, the preview's own, never the live one's, the revision and
+   `warden-scan-preview` both get it as `WARDEN_TOTAL_SPENDING_LIMIT_USD`, each person's Total spending limit on the
+   preview (#1710); unset or empty, neither gets it, and the default, $0.50, holds. Set it low to reach the limit
+   without spending: `0` refuses every paid call at once, and `0.0001` lets one Ask Warden answer or Judge run through
+   and refuses the next ("[Reaching the Total spending limit on a preview](#reaching-the-total-spending-limit-on-a-preview)").
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.
@@ -131,3 +139,18 @@ counted).
 
 The preview's data stays in `warden_preview`: seed it as "[Local setup](local-setup.md)" shows. Old tags and revisions aren't cleaned
 up yet.
+
+## Reaching the Total spending limit on a preview
+
+The Total spending limit (#1710) is per person, across every Team, and never reset, so a preview reaches it with a
+low value rather than real spending. The preview has its own repository variable, so the live service keeps its own.
+
+1. Set the preview's limit: `gh variable set WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD --body 0 --repo <owner>/<repo>`
+   (`0` refuses every paid call; `0.0001` lets one through, then refuses the next).
+2. Push the `preview/<name>` branch again, or rerun its workflow: the value reaches a revision only at its deploy.
+3. On the preview, ask Ask Warden about a Finding: the answer reads "Thank you for trying Warden. If you found this
+   useful let us know." with a Feedback button that opens the Feedback form.
+4. End an Agent session (or start a Scan that judges one): Me's Your sessions and the Session section read
+   "Not judged: explore limit reached" for it.
+5. Afterwards, `gh variable delete WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD --repo <owner>/<repo>` puts the next preview
+   back on $0.50. What a person spent on the preview stays in `warden_preview`'s `person_spending`.

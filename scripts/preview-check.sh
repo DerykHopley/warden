@@ -6,7 +6,8 @@
 # Env:   GITHUB_OUTPUT (GitHub Actions sets it), the six repository variables below, Guard Local's optional
 #        release pair, WARDEN_GUARD_LOCAL_RELEASE_REPO and WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID, the optional
 #        WARDEN_TEAM_CREATORS, the optional Team creation limit and Discord server, WARDEN_TEAM_CREATION_LIMIT and
-#        WARDEN_DISCORD_SERVER_ID, and the optional WARDEN_OPERATORS.
+#        WARDEN_DISCORD_SERVER_ID, the optional WARDEN_OPERATORS, and the optional WARDEN_TOTAL_SPENDING_LIMIT_USD (the
+#        workflow passes WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD as it, #1710).
 #
 # - A name that isn't 1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a
 #   hyphen: an error naming the rule, exit 1. scripts/cloud-run-deploy.sh holds the name to the same rule.
@@ -22,8 +23,9 @@
 #   (team_creation_settings_problems), a Team creators list set in another form than Clerk user ids, comma-separated,
 #   is an error naming the variable and its rule, never the list (#732), and so is a Team creation limit other than
 #   discord or open, or a Discord server other than 17 to 20 digits (#900); an Operators list in another form than the
-#   Team creators' is an error the same way, never the list (operators_problem, #1712). Each problem gets its error,
-#   then exit 1. The deploy still checks each itself.
+#   Team creators' is an error the same way, never the list (operators_problem, #1712); a Total spending limit that
+#   isn't a dollar amount is an error naming the variable and its rule (total_spending_limit_problem, #1710). Each
+#   problem gets its error, then exit 1. The deploy still checks each itself.
 # Every check on a value runs in the C locale, through ascii_match, so it holds ASCII only, as the server's do.
 # Writes name=<name> and configured=true|false to GITHUB_OUTPUT, only when it exits 0.
 set -euo pipefail
@@ -64,7 +66,7 @@ else
   # may print several problems, one per line.
   bad=false
   for check in publishable_key_problem guard_local_release_problem team_creation_settings_problems \
-    operators_problem; do
+    operators_problem total_spending_limit_problem; do
     problems=$("$check")
     if [[ -n $problems ]]; then
       while IFS= read -r problem; do

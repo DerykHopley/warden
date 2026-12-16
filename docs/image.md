@@ -24,4 +24,7 @@ hands to its revision (#732, #900); one set by hand on the service is gone at th
 revision's values afresh. To set the Team creators list, `gh variable set WARDEN_TEAM_CREATORS` ("[Setting up Google
 Cloud](google-cloud.md)", step 4). `WARDEN_OPERATORS`, in the same form, names the Operators, who read and delete
 Feedback at `/feedback` ("[Feedback](people.md#feedback)"); unset or empty, nobody is one. It reaches Cloud Run the same
-way, from the repository variable of the same name.
+way, from the repository variable of the same name. `WARDEN_TOTAL_SPENDING_LIMIT_USD` is each person's Total
+spending limit in dollars, across every Team and never reset (#1710): unset or empty, $0.50. The server and the Scan
+Job stop at start, naming it, on a value in another form (digits, with a decimal point and digits or none). It reaches
+Cloud Run the same way; a preview reads `WARDEN_PREVIEW_TOTAL_SPENDING_LIMIT_USD` instead.

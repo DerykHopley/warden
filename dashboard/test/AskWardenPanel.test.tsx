@@ -1536,3 +1536,80 @@ describe.each([
     await vi.waitFor(() => expect(clerk.auth.signOut).toHaveBeenCalled());
   });
 });
+
+describe("at the asker's Total spending limit (#1710)", () => {
+  const THANKS = "Thank you for trying Warden. If you found this useful let us know.";
+  const feedbackForm = () => screen.queryByRole("form", { name: "Send Feedback" });
+
+  /** A question answered with the limit: a 429 before any answer, or an answer failed partway at it. */
+  const ANSWERS: [string, () => Response, string[]][] = [
+    ["a person_total 429", () => json(429, { error: THANKS, limit: "person_total" }), [THANKS]],
+    [
+      "an answer failed at the limit",
+      () => {
+        const answer = answerStream();
+        answer.send({ type: "text", text: "Upgrade lodash to" });
+        answer.send({ type: "failed", error: THANKS, limit: "person_total" });
+        return answer.response;
+      },
+      ["Upgrade lodash to", THANKS],
+    ],
+  ];
+
+  it.each(ANSWERS)(
+    "%s shows the thank-you line and a Feedback button that opens the Feedback form",
+    async (_why, answer, lines) => {
+      await openWithFocus(answer);
+      await send("How do I fix it?");
+      await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+      expect(linesOf(wardenMessage())).toEqual(lines);
+      expect(feedbackForm()).toBeNull();
+
+      await userEvent.click(within(wardenMessage()).getByRole("button", { name: "Feedback" }));
+
+      // At 1024px the floating panel hides the dock, so it closes for the form above the dock.
+      expect(feedbackForm()).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Your Feedback" })).toHaveFocus();
+      expect(queryPanel()).toBeNull();
+    },
+  );
+
+  // Where the dock shows is hidesDock's (panel.test.ts); this is only App asking it, rather than always closing.
+  it("closes the panel only where hidesDock says it hides the dock", async () => {
+    atWidth(1400);
+    await openWithFocus(ANSWERS[0]![1]);
+    await send("How do I fix it?");
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+
+    await userEvent.click(within(wardenMessage()).getByRole("button", { name: "Feedback" }));
+
+    expect(queryPanel()).not.toBeNull();
+  });
+
+  it.each<[string, () => Response]>([
+    [
+      "a team_daily 429",
+      () =>
+        json(429, {
+          error: "Your Team's questions are used up for today. Ask again tomorrow (UTC).",
+          limit: "team_daily",
+        }),
+    ],
+    [
+      "an answer failed with no limit",
+      () => {
+        const answer = answerStream();
+        answer.send({
+          type: "failed",
+          error: "Warden's model didn't finish this answer. Try again.",
+        });
+        return answer.response;
+      },
+    ],
+  ])("%s shows no Feedback button", async (_why, answer) => {
+    await openWithFocus(answer);
+    await send("How do I fix it?");
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(within(wardenMessage()).queryByRole("button")).toBeNull();
+  });
+});

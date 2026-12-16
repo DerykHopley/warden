@@ -47,7 +47,8 @@ afterAll(() => end?.(), 30_000);
 describe("0028_spending_ledger_chat on a database 0027 wrote", () => {
   it("keeps the Judge's rows as they were", async () => {
     expect(before).toHaveLength(1);
-    expect(await ledgerRows(withTeam)).toEqual(before);
+    // As they were, plus the person a later migration adds to each row (0043, #1710): none for a row before it.
+    expect(await ledgerRows(withTeam)).toEqual(before.map((row) => ({ ...row, person_id: null })));
   });
 
   it("takes a row on the chat path", async () => {
