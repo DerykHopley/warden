@@ -80,8 +80,9 @@ Team, and only Operators read it (#1712). Counted as pieces: "a piece of Feedbac
 _Avoid_: a feedback, comment, ticket, report
 
 **Operator**:
-Someone who runs this Warden: a Clerk user id on the server's Operators list (`WARDEN_OPERATORS`), not a Role in any
-Team. Operators read and delete Feedback; a Team's Admin isn't one by being an Admin (#1712).
+Someone who runs this Warden: a Clerk user id listed in the `WARDEN_OPERATORS` deploy setting. It's a deploy
+setting, not a Role: a person keeps their one Role in each Team they're in and may also be an Operator, with the same
+one account. Operators read and delete Feedback; a Team's Admin isn't one by being an Admin (#1712).
 _Avoid_: owner, superadmin, staff
 
 **Not opened yet**:

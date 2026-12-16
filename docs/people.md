@@ -136,8 +136,9 @@ every page, beside the Ask Warden button where that shows (#1712): up to 2,000 c
 the sender's Clerk user id, the tick box and the time, and nothing from their Team. At most `FEEDBACK_PER_HOUR` (5)
 pieces a person an hour: past that, 429 with how long to wait.
 
-**Operators** read it. They're the Clerk user ids in `WARDEN_OPERATORS`, set apart from any Team's Roles: a Team's
-Admin isn't one by being an Admin. An Operator opens `/feedback` directly (no header links to it) and sees every
+**Operators** read it. They're the Clerk user ids listed in the `WARDEN_OPERATORS` deploy setting. Being an
+Operator isn't a Role: a person keeps their one Role in each Team and may also be an Operator, with the same one
+account, and a Team's Admin isn't one by being an Admin. An Operator opens `/feedback` directly (no header links to it) and sees every
 piece, newest first, with the sender's email only when they ticked the box; Warden reads that email from Clerk when
 the page opens and never stores it. An Operator deletes a piece after a confirm, and it's gone. To anyone else,
 `/feedback` shows what any address Warden doesn't have shows, and reading or deleting through its API answers the
