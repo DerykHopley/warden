@@ -234,6 +234,30 @@ describe("Delete my account on Me", () => {
     expect(await within(confirm()).findByRole("alert")).toHaveTextContent(words);
     expect(section.onDeleted).not.toHaveBeenCalled();
   });
+
+  // A person in no Team sees only Name your Team, and a sole Admin lands there once they've deleted their Team: Delete
+  // my account sits under it, and its hand-over signs them out as on Me.
+  it("with no Team, shows Delete my account under Name your Team, and deleting it signs the person out", async () => {
+    clerk.auth.orgId = null;
+    window.history.replaceState(null, "", "/");
+    const noTeam = { userId: "user_1", team: null, role: null, level: null };
+    serve({
+      me: () => json(200, { ...noTeam, firstVisit: false, firstDayShown: false }),
+      deleteAccount: () => noContent(),
+    });
+    render(<App />);
+    const main = within(screen.getByRole("main"));
+    const form = await main.findByRole("form", { name: "Name your Team" });
+    const heading = main.getByRole("heading", { name: "Delete my account" });
+    expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const user = await openConfirm();
+    await user.type(phraseField(), DELETE_ACCOUNT_PHRASE);
+    await user.click(within(confirm()).getByRole("button", { name: "Delete my account" }));
+
+    await vi.waitFor(() => expect(clerk.auth.signOut).toHaveBeenCalled());
+    expect(keptAccountDeleted()).toBe(true);
+  });
 });
 
 describe("the signed-out overview after an account is deleted", () => {

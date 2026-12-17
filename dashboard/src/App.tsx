@@ -25,7 +25,7 @@ import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
-import { TeamDeletedPage } from "./Deletion.tsx";
+import { DeleteAccountSection, TeamDeletedPage } from "./Deletion.tsx";
 import {
   forgetAccountDeleted,
   keptAccountDeleted,
@@ -599,6 +599,15 @@ function AppShell(props: {
                   onSessionEnded={onSessionEnded}
                   onCreated={onCreated}
                   invitations={noTeam ? switcher : null}
+                />
+              )}
+              {/* Me's Delete my account, for a person in no Team, who can't reach Me: a Team's only Admin lands here
+                  once they've deleted their Team (#1725). */}
+              {noTeam && !readsFeedback && (
+                <DeleteAccountSection
+                  getToken={getToken}
+                  onSessionEnded={onSessionEnded}
+                  onDeleted={props.onAccountDeleted}
                 />
               )}
               {signedIn !== null &&

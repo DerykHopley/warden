@@ -1670,7 +1670,11 @@ describe("Feedback in the shell (#1712)", () => {
       const main = within(screen.getByRole("main"));
       expect(await unknown(main)).toBeVisible();
       await vi.waitFor(() => expect(callsTo("/api/feedback")).toHaveLength(1));
-      expect(main.queryByText(/Feedback/)).toBeNull();
+      // Nothing of the Feedback page; with no Team, Delete my account's own words name the person's Feedback (#1725).
+      const deleteAccount = main.queryByRole("region", { name: "Delete my account" });
+      expect(main.queryAllByText(/Feedback/).filter((el) => !deleteAccount?.contains(el))).toEqual(
+        [],
+      );
       expect(main.queryByRole("heading", { name: "Feedback" })).toBeNull();
     },
   );
