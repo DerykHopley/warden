@@ -60,7 +60,7 @@ function TypedConfirm({
   onCancel,
 }: {
   question: ReactNode;
-  fieldLabel: string;
+  fieldLabel: ReactNode;
   action: string;
   confirm: Confirm;
   cancelKey: string;
@@ -304,7 +304,11 @@ export function DeleteAccountSection({
       ) : (
         <TypedConfirm
           question="Delete your account for good?"
-          fieldLabel={`Type “${DELETE_ACCOUNT_PHRASE}” to confirm`}
+          fieldLabel={
+            <>
+              Type <span className="as-typed">“{DELETE_ACCOUNT_PHRASE}”</span> to confirm
+            </>
+          }
           action="Delete my account"
           confirm={confirm}
           cancelKey="delete-account-cancel"

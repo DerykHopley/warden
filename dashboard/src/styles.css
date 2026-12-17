@@ -4533,6 +4533,11 @@ html:has(.signed-out-frame) {
   color: var(--muted);
 }
 
+/* Words the person types exactly (Delete my account's phrase, #1725): in their own case, not the label's capitals. */
+.field-label .as-typed {
+  text-transform: none;
+}
+
 /* A legend that heads a group of labelled fields (#1461): darker and heavier than the field labels under it, with space
    beneath, so the group's name doesn't read as one more field label. A legend isn't a flex item of its fieldset, so
    the fieldset's gap doesn't space it: its own margin does. */
@@ -5270,6 +5275,11 @@ button.text-button {
 
 .finish-up .hook-block {
   margin-top: 8px;
+}
+
+/* The signed-out page's notice after an account's delete: as wide as the page's lead line, not the whole page. */
+.account-deleted {
+  max-width: 640px;
 }
 
 .account-deleted h2 {

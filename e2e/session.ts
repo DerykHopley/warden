@@ -480,6 +480,24 @@ export const MARLYN: Person = {
   email: "marlyn@creators.test",
 };
 
+/**
+ * Two more people on the Team creators list, in no Team and none of the Discord fake's people, each e2e/deletion.spec.ts's
+ * alone (#1725), so neither takes one of Ruth's or Marlyn's Team creations: Rózsa creates a Team each run and deletes
+ * it; Florence creates the Team whose Member deletes their account, and stays its Admin.
+ */
+export const ROZSA: Person = {
+  userId: "user_e2e_rozsa",
+  firstName: "Rózsa",
+  lastName: "Péter",
+  email: "rozsa@creators.test",
+};
+export const FLORENCE: Person = {
+  userId: "user_e2e_florence",
+  firstName: "Florence",
+  lastName: "Nightingale",
+  email: "florence@creators.test",
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 
@@ -873,6 +891,22 @@ export async function signInWithNoTeamOn(
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
   await holdClerkCookie(page, origin);
+}
+
+/**
+ * The stand-in signs out by reloading the page, and the sign-in fixture's init script sets the session again on every
+ * load. Clerk's client cookie (`__client_uat`) reads `0` once signed out, as the stand-in writes it, so from then on no
+ * session loads, whichever init script runs first: an assignment is dropped, and one made already is read as none.
+ */
+export async function staySignedOutOnceSignedOut(page: Page) {
+  await page.addInitScript(() => {
+    if (!document.cookie.split("; ").includes("__client_uat=0")) return;
+    Object.defineProperty(window, "__WARDEN_E2E_SESSION__", {
+      configurable: true,
+      get: () => undefined,
+      set: () => {},
+    });
+  });
 }
 
 export { expect } from "@playwright/test";

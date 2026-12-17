@@ -31,11 +31,12 @@
 // Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
 // answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
-// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); the server
+// (`E2E_FAKE_CLERK_PEOPLE`), leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4), and adds whoever a
+// test writes to `E2E_FAKE_CLERK_JOINED` (#1725); the server
 // reaches Discord only through its fake (`fake-discord.ts`, installed by `fake-discord-preload.ts`), which logs to
 // `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845),
 // and the server's Discord check asks it about the fake's server (`WARDEN_DISCORD_SERVER_ID`, #855); the Team creators
-// list (`WARDEN_TEAM_CREATORS`) holds Ruth and Marlyn, whom nothing here opens;
+// list (`WARDEN_TEAM_CREATORS`) holds Ruth, Marlyn, Rózsa and Florence, whom nothing here opens;
 // Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
@@ -81,6 +82,7 @@ import {
   EVELYN,
   FIR,
   FIR_REPO,
+  FLORENCE,
   FRANCES,
   FRONTEND_API_HOST,
   GINKGO,
@@ -115,6 +117,7 @@ import {
   RACHEL,
   RADIA,
   ROSALIND,
+  ROZSA,
   RUTH,
   sessionToken,
   SOPHIE,
@@ -600,6 +603,9 @@ export default async function globalSetup() {
     // membership list (story 4).
     const clerkLeft = join(fakeClerk, "left.txt");
     writeFileSync(clerkLeft, "");
+    // Who has joined an Organization, one `<organization id> <user id>` a line, likewise (#1725).
+    const clerkJoined = join(fakeClerk, "joined.txt");
+    writeFileSync(clerkJoined, "");
     // The Discord fake's log, likewise (`fake-discord.ts`), and whose Discord is down, one token a line: a test appends
     // its own person's token, so Discord stays up for every other test, and the fake reads it on each call.
     const fakeDiscord = mkdtempSync(join(tmpdir(), "warden-e2e-discord-"));
@@ -668,6 +674,7 @@ export default async function globalSetup() {
           E2E_FAKE_CLERK_LOG: clerkLog,
           E2E_FAKE_CLERK_PEOPLE: JSON.stringify(clerkPeople),
           E2E_FAKE_CLERK_LEFT: clerkLeft,
+          E2E_FAKE_CLERK_JOINED: clerkJoined,
           CLERK_JWT_KEY: jwtKey,
           VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`,
           CLERK_AUTHORIZED_PARTIES: origin,
@@ -688,8 +695,9 @@ export default async function globalSetup() {
           WARDEN_DISCORD_SERVER_ID: DISCORD_SERVER.id,
           // The Team creators list: Ruth, in no Team and none of the Discord fake's people, so the Name your Team tests
           // have someone the list lets in (spec #845, story 3); and Marlyn, likewise, whose new Team's Admin skips
-          // inviting on Me (e2e/me.spec.ts, #1533).
-          WARDEN_TEAM_CREATORS: [RUTH.userId, MARLYN.userId].join(","),
+          // inviting on Me (e2e/me.spec.ts, #1533); and Rózsa and Florence, likewise, whose Teams the deletion tests
+          // make (e2e/deletion.spec.ts, #1725).
+          WARDEN_TEAM_CREATORS: [RUTH, MARLYN, ROZSA, FLORENCE].map((p) => p.userId).join(","),
           // The Operators list (#1712): Edith alone, in no Team, so e2e/feedback.spec.ts reads and deletes Feedback
           // as her, and everyone else, Admins included, gets the Feedback page's 404.
           WARDEN_OPERATORS: EDITH.userId,
@@ -845,6 +853,7 @@ export default async function globalSetup() {
     process.env.E2E_FAKE_GITHUB_LOG = githubLog;
     process.env.E2E_FAKE_CLERK_LOG = clerkLog;
     process.env.E2E_FAKE_CLERK_LEFT = clerkLeft;
+    process.env.E2E_FAKE_CLERK_JOINED = clerkJoined;
     process.env.E2E_FAKE_DISCORD_LOG = discordLog;
     process.env.E2E_FAKE_DISCORD_DOWN = discordDown;
     process.env.E2E_FAKE_OPENROUTER_LOG = openRouterLog;

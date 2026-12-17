@@ -26,14 +26,22 @@
 // - creating an Organization (`POST /v1/organizations`, what `POST /api/teams` makes, spec #845): a new id that holds
 //   its name (`createdOrganizationName` reads it back, for the browser stand-in's switch), kept in memory, with its
 //   `created_by` user as its one `org:admin` member in every membership read from then on;
+// - reading one Organization (`GET /v1/organizations/<id>`, the name a Team's delete checks, #1725): one created here,
+//   with its name; any other answers 404, as Clerk's `resource_not_found`;
 // - deleting an Organization (`DELETE /v1/organizations/<id>`): one created here goes, and Clerk's deleted object
 //   answers; any other answers 404, as Clerk's `resource_not_found`;
+// - a user's memberships in every Organization (`GET /v1/users/<id>/organization_memberships`, what an account's delete
+//   reads its Teams from, #1725): one for each Organization whose people hold them, as each Organization's membership
+//   list by user id answers it;
+// - deleting a user (`DELETE /v1/users/<id>`, #1725): Clerk's deleted object answers, and the user is in no
+//   membership list from then on;
 // - a session (`GET /v1/sessions/<id>`, what Team creation asks of a pending session, #939): pending on the
 //   choose-organization task, the only task a browser test stages;
 // - the user list by user id (`GET /v1/users?user_id=…`, what the Feedback page reads a sender's email from, #1712):
 //   the Feedback tests' people (`EDITH`, `KLARA`) asked for, each with their one email as the primary.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
-// list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
+// list from then on (story 4). A line `<organization id> <user id>` written to the file `E2E_FAKE_CLERK_JOINED` names
+// has joined: that user is one more `org:member` of that Organization from then on (#1725). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
 // method, path (with its query) and JSON body, never its headers, so never its secret key. Only `node:` modules are
 // imported, and the Discord fake, which imports only them: Node loads this file as it is, types stripped.
@@ -83,6 +91,8 @@ const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships
 const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
 const ON_DISCORD_TOKEN = /^\/v1\/users\/([^/]+)\/oauth_access_tokens\/oauth_discord$/;
 const ON_ONE_ORGANIZATION = /^\/v1\/organizations\/([^/]+)$/;
+const ON_USER_MEMBERSHIPS = /^\/v1\/users\/([^/]+)\/organization_memberships$/;
+const ON_ONE_USER = /^\/v1\/users\/([^/]+)$/;
 const ON_SESSION = /^\/v1\/sessions\/([^/]+)$/;
 
 /** A created Organization's id: when the fake started and its count (so no run reuses one), then its name. */
@@ -225,7 +235,7 @@ const membershipJson = ({
   organization: {
     object: "organization",
     id: organizationId,
-    name: organizationId,
+    name: createdOrganizationName(organizationId) ?? organizationId,
     slug: organizationId,
     image_url: "",
     has_image: false,
@@ -258,16 +268,24 @@ const acceptedMembership = (invitation: Invitation, person: typeof KAREN): Membe
   person,
 });
 
-/** The user ids written to the file `left` names, one a line: none when there's no such file. */
-function leftIds(left: string | undefined): Set<string> {
-  if (!left || !existsSync(left)) return new Set();
-  return new Set(
-    readFileSync(left, "utf8")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== ""),
-  );
+/** The lines written to the file `file` names, trimmed, blanks left out: none when there's no such file. */
+function linesOf(file: string | undefined): string[] {
+  if (!file || !existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
 }
+
+/** The user ids written to the file `left` names, one a line. */
+const leftIds = (left: string | undefined) => new Set(linesOf(left));
+
+/** The user ids the file `joined` names as having joined `organizationId`, one `<organization id> <user id>` a line. */
+const joinedTo = (joined: string | undefined, organizationId: string) =>
+  linesOf(joined).flatMap((line) => {
+    const [organization, userId] = line.split(/\s+/);
+    return organization === organizationId && userId !== undefined ? [userId] : [];
+  });
 
 /** The request's JSON body, or null when it has none. */
 async function bodyOf(request: Request): Promise<unknown> {
@@ -285,21 +303,68 @@ function pageOf<T>(url: URL, items: T[]): T[] {
 /**
  * A fake of Clerk's Backend API, as a handler from a request to its answer, with its own invitations. Each request
  * is logged to the file `log` names, when given, before it's answered. `people` is each Organization's people, by
- * user id, for its whole membership list; each user id in the file `left` names is left out of every list.
+ * user id, for its whole membership list; each user id in the file `left` names is left out of every list, and each
+ * line `<organization id> <user id>` in the file `joined` names adds that user to that Organization's people.
  */
 export function createFakeClerk({
   log,
   people = {},
   left,
+  joined,
 }: {
   log?: string | undefined;
   people?: Record<string, string[]>;
   left?: string | undefined;
+  joined?: string | undefined;
 } = {}) {
   const invitations: Invitation[] = [];
   const created = new Map<string, Created>();
+  /** The users deleted here: in no membership list from then on. */
+  const deletedUsers = new Set<string>();
   let creations = 0;
   const startedAt = Date.now();
+
+  /** A created Organization's creator, its Admin; undefined for any other. */
+  const creatorOf = (organizationId: string) => created.get(organizationId)?.createdBy;
+
+  /**
+   * Organization `organizationId`'s people as Clerk lists them now: a created one's creator, or the people the global
+   * setup handed over, then whoever joined it, without anyone who left or was deleted.
+   */
+  const teamPeople = (organizationId: string) => {
+    const creator = creatorOf(organizationId);
+    const gone = leftIds(left);
+    return [
+      ...(creator === undefined ? (people[organizationId] ?? []) : [creator]),
+      ...joinedTo(joined, organizationId),
+    ].filter((id) => !gone.has(id) && !deletedUsers.has(id));
+  };
+
+  const teamMembership = (organizationId: string, id: string) =>
+    membershipJson({
+      id: `orgmem_e2e_${organizationId}_${id}`,
+      organizationId,
+      role: id === creatorOf(organizationId) ? "org:admin" : "org:member",
+      publicMetadata: {},
+      createdAt: startedAt,
+      person: { userId: id },
+    });
+
+  /**
+   * `userId`'s memberships in Organization `organizationId`, none or one: for `KAREN`, the one her last invitation
+   * there makes; for anyone else in its people, theirs.
+   */
+  const membershipsIn = (organizationId: string, userId: string) => {
+    if (leftIds(left).has(userId) || deletedUsers.has(userId)) return [];
+    const person = INVITED_PEOPLE.get(userId);
+    const last = invitations.findLast(
+      (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
+    );
+    if (person && last) return [membershipJson(acceptedMembership(last, person))];
+    return teamPeople(organizationId).includes(userId)
+      ? [teamMembership(organizationId, userId)]
+      : [];
+  };
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -325,6 +390,11 @@ export function createFakeClerk({
     }
 
     const [, deleteId] = ON_ONE_ORGANIZATION.exec(url.pathname) ?? [];
+    if (request.method === "GET" && deleteId !== undefined) {
+      const organization = created.get(deleteId);
+      if (organization === undefined) return refuse(404, "resource_not_found", "not found");
+      return json(200, organizationJson(organization));
+    }
     if (request.method === "DELETE" && deleteId !== undefined) {
       if (!created.delete(deleteId)) return refuse(404, "resource_not_found", "not found");
       return json(200, { object: "organization", id: deleteId, deleted: true });
@@ -373,41 +443,30 @@ export function createFakeClerk({
     }
 
     if (request.method === "GET" && what === "memberships") {
-      const gone = leftIds(left);
       const userId = url.searchParams.get("user_id");
-      // A created Organization's one member is its creator, as its Admin.
-      const creator = created.get(organizationId)?.createdBy;
-      const teamMembership = (id: string) =>
-        membershipJson({
-          id: `orgmem_e2e_${organizationId}_${id}`,
-          organizationId,
-          role: id === creator ? "org:admin" : "org:member",
-          publicMetadata: {},
-          createdAt: startedAt,
-          person: { userId: id },
-        });
-      const teamPeople = creator === undefined ? (people[organizationId] ?? []) : [creator];
       if (userId !== null) {
-        const person = INVITED_PEOPLE.get(userId);
-        const last = invitations.findLast(
-          (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
-        );
-        const inTeam = teamPeople.includes(userId);
-        const data = gone.has(userId)
-          ? []
-          : person && last
-            ? [membershipJson(acceptedMembership(last, person))]
-            : inTeam
-              ? [teamMembership(userId)]
-              : [];
+        const data = membershipsIn(organizationId, userId);
         return json(200, { data, total_count: data.length });
       }
 
-      const all = teamPeople.filter((id) => !gone.has(id));
+      const all = teamPeople(organizationId);
       return json(200, {
-        data: pageOf(url, all).map(teamMembership),
+        data: pageOf(url, all).map((id) => teamMembership(organizationId, id)),
         total_count: all.length,
       });
+    }
+
+    const [, membershipsOf] = ON_USER_MEMBERSHIPS.exec(url.pathname) ?? [];
+    if (request.method === "GET" && membershipsOf !== undefined) {
+      const organizationIds = [...new Set([...Object.keys(people), ...created.keys()])];
+      const data = organizationIds.flatMap((id) => membershipsIn(id, membershipsOf));
+      return json(200, { data: pageOf(url, data), total_count: data.length });
+    }
+
+    const [, deleteUserId] = ON_ONE_USER.exec(url.pathname) ?? [];
+    if (request.method === "DELETE" && deleteUserId !== undefined) {
+      deletedUsers.add(deleteUserId);
+      return json(200, { object: "user", id: deleteUserId, deleted: true });
     }
 
     const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
