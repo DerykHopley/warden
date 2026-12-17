@@ -76,6 +76,7 @@ const item = (fields: Record<string, unknown> = {}) => ({
   sentAt: "2026-12-16T09:00:00.123Z",
   contactOk: true,
   email: "ada@example.com",
+  deletedAccount: false,
   ...fields,
 });
 
@@ -84,6 +85,10 @@ describe("FeedbackItem", () => {
     ["one whose sender ticked the box, with their email", {}],
     ["one whose sender didn't, with no email", { contactOk: false, email: null }],
     ["one whose sender ticked, whose email couldn't be read", { email: null }],
+    [
+      "one whose sender deleted their account, unticked with no email (#1725)",
+      { contactOk: false, email: null, deletedAccount: true },
+    ],
   ])("takes %s", (_name, fields) => {
     const body = item(fields);
     expect(FeedbackItem.parse(body)).toEqual(body);
@@ -91,6 +96,14 @@ describe("FeedbackItem", () => {
 
   it("refuses an email beside an unticked box: it's never shown then", () => {
     expectRefused(FeedbackItem, item({ contactOk: false }), "email");
+  });
+
+  it("refuses a ticked box on a deleted account's piece: no one is left to contact (#1725)", () => {
+    expectRefused(FeedbackItem, item({ email: null, deletedAccount: true }), "contactOk");
+  });
+
+  it("refuses a piece that doesn't say whether its sender's account was deleted", () => {
+    expectRefused(FeedbackItem, item({ deletedAccount: undefined }), "deletedAccount");
   });
 
   it("refuses a sender's user id: the page never shows it", () => {

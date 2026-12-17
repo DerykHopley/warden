@@ -24,12 +24,13 @@ const NOT_TEAM_DATA: Record<string, string> = {
   // The owner's decision on #1712 (0042_feedback).
   feedback:
     "Feedback belongs to its sender, not a Team, and holds no Team data; only server/src/feedback.ts reads or " +
-    "writes it, whose checks keep it to its sender's send and the Operators' reads and deletes",
+    "writes it, whose checks keep it to its sender's send, the Operators' reads and deletes, and its unlink when its " +
+    "sender deletes their account",
   // The owner's decision on #1710, Q15 (0043_total_spending_limit).
   person_spending:
     "A person's Total spending limit counts their paid calls across every Team they're in, so it can't sit in one " +
     "Team; it holds a Clerk user id and a sum, no Team data, and only server/src/spending.ts reads or writes it, " +
-    "adding each ledger row it writes for the person",
+    "adding each ledger row it writes for the person, and deleting it when they delete their account",
 };
 
 // Protected: row-level security enabled and forced (so the owner is bound too), with a Team policy covering each of

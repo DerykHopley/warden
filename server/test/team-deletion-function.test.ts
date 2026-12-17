@@ -45,8 +45,7 @@ let filled = 0;
  * tables' owner under the Team's withTeam. */
 async function fillTeam(team: string) {
   const n = ++filled;
-  const hex = (label: string) =>
-    createHash("sha256").update(`${team} ${label}`).digest("hex");
+  const hex = (label: string) => createHash("sha256").update(`${team} ${label}`).digest("hex");
   const profile = randomUUID();
   const statements = [
     sql`insert into agent_sessions (team_id, session_id, developer, agent)
@@ -148,7 +147,7 @@ async function counts(team: string): Promise<Record<string, number>> {
     for (const table of tables) {
       const { rows } = await sql<{ count: number }>`
         select count(*)::int as count from ${sql.table(table)}`.execute(tx);
-      found[table] = rows[0].count;
+      found[table] = rows[0]?.count ?? 0;
     }
     return found;
   });
@@ -158,28 +157,24 @@ const deleteTeam = (tx: Transaction<Database>, team: string) =>
   sql`select delete_team(${team})`.execute(tx);
 
 describe("delete_team (Done when 1)", () => {
-  it(
-    "removes every row of the Team in every Team table, and leaves another Team's rows untouched",
-    async () => {
-      const gone = await newTeam(withTeamAs.warden_app);
-      const kept = await newTeam(withTeamAs.warden_app);
-      await fillTeam(gone);
-      await fillTeam(kept);
-      const before = await counts(gone);
-      const keptBefore = await counts(kept);
-      // Every Team table holds a row of each Team, so a table the function skipped would show.
-      expect(Object.entries(before).filter(([, count]) => count === 0)).toEqual([]);
-      expect(Object.entries(keptBefore).filter(([, count]) => count === 0)).toEqual([]);
+  it("removes every row of the Team in every Team table, and leaves another Team's rows untouched", async () => {
+    const gone = await newTeam(withTeamAs.warden_app);
+    const kept = await newTeam(withTeamAs.warden_app);
+    await fillTeam(gone);
+    await fillTeam(kept);
+    const before = await counts(gone);
+    const keptBefore = await counts(kept);
+    // Every Team table holds a row of each Team, so a table the function skipped would show.
+    expect(Object.entries(before).filter(([, count]) => count === 0)).toEqual([]);
+    expect(Object.entries(keptBefore).filter(([, count]) => count === 0)).toEqual([]);
 
-      await withTeamAs.warden_app(gone, (tx) => deleteTeam(tx, gone));
+    await withTeamAs.warden_app(gone, (tx) => deleteTeam(tx, gone));
 
-      const after = await counts(gone);
-      expect(Object.entries(after).filter(([, count]) => count !== 0)).toEqual([]);
-      expect(Object.keys(after)).toEqual(Object.keys(before));
-      expect(await counts(kept)).toEqual(keptBefore);
-    },
-    30_000,
-  );
+    const after = await counts(gone);
+    expect(Object.entries(after).filter(([, count]) => count !== 0)).toEqual([]);
+    expect(Object.keys(after)).toEqual(Object.keys(before));
+    expect(await counts(kept)).toEqual(keptBefore);
+  }, 30_000);
 });
 
 describe("the append-only tables stay append-only outside it (Done when 2)", () => {
@@ -196,7 +191,9 @@ describe("the append-only tables stay append-only outside it (Done when 2)", () 
           await sql`delete from ${sql.table(table)}`.execute(tx);
         }),
       ).rejects.toThrow(
-        table === "proposals" ? /proposals keeps every Proposal/ : new RegExp(`${table} is append-only`),
+        table === "proposals"
+          ? /proposals keeps every Proposal/
+          : new RegExp(`${table} is append-only`),
       );
 
       expect(await counts(team)).toEqual(before);
@@ -214,25 +211,21 @@ describe("the append-only tables stay append-only outside it (Done when 2)", () 
 });
 
 describe("it deletes only the Team withTeam set (Done when 2)", () => {
-  it(
-    "refuses another Team's id, and that Team's rows and the caller's stay",
-    async () => {
-      const caller = await newTeam(withTeamAs.warden_app);
-      const other = await newTeam(withTeamAs.warden_app);
-      await fillTeam(caller);
-      await fillTeam(other);
-      const callerBefore = await counts(caller);
-      const otherBefore = await counts(other);
+  it("refuses another Team's id, and that Team's rows and the caller's stay", async () => {
+    const caller = await newTeam(withTeamAs.warden_app);
+    const other = await newTeam(withTeamAs.warden_app);
+    await fillTeam(caller);
+    await fillTeam(other);
+    const callerBefore = await counts(caller);
+    const otherBefore = await counts(other);
 
-      await expect(
-        withTeamAs.warden_app(caller, (tx) => deleteTeam(tx, other)),
-      ).rejects.toThrow(/delete_team deletes only the Team withTeam set/);
+    await expect(withTeamAs.warden_app(caller, (tx) => deleteTeam(tx, other))).rejects.toThrow(
+      /delete_team deletes only the Team withTeam set/,
+    );
 
-      expect(await counts(other)).toEqual(otherBefore);
-      expect(await counts(caller)).toEqual(callerBefore);
-    },
-    30_000,
-  );
+    expect(await counts(other)).toEqual(otherBefore);
+    expect(await counts(caller)).toEqual(callerBefore);
+  }, 30_000);
 
   it("refuses a call outside withTeam, with no Team set", async () => {
     const team = await newTeam(withTeamAs.warden_app);
@@ -245,39 +238,33 @@ describe("it deletes only the Team withTeam set (Done when 2)", () => {
 });
 
 describe("a Team table it doesn't cover (Done when 3)", () => {
-  it(
-    "makes the delete fail on the Team row's foreign key, and rolls everything it did back",
-    async () => {
-      const team = await newTeam(withTeamAs.warden_app);
-      await fillTeam(team);
-      await withTeamAs.warden_migrate(team, async (tx) => {
-        await sql`
+  it("makes the delete fail on the Team row's foreign key, and rolls everything it did back", async () => {
+    const team = await newTeam(withTeamAs.warden_app);
+    await fillTeam(team);
+    await withTeamAs.warden_migrate(team, async (tx) => {
+      await sql`
           create table test_uncovered (
             team_id text not null references teams (id),
             note text not null
           )`.execute(tx);
-        await sql`alter table test_uncovered enable row level security`.execute(tx);
-        await sql`alter table test_uncovered force row level security`.execute(tx);
-        await sql`
+      await sql`alter table test_uncovered enable row level security`.execute(tx);
+      await sql`alter table test_uncovered force row level security`.execute(tx);
+      await sql`
           create policy test_uncovered_team on test_uncovered for all
             using (team_id = current_setting('warden.team_id', true))
             with check (team_id = current_setting('warden.team_id', true))`.execute(tx);
-        await sql`insert into test_uncovered (team_id, note) values (${team}, 'kept')`.execute(tx);
-      });
-      try {
-        const before = await counts(team);
+      await sql`insert into test_uncovered (team_id, note) values (${team}, 'kept')`.execute(tx);
+    });
+    try {
+      const before = await counts(team);
 
-        await expect(
-          withTeamAs.warden_app(team, (tx) => deleteTeam(tx, team)),
-        ).rejects.toThrow(/test_uncovered/);
+      await expect(withTeamAs.warden_app(team, (tx) => deleteTeam(tx, team))).rejects.toThrow(
+        /test_uncovered/,
+      );
 
-        expect(await counts(team)).toEqual(before);
-      } finally {
-        await withTeamAs.warden_migrate(team, (tx) =>
-          sql`drop table test_uncovered`.execute(tx),
-        );
-      }
-    },
-    30_000,
-  );
+      expect(await counts(team)).toEqual(before);
+    } finally {
+      await withTeamAs.warden_migrate(team, (tx) => sql`drop table test_uncovered`.execute(tx));
+    }
+  }, 30_000);
 });

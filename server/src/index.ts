@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { createApp, type AppDeps } from "./app.ts";
 import { createClerkVerifier } from "./auth.ts";
 import {
+  clerkDeletion,
   clerkDiscordToken,
   clerkOrganizations,
   clerkSenderEmails,
@@ -14,6 +15,7 @@ import { clerkSessionTasks } from "./clerk-sessions.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { dashboardDirFor } from "./dashboard-dir.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
+import { createDeletion } from "./deletion.ts";
 import { createDiscordCheck } from "./discord-check.ts";
 import { createFeedback } from "./feedback.ts";
 import { discordServers } from "./discord.ts";
@@ -211,6 +213,15 @@ const appDeps: AppDeps = {
     pool,
     operators: config.operators,
     senderEmails: clerkSenderEmails(clerk.users),
+    logger,
+  }),
+  // Deleting a Team (an Admin) and an account (anyone), #1725: Warden's rows through withTeam (a Team's through the
+  // delete_team function), the person's Feedback and Total spending on the app's pool, and Clerk's Organization or user.
+  deletion: createDeletion({
+    withTeam,
+    pool,
+    members,
+    clerk: clerkDeletion(clerk.organizations, clerk.users),
     logger,
   }),
   findings,

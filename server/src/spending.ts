@@ -10,9 +10,9 @@
 // A person's Total spending limit (#1710): a call reserved for a person is charged to them (`person_id`), and their
 // total across every Team (`person_spending`, outside Team row-level security, 0043) is checked and added to in the
 // same transaction, under a lock on the person's row, so their reservations in different Teams take turns too. The
-// total is never reset. The Team's lock is always taken first, then the person's, so two reservations never wait on
-// each other's.
-import { sql, type Transaction } from "kysely";
+// total is never reset; it's deleted only when the person deletes their account (`forgetTotal`, #1725). The Team's lock
+// is always taken first, then the person's, so two reservations never wait on each other's.
+import { sql, type Kysely, type Transaction } from "kysely";
 import type { CostBasis, Database, SpendingPath } from "./schema.ts";
 import type { WithTeam } from "./with-team.ts";
 
@@ -151,6 +151,14 @@ async function addToTotal(tx: Transaction<Database>, person: string, cost: strin
       }),
     )
     .execute();
+}
+
+/**
+ * Deletes the person's Total spending row, as they delete their account (#1725, the owner's Q9 on #6): their ledger rows
+ * stay in each Team's history, still naming them. `db` is on the app's pool; the row is under no row-level security.
+ */
+export async function forgetTotal(db: Kysely<Database>, person: string): Promise<void> {
+  await db.deleteFrom("person_spending").where("user_id", "=", person).execute();
 }
 
 /**

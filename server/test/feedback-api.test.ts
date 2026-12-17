@@ -8,8 +8,10 @@ import type { CryptoKey } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Hono } from "hono";
 import { FEEDBACK_PER_HOUR, FeedbackListBody, type FeedbackItem } from "@warden/contracts";
+import { Kysely, PostgresDialect } from "kysely";
 import type { AppEnv } from "../src/app.ts";
-import { FEEDBACK_BODY_MAX_BYTES, type SenderEmails } from "../src/feedback.ts";
+import { FEEDBACK_BODY_MAX_BYTES, unlinkSender, type SenderEmails } from "../src/feedback.ts";
+import type { Database } from "../src/schema.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
@@ -487,6 +489,43 @@ describe("GET /api/feedback (#1712)", () => {
     );
     expect(logged).toBeDefined();
     expect(lines.join("\n")).not.toContain("Ticked, Clerk down.");
+  });
+
+  it("lists a piece whose sender deleted their account as a deleted account's, unticked, asking Clerk nothing for it (#1725)", async () => {
+    const operator = newUser();
+    const sender = newUser();
+    const { senderEmails, asked } = fakeEmails({ [sender]: "gone@example.com" });
+    const { app } = feedbackApp([operator], senderEmails);
+    await ask(app, "POST", "/api/feedback", {
+      as: sender,
+      body: { text: "Ticked, then left.", page: "/me", contactOk: true },
+    });
+    const ids = (await storedRows(sender)).map((row) => row.id as string);
+    const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+
+    expect(await unlinkSender(db, sender)).toBe(1);
+    const items = await listed(app, operator, ids);
+
+    expect(items).toMatchObject([
+      {
+        text: "Ticked, then left.",
+        page: "/me",
+        contactOk: false,
+        email: null,
+        deletedAccount: true,
+      },
+    ]);
+    expect(asked.flat()).not.toContain(sender);
+    expect(await storedRows(sender)).toEqual([]);
+  });
+
+  it("refuses, in the table, a piece linked to no one with its box ticked (#1725)", async () => {
+    await expect(
+      pool.query(
+        "insert into feedback (id, user_id, text, page, contact_ok) values ($1, null, 'No one.', '/me', true)",
+        [randomUUID()],
+      ),
+    ).rejects.toThrow(/feedback_unlinked_not_contactable/);
   });
 
   describe("answers 404, as the API does for no route, to everyone but an Operator", () => {
