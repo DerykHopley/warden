@@ -40,7 +40,7 @@ async function createTeamAs(creator: Person, name: string, baseURL: string): Pro
 
 /**
  * The confirmation is usable at each width: scrolled to, it fits the window whole, nothing scrolls sideways, and its
- * controls are 44 px targets with focus rings.
+ * controls are 44 px targets with focus rings, and it's at most 640 px wide (docs/design.md's typed delete confirm).
  */
 async function expectConfirmAtEachWidth(page: Page, confirm: Locator) {
   const controls = [confirm.getByRole("textbox"), ...(await confirm.getByRole("button").all())];
@@ -51,6 +51,7 @@ async function expectConfirmAtEachWidth(page: Page, confirm: Locator) {
     await expectNoSidewaysScroll(page);
     await expectTargets(controls);
     await expectRings(page, controls);
+    expect((await confirm.boundingBox())!.width).toBeLessThanOrEqual(640);
   }
 }
 

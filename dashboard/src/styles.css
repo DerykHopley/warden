@@ -5263,6 +5263,11 @@ button.text-button {
   max-width: 640px;
 }
 
+/* The typed delete confirm, wherever it opens (Setup's Delete Team has no capped column): at most 640px wide. */
+.typed-delete-confirm {
+  max-width: 640px;
+}
+
 .finish-up {
   max-width: 640px;
   margin: 0 0 16px;

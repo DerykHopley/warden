@@ -71,7 +71,7 @@ function TypedConfirm({
   const questionId = useId();
   return (
     <form
-      className="delete-confirm"
+      className="delete-confirm typed-delete-confirm"
       role="group"
       aria-labelledby={questionId}
       onKeyDown={(event) => onEscape(event, () => !confirm.busy && onCancel())}
