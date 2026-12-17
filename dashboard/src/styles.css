@@ -2489,7 +2489,9 @@ html:has(.signed-out-frame) {
 .all-findings h2,
 .audit h2,
 .journey-heading,
-.setup-section h2 {
+.setup-section h2,
+.delete-section h2,
+.finish-up-heading {
   margin: 32px 0 12px;
   font-family: var(--font-head);
   font-weight: 600;
@@ -5247,6 +5249,37 @@ button.text-button {
 .your-sessions {
   max-width: 640px;
   margin-top: 32px;
+}
+
+/* Deleting a Team or an account (#1725): Me's Delete my account in Your sessions' column; the finish-up list once a
+   Team is deleted, its steps spaced as Guard Local's commands, each command wrapping in its block; and the signed-out
+   overview's notice once an account is deleted, its heading the notice's own weight. */
+.delete-section {
+  max-width: 640px;
+}
+
+.finish-up {
+  max-width: 640px;
+  margin: 0 0 16px;
+  padding-left: 20px;
+}
+
+.finish-up li + li {
+  margin-top: 12px;
+}
+
+.finish-up .hook-block {
+  margin-top: 8px;
+}
+
+.account-deleted h2 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.account-deleted p {
+  margin: 0 0 8px;
 }
 
 .your-sessions h2 {

@@ -1548,6 +1548,7 @@ describe("Feedback in the shell (#1712)", () => {
           sentAt: "2026-12-15T10:00:00.000Z",
           contactOk: false,
           email: null,
+          deletedAccount: false,
         },
       ],
     });

@@ -25,6 +25,13 @@ import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
+import { TeamDeletedPage } from "./Deletion.tsx";
+import {
+  forgetAccountDeleted,
+  keptAccountDeleted,
+  signOutOfDeletedAccount,
+  useTeamDeleted,
+} from "./deletion.ts";
 import { DEVICE_APPROVAL_PAGE, firstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { PageIcon, type PageIconName, ShieldMark } from "./marks.tsx";
@@ -92,7 +99,13 @@ export function App() {
   if (!isSignedIn) {
     return <SignedOut sessionEnded={endedSession !== null} clerkTask={waitsOnClerkTask(session)} />;
   }
-  return <AppShell onSessionEnded={onSessionEnded} onSignOut={() => void signOut()} />;
+  return (
+    <AppShell
+      onSessionEnded={onSessionEnded}
+      onSignOut={() => void signOut()}
+      onAccountDeleted={() => signOutOfDeletedAccount(signOut)}
+    />
+  );
 }
 
 function Notice({ text }: { text: string }) {
@@ -168,6 +181,8 @@ function SignedOut({ sessionEnded, clerkTask }: { sessionEnded: boolean; clerkTa
   );
   const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
   const [linksHome] = useState(() => emailFormLinksHome(location.search));
+  // Just signed out of an account they deleted (#1725): the overview says so, and what's left to do on each laptop.
+  const [accountDeleted] = useState(keptAccountDeleted);
   if (shown === "callback") return <SSOCallbackPage />;
   if (shown === "email") {
     return (
@@ -175,7 +190,13 @@ function SignedOut({ sessionEnded, clerkTask }: { sessionEnded: boolean; clerkTa
     );
   }
   if (shown === "landing") return <SignedOutLanding />;
-  return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;
+  return (
+    <SignedOutOverview
+      sessionEnded={sessionEnded}
+      returnPath={returnPath}
+      accountDeleted={accountDeleted}
+    />
+  );
 }
 
 /** What the shell gives each page. */
@@ -187,6 +208,11 @@ export type PageProps = {
    */
   me: { userId: string; team: string | null; role: Role | null; level: Level | null };
   onSessionEnded: () => void;
+  /**
+   * The person deleted their own account (#1725): the shell signs them out to the signed-out overview. Me shows Delete
+   * my account only when it's given.
+   */
+  onAccountDeleted?: () => void;
   /** Ask /api/me again, after a change that may have moved the person's own Role. */
   refreshMe: () => void;
   /** The Ask Warden panel: what the page is talking about, and opening it. Without a context it names the page. */
@@ -295,7 +321,11 @@ const ME_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
 };
 
-function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
+function AppShell(props: {
+  onSessionEnded: () => void;
+  onSignOut: () => void;
+  onAccountDeleted: () => void;
+}) {
   const { getToken, orgId: activeOrg } = useWardenAuth();
   const orgId = activeOrg ?? null;
   const { organization } = useOrganization();
@@ -374,6 +404,11 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     forgetReturnPath();
     if (currentPath() === SSO_CALLBACK_PATH) history.replaceState(null, "", ssoReturn);
   }, [ssoReturn]);
+  // A sign-in in this tab forgets a deleted account's notice, which the signed-out pages show until then (#1725).
+  useEffect(forgetAccountDeleted, []);
+  // A deleted Team's answer and finish-up list take the main area's place until Done (#1725): the Team's session can
+  // change under it at any time, as Clerk drops the deleted Organization.
+  const teamDeleted = useTeamDeleted();
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
     if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);
@@ -534,49 +569,60 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           </div>
         </header>
         <main className="page">
-          {me.result === "loading" && (
-            <p className="muted">Checking your session with Warden's server…</p>
-          )}
-          {me.result !== "loading" && (
-            <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
-          )}
-          {me.result !== "loading" && (
-            <FrameTeamRefused
-              result={me.result}
-              path={path}
-              frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
-            />
-          )}
-          {readsFeedback && (
-            <FeedbackPage
-              getToken={getToken}
-              onSessionEnded={onSessionEnded}
-              onNotFound={onFeedbackNotFound}
-            />
-          )}
-          {(noTeam || namesTeam) && !readsFeedback && (
-            <NameYourTeamPage
-              getToken={getToken}
-              onSessionEnded={onSessionEnded}
-              onCreated={onCreated}
-              invitations={noTeam ? switcher : null}
-            />
-          )}
-          {signedIn !== null && !noTeam && !namesTeam && !readsFeedback && page === undefined && (
-            <p className="muted">There's no page here. Choose one above.</p>
-          )}
-          {signedIn !== null && !noTeam && page !== undefined && (
-            <page.Page
-              getToken={getToken}
-              me={signedIn}
-              onSessionEnded={onSessionEnded}
-              refreshMe={me.refresh}
-              panel={pagePanel}
-              refreshStart={start.refresh}
-              firstDayStart={start.forPath}
-              firstDayStartAnswers={start.answers}
-              readsFirstDayStart={readsStart}
-            />
+          {teamDeleted !== null ? (
+            <TeamDeletedPage result={teamDeleted} />
+          ) : (
+            <>
+              {me.result === "loading" && (
+                <p className="muted">Checking your session with Warden's server…</p>
+              )}
+              {me.result !== "loading" && (
+                <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
+              )}
+              {me.result !== "loading" && (
+                <FrameTeamRefused
+                  result={me.result}
+                  path={path}
+                  frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
+                />
+              )}
+              {readsFeedback && (
+                <FeedbackPage
+                  getToken={getToken}
+                  onSessionEnded={onSessionEnded}
+                  onNotFound={onFeedbackNotFound}
+                />
+              )}
+              {(noTeam || namesTeam) && !readsFeedback && (
+                <NameYourTeamPage
+                  getToken={getToken}
+                  onSessionEnded={onSessionEnded}
+                  onCreated={onCreated}
+                  invitations={noTeam ? switcher : null}
+                />
+              )}
+              {signedIn !== null &&
+                !noTeam &&
+                !namesTeam &&
+                !readsFeedback &&
+                page === undefined && (
+                  <p className="muted">There's no page here. Choose one above.</p>
+                )}
+              {signedIn !== null && !noTeam && page !== undefined && (
+                <page.Page
+                  getToken={getToken}
+                  me={signedIn}
+                  onSessionEnded={onSessionEnded}
+                  onAccountDeleted={props.onAccountDeleted}
+                  refreshMe={me.refresh}
+                  panel={pagePanel}
+                  refreshStart={start.refresh}
+                  firstDayStart={start.forPath}
+                  firstDayStartAnswers={start.answers}
+                  readsFirstDayStart={readsStart}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
