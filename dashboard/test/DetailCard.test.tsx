@@ -79,10 +79,13 @@ const listed = (proposals: PendingProposal[]): ProposalsResult => ({
   proposals,
 });
 
-const clerkUsers = new Map([
-  ["user_grace", { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" }],
-  ["user_ada", { firstName: null, lastName: null, identifier: "ada@acme.test" }],
-]);
+const clerkUsers = {
+  byId: new Map([
+    ["user_grace", { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" }],
+    ["user_ada", { firstName: null, lastName: null, identifier: "ada@acme.test" }],
+  ]),
+  complete: true,
+};
 
 type Shown = {
   role?: Role | null;
@@ -381,7 +384,8 @@ describe("the detail card's pending Proposals", () => {
     expect(items[1]).toHaveTextContent("Fixed next sprint");
     expect(items[1]).toHaveTextContent("Asked by ada@acme.test");
     expect(items[2]).toHaveTextContent("Asked by an agent");
-    expect(items[3]).toHaveTextContent("Asked by user_gone");
+    // Someone no longer in the Team's people: they left, or deleted their account (#1725).
+    expect(items[3]).toHaveTextContent("Asked by a former member");
   });
 
   it("says a stale one's Finding has changed since it was asked, and not a fresh one's", () => {

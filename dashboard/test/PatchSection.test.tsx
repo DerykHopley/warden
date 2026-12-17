@@ -107,7 +107,7 @@ function show(
     <DetailCard
       finding={shown}
       proposals={{ kind: "proposals", team: shown.team, proposals: [] }}
-      clerkUsers={new Map()}
+      clerkUsers={{ byId: new Map(), complete: true }}
       role={role}
       userId={ME}
       getToken={getToken}

@@ -39,7 +39,7 @@ import { SEVERITY_WORDS } from "./finding-words.ts";
 import { assetLabel } from "./findings.ts";
 import { rowAgrees, shownVerdict } from "./overview.ts";
 import type { ControlFocus } from "./panel.ts";
-import { personName, type ClerkUser } from "./person-name.ts";
+import { historyName, type TeamPeople } from "./person-name.ts";
 import { askProducts, type ProductsResult } from "./products.ts";
 import {
   CONTROL_FAILED,
@@ -91,7 +91,7 @@ export function ControlCard(props: {
   role: Role | null;
   /** Asks /api/me again: after a 403, so a lowered Role loses the form. */
   refreshMe: () => void;
-  clerkUsers: Map<string, ClerkUser>;
+  clerkUsers: TeamPeople;
   onClear: () => void;
   onSessionEnded: () => void;
 }) {
@@ -381,7 +381,7 @@ function Detail(props: {
   /** The Team's Products, which name a Product Asset; null until they answer, and the ref shows. */
   products: readonly Product[] | null;
   userId: string | null;
-  clerkUsers: Map<string, ClerkUser>;
+  clerkUsers: TeamPeople;
   /** Under the reviews: the review form, its row of buttons and its lines, or a Member's line. */
   reviewing: ReactNode;
 }) {
@@ -522,14 +522,10 @@ function ReviewFormFields(props: {
   );
 }
 
-/** Who reviewed: "you" for the signed-in person, else the person's name. */
-function reviewedBy(
-  review: ControlReview,
-  userId: string | null,
-  clerkUsers: Map<string, ClerkUser>,
-): string {
+/** Who reviewed: "you" for the signed-in person, else the person's name, or "a former member" (`historyName`). */
+function reviewedBy(review: ControlReview, userId: string | null, clerkUsers: TeamPeople): string {
   if (review.reviewed_by === userId) return "you";
-  return personName(review.reviewed_by, clerkUsers.get(review.reviewed_by));
+  return historyName(review.reviewed_by, clerkUsers);
 }
 
 function ReviewItem({ review, who }: { review: ControlReview; who: string }) {

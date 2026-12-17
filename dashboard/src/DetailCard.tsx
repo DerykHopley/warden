@@ -54,7 +54,7 @@ import {
 import { shortId } from "./findings.ts";
 import { FixPrSection } from "./FixPrSection.tsx";
 import { PatchSection } from "./PatchSection.tsx";
-import { personName, type ClerkUser } from "./person-name.ts";
+import { historyName, type TeamPeople } from "./person-name.ts";
 import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
 import type { ProposalsResult } from "./proposals.ts";
 import { SessionSection } from "./SessionSection.tsx";
@@ -146,7 +146,7 @@ export function DetailCard(props: {
   finding: Finding;
   /** The Team's pending Proposals, or loading. Only the focused Finding's show. */
   proposals: ProposalsResult | "loading";
-  clerkUsers: Map<string, ClerkUser>;
+  clerkUsers: TeamPeople;
   /** The person's Role in the Team: a Lead or Admin decides, a Member proposes; null (not loaded) does neither. */
   role: Role | null;
   /** The signed-in person's user id: their own Proposals read "Asked by you". */
@@ -841,16 +841,15 @@ function ActionForm(props: {
   );
 }
 
-/** Who asked for a Proposal: "you" for the signed-in person, "an agent", or the person's name. */
-function askedBy(
-  proposal: PendingProposal,
-  userId: string | null,
-  clerkUsers: Map<string, ClerkUser>,
-): string {
+/**
+ * Who asked for a Proposal: "you" for the signed-in person, "an agent", or the person's name, or "a former member"
+ * (`historyName`).
+ */
+function askedBy(proposal: PendingProposal, userId: string | null, clerkUsers: TeamPeople): string {
   const asker = proposal.requested_by;
   if (asker.kind === "agent") return "an agent";
   if (asker.id === userId) return "you";
-  return personName(asker.id, clerkUsers.get(asker.id));
+  return historyName(asker.id, clerkUsers);
 }
 
 /**
