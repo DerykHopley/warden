@@ -542,7 +542,8 @@ export function AskWardenPanel(props: {
   const { messages, answering } = chat;
   const windowWidth = useWindowWidth();
   const shownAs = panelShownAs(panel.state.mode, windowWidth);
-  const clerkUsers = useClerkUsers().byId;
+  const { byId, complete } = useClerkUsers();
+  const clerkUsers = { byId, complete };
   const [draft, setDraft] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);

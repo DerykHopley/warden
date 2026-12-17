@@ -3,7 +3,8 @@
 // `feedback` table. Any signed-in person sends a piece (`send`), at most FEEDBACK_PER_HOUR an hour; only the Operators
 // (config's `WARDEN_OPERATORS`) list and delete them, and everyone else gets the API's own 404, so the routes don't
 // show they exist. Nobody reads their own Feedback back, a Team's Admins included. The sender's email comes from Clerk
-// when an Operator lists a piece, and only when they ticked the box; it is never stored.
+// when an Operator lists a piece, and only when they ticked the box; it is never stored. A sender who deletes their
+// account is unlinked from their pieces (`unlinkSender`, #1725): the words stay, and the list shows "deleted account".
 import { randomUUID } from "node:crypto";
 import {
   FEEDBACK_PER_HOUR,
@@ -51,6 +52,19 @@ export type Feedback = {
 };
 
 const PieceId = z.uuid();
+
+/**
+ * Unlinks every piece `userId` sent, as they delete their account (#1725): its words, page and time stay, and its
+ * sender's user id and "contact me" tick go, so an Operator reads "deleted account" as its sender. The pieces unlinked.
+ */
+export async function unlinkSender(db: Kysely<Database>, userId: string): Promise<number> {
+  const unlinked = await db
+    .updateTable("feedback")
+    .set({ user_id: null, contact_ok: false })
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+  return Number(unlinked.numUpdatedRows);
+}
 
 export function createFeedback({
   pool,
@@ -128,7 +142,11 @@ export function createFeedback({
         .orderBy("sent_at", "desc")
         .orderBy("id", "desc")
         .execute();
-      const ticked = [...new Set(rows.filter((row) => row.contact_ok).map((row) => row.user_id))];
+      const ticked = [
+        ...new Set(
+          rows.flatMap((row) => (row.contact_ok && row.user_id !== null ? [row.user_id] : [])),
+        ),
+      ];
       const emails = await emailsFor(ticked);
       const feedback = rows.map((row): FeedbackItem => ({
         id: row.id,
@@ -136,7 +154,8 @@ export function createFeedback({
         page: row.page,
         sentAt: row.sent_at.toISOString(),
         contactOk: row.contact_ok,
-        email: row.contact_ok ? (emails.get(row.user_id) ?? null) : null,
+        email: row.contact_ok && row.user_id !== null ? (emails.get(row.user_id) ?? null) : null,
+        deletedAccount: row.user_id === null,
       }));
       return c.json({ feedback } satisfies FeedbackListBody);
     },

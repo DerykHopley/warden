@@ -20,7 +20,7 @@ import { dayAndTimeWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { openFixPrInTeam, readFixPrInTeam } from "./fix-pr.ts";
 import { WRITE_ANCHOR } from "./github-setup.ts";
-import { personName, type ClerkUser } from "./person-name.ts";
+import { historyName, type TeamPeople } from "./person-name.ts";
 import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
@@ -55,7 +55,7 @@ export function FixPrSection(props: {
   role: Role | null;
   /** The signed-in person's user id: their own Fix PR reads "Opened by you". */
   userId: string | null;
-  clerkUsers: Map<string, ClerkUser>;
+  clerkUsers: TeamPeople;
   getToken: GetToken;
   /** A 409: the Finding (or its grant) changed, or may have: the page asks for it again. */
   onFindingChanged: () => void;
@@ -305,16 +305,10 @@ function whyNoFixPr(
 }
 
 /** The Fix PR's link, in a new tab, and who opened it and when. Its URL is GitHub's (`FixPrBody` holds no other). */
-function FixPrLink(props: {
-  fixPr: FixPrBody;
-  userId: string | null;
-  clerkUsers: Map<string, ClerkUser>;
-}) {
+function FixPrLink(props: { fixPr: FixPrBody; userId: string | null; clerkUsers: TeamPeople }) {
   const { fixPr } = props;
   const who =
-    fixPr.opened_by === props.userId
-      ? "you"
-      : personName(fixPr.opened_by, props.clerkUsers.get(fixPr.opened_by));
+    fixPr.opened_by === props.userId ? "you" : historyName(fixPr.opened_by, props.clerkUsers);
   return (
     <>
       <p className="fix-pr-link">

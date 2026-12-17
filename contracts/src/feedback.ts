@@ -80,7 +80,7 @@ export type SendFeedbackBody = z.infer<typeof SendFeedbackBody>;
 /**
  * One piece of Feedback on an Operator's page: its text, page and time, whether its sender ticked the box, and their
  * email, read from Clerk only when they did (null when they didn't, or when Clerk couldn't give it). Never the sender's
- * user id.
+ * user id. `deletedAccount`: its sender deleted their account (#1725), so it names nobody and can't be ticked.
  */
 export const FeedbackItem = z
   .strictObject({
@@ -90,10 +90,15 @@ export const FeedbackItem = z
     sentAt: DateTime,
     contactOk: z.boolean(),
     email: z.string().min(1).nullable(),
+    deletedAccount: z.boolean(),
   })
   .refine((item) => item.contactOk || item.email === null, {
     message: "An email shows only when its sender ticked the box",
     path: ["email"],
+  })
+  .refine((item) => !item.deletedAccount || !item.contactOk, {
+    message: "A deleted account's Feedback isn't ticked",
+    path: ["contactOk"],
   });
 export type FeedbackItem = z.infer<typeof FeedbackItem>;
 

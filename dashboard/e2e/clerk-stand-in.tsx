@@ -18,7 +18,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 // The landing page's module reaches this stand-in again (as @clerk/react, through SignedOutOverview): the cookie's name
 // is read only as someone signs out, never as the modules load.
 import { CLERK_CLIENT_COOKIE } from "../src/SignedOutLanding.tsx";
-import type { SessionTask } from "./session-task.ts";
+import { SWITCHED_SESSION_KEY, type SessionTask } from "./session-task.ts";
 
 export type StandInSession = {
   token: string;
@@ -28,6 +28,11 @@ export type StandInSession = {
   orgName: string | null;
   /** The task the session waits on, which makes it a pending session (#937); none for an active one. */
   task?: SessionTask;
+  /**
+   * The person's own Organizations, as Clerk lists their memberships (`useOrganizationList`'s `userMemberships`, #1725's
+   * Choose a Team); none when the test names none.
+   */
+  teams?: { id: string; name: string }[];
   /** The Organization's people as Clerk would list them, for the People page's names. */
   memberships: {
     userId: string;
@@ -56,7 +61,7 @@ export const WARDEN_E2E_CLERK_STAND_IN = "WARDEN_E2E_CLERK_STAND_IN";
 document.documentElement.dataset.clerk = WARDEN_E2E_CLERK_STAND_IN;
 
 /** Where a switched session is kept across page loads in this tab. */
-const SWITCHED = "warden-e2e-switched-session";
+const SWITCHED = SWITCHED_SESSION_KEY;
 const switched = sessionStorage.getItem(SWITCHED);
 if (switched !== null) window.__WARDEN_E2E_SESSION__ = JSON.parse(switched) as StandInSession;
 
@@ -192,6 +197,33 @@ export function useOrganization() {
       signedIn?.orgId == null ? null : { id: signedIn.orgId, name: signedIn.orgName ?? "" },
     memberships: {
       data: (signedIn?.memberships ?? []).map((publicUserData) => ({ publicUserData })),
+    },
+  };
+}
+
+/**
+ * Clerk's `useOrganizationList`, with only `userMemberships`: the session's `teams`, all on one page, once Clerk's
+ * script has loaded; its `setActive` is the stand-in's switch.
+ */
+export function useOrganizationList() {
+  const signedIn = useSession();
+  const isLoaded = useLoaded();
+  const data = isLoaded
+    ? (signedIn?.teams ?? []).map((organization) => ({
+        id: `orgmem_${organization.id}`,
+        organization,
+      }))
+    : undefined;
+  return {
+    isLoaded,
+    setActive: isLoaded ? setActiveOf : undefined,
+    userMemberships: {
+      data,
+      isLoading: !isLoaded,
+      isFetching: !isLoaded,
+      isError: false,
+      hasNextPage: false,
+      fetchNext: () => {},
     },
   };
 }

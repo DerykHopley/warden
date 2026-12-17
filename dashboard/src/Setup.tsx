@@ -32,6 +32,7 @@ import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken, type Refused
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
 import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
+import { DeleteTeamSection } from "./Deletion.tsx";
 import {
   fetchGitHubApp,
   fetchInstallations,
@@ -256,6 +257,8 @@ export function SetupPage(props: PageProps) {
         </h2>
         <LaptopProfilesSection {...sectionProps} roleChanged={roleChanged} />
       </section>
+      {/* Last, an Admin's only (#1725): the Team's settings end with deleting it. */}
+      <DeleteTeamSection {...props} refreshMe={roleChanged} />
     </>
   );
 }

@@ -142,6 +142,10 @@ export type Routes = {
   feedback?: () => Answer;
   /** DELETE /api/feedback/:id, with the piece's id. */
   deleteFeedback?: (id: string) => Answer;
+  /** DELETE /api/team, with the parsed body: an Admin deletes the Team after typing its name (#1725). */
+  deleteTeam?: (body: unknown) => Answer;
+  /** DELETE /api/me, with the parsed body: the person deletes their own account (#1725). */
+  deleteAccount?: (body: unknown) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -155,6 +159,12 @@ export function serve(routes: Routes) {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/me" && method === "GET" && routes.me) return routes.me();
+    if (url === "/api/me" && method === "DELETE" && routes.deleteAccount) {
+      return routes.deleteAccount(sentBody(init));
+    }
+    if (url === "/api/team" && method === "DELETE" && routes.deleteTeam) {
+      return routes.deleteTeam(sentBody(init));
+    }
     if (url === "/api/me/first-day" && method === "GET" && routes.firstDay)
       return routes.firstDay();
     if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {

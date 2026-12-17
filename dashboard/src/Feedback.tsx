@@ -36,6 +36,9 @@ export const NOT_SHARED = "not shared";
 /** A ticked piece's email when Clerk couldn't be read for it, or no longer holds its sender. */
 export const EMAIL_UNREAD = "shared, but Clerk couldn't give it just now";
 
+/** The sender of a piece whose sender deleted their account (#1725): the piece stays, linked to no one. */
+export const DELETED_ACCOUNT = "deleted account";
+
 /** The page the Feedback form sends: the address bar's path alone, never its query or fragment. */
 const sentFrom = () => location.pathname.slice(0, FEEDBACK_PAGE_MAX);
 
@@ -326,6 +329,7 @@ export function FeedbackPage({
 
 /** A ticked piece's email as a link to write to, or why it doesn't show. */
 function EmailWords({ item }: { item: FeedbackItem }) {
+  if (item.deletedAccount) return <>{DELETED_ACCOUNT}</>;
   if (!item.contactOk) return <>{NOT_SHARED}</>;
   if (item.email === null) return <>{EMAIL_UNREAD}</>;
   return <a href={`mailto:${item.email}`}>{item.email}</a>;

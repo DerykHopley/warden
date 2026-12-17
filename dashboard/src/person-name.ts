@@ -29,6 +29,11 @@ export type ClerkUsers = {
    * A person `byId` lacks may only be on its way; once a read has finished (or failed), one it lacks isn't coming.
    */
   loading: boolean;
+  /**
+   * Every page is read, with none failed: a person `byId` lacks is no longer in the Team, as they left it or deleted
+   * their account (#1725).
+   */
+  complete: boolean;
   /** Read every page of the memberships again, so someone who joined since shows by name. */
   readAgain: () => void;
 };
@@ -45,19 +50,37 @@ export function useClerkUsers(): ClerkUsers {
       ? memberships.fetchNext
       : undefined;
   useEffect(() => askNext?.(), [askNext]);
+  // Null: no active Organization, so no memberships to wait for. Before Clerk loads, `data` is undefined.
+  const loading =
+    memberships != null &&
+    !memberships.isError &&
+    (memberships.data === undefined || memberships.isLoading || memberships.hasNextPage);
   return {
     byId: new Map(
       (memberships?.data ?? []).flatMap((m) =>
         m.publicUserData?.userId ? [[m.publicUserData.userId, m.publicUserData] as const] : [],
       ),
     ),
-    // Null: no active Organization, so no memberships to wait for. Before Clerk loads, `data` is undefined.
-    loading:
-      memberships != null &&
-      !memberships.isError &&
-      (memberships.data === undefined || memberships.isLoading || memberships.hasNextPage),
+    loading,
+    complete: memberships != null && !memberships.isError && !loading,
     readAgain: () => void memberships?.revalidate?.(),
   };
+}
+
+/** Clerk's people, as the places that show the Team's history name who did something in it. */
+export type TeamPeople = Pick<ClerkUsers, "byId" | "complete">;
+
+/** Who did something in the Team's history and is no longer in its people: they left, or deleted their account. */
+export const FORMER_MEMBER = "a former member";
+
+/**
+ * Who did something in the Team's history: as `personName`, or `FORMER_MEMBER` once Clerk's people, read in full,
+ * lack them (#1725). While the read is out or failed, one it lacks may still be in the Team, so shows by user id.
+ */
+export function historyName(userId: string, people: TeamPeople): string {
+  const clerkUser = people.byId.get(userId);
+  if (clerkUser === undefined && people.complete) return FORMER_MEMBER;
+  return personName(userId, clerkUser);
 }
 
 /** Their name in Clerk, else their email, else (no Clerk membership found) their user id. */

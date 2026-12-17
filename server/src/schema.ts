@@ -389,7 +389,8 @@ export interface Database {
   /**
    * A person's Total spending (0043_total_spending_limit, #1710): the sum of every ledger row charged to them, across
    * every Team. Under no row-level security; read and written only by the shared spending store (spending.ts), in the
-   * transaction that writes each row. The sum is `numeric`, read back as a string.
+   * transaction that writes each row, and deleted when the person deletes their account (0045_delete_account, #1725).
+   * The sum is `numeric`, read back as a string.
    */
   person_spending: {
     user_id: string;
@@ -528,12 +529,13 @@ export interface Database {
 
   /**
    * A piece of Feedback (0042_feedback, #1712): its sender's, not a Team's, so under no row-level security. Read and
-   * written only by server/src/feedback.ts: sent, listed and deleted, never changed.
+   * written only by server/src/feedback.ts: sent, listed and deleted, and unlinked from its sender when they delete
+   * their account (0045_delete_account, #1725), its words kept.
    */
   feedback: {
     id: string;
-    /** The sender's Clerk user id. */
-    user_id: string;
+    /** The sender's Clerk user id; null once they deleted their account. */
+    user_id: ColumnType<string | null, string, null>;
     text: string;
     /** The dashboard path it was sent from. */
     page: string;

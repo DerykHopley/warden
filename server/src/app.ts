@@ -85,6 +85,7 @@ import {
 import { securityHeaders } from "./security-headers.ts";
 import { createSignInLimit, requestAddress } from "./sign-in-limit.ts";
 import type { TeamCreation } from "./team-creation.ts";
+import type { Deletion } from "./deletion.ts";
 
 export type AppDeps = {
   logger: Logger;
@@ -95,6 +96,8 @@ export type AppDeps = {
   teamCreation: TeamCreation;
   /** `/api/feedback` (#1712): any signed-in person sends a piece; only the Operators list and delete them. */
   feedback: Feedback;
+  /** `DELETE /api/team` and `DELETE /api/me` (#1725): an Admin deletes their Team, anyone their own account. */
+  deletion: Deletion;
   /** The Findings module, with each module's move rule, through withTeam on the server's pool. */
   findings: Findings;
   /** Queued Scans, through withTeam on the server's pool. */
@@ -964,6 +967,18 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const session = await signIn(c);
     if (session instanceof Response) return session;
     return deps.teamCreation.answer(c, session);
+  });
+
+  // Deleting the Team (#1725): any Admin, after typing its name.
+  app.delete("/api/team", requireRole("admin"), (c) =>
+    deps.deletion.deleteTeam(c, { team: c.get("team"), userId: c.get("session").userId }),
+  );
+
+  // Deleting your own account (#1725): anyone signed in, in a Team or not, so signIn alone.
+  app.delete("/api/me", async (c) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    return deps.deletion.deleteAccount(c, session);
   });
 
   // Feedback (#1712): any signed-in person, in a Team or not, so signIn alone; the body is bounded after the sign-in

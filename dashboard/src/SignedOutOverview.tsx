@@ -5,6 +5,7 @@
 import { HandleSSOCallback, SignIn, useClerk, useSignIn } from "@clerk/react";
 import { isClerkAPIResponseError } from "@clerk/react/errors";
 import { useEffect, useId, useRef, useState } from "react";
+import { AccountDeletedNotice } from "./FinishUp.tsx";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
 import { CREATED_LANDING } from "./landing.ts";
 import { ShieldMark } from "./marks.tsx";
@@ -75,9 +76,12 @@ export function emailFormLinksHome(search: string): boolean {
 export function SignedOutOverview({
   sessionEnded,
   returnPath,
+  accountDeleted = false,
 }: {
   sessionEnded: boolean;
   returnPath: string;
+  /** Signed out of an account just deleted (#1725): a notice says so, with what's left to do on each laptop. */
+  accountDeleted?: boolean;
 }) {
   const returnLine = returnLineOf(returnPath);
   return (
@@ -97,6 +101,7 @@ export function SignedOutOverview({
         </p>
         {returnLine !== null && <p className="muted signed-out-return">{returnLine}</p>}
         {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
+        {accountDeleted && <AccountDeletedNotice />}
         <SSOSignIn returnPath={returnPath} />
         <p className="email-sign-in">
           <a href={emailSignInAt(returnPath)}>Sign in with email</a>
