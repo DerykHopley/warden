@@ -1256,6 +1256,40 @@ html {
   margin-bottom: 24px;
 }
 
+/* Choose a Team (#1725): with no Team chosen, the person's Teams one a line, each a secondary Button at its name's
+   width (at most the column's, a long name wrapping inside it), 8px apart, at most 560px wide as the form under it.
+   The line under them (why the Team didn't open) takes no room until it has words. */
+.choose-team {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 560px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choose-team li {
+  max-width: 100%;
+}
+
+.choose-team button {
+  max-width: 100%;
+  padding-block: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.choose-team-line {
+  max-width: 560px;
+}
+
+.choose-team-line:empty {
+  margin: 0;
+  padding: 0;
+}
+
 .name-your-team {
   max-width: 560px;
   margin: 16px 0 24px;

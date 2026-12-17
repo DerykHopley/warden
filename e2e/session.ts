@@ -11,7 +11,7 @@ import {
   type ProductInput,
 } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
-import type { SessionTask } from "../dashboard/e2e/session-task.ts";
+import { SWITCHED_SESSION_KEY, type SessionTask } from "../dashboard/e2e/session-task.ts";
 import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
 import { createdOrganizationName, KAREN } from "./fake-clerk.ts";
 
@@ -891,6 +891,47 @@ export async function signInWithNoTeamOn(
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
   await holdClerkCookie(page, origin);
+}
+
+/**
+ * Stages what Clerk does to `who`'s session once their active Team's Organization is deleted (#1725), which the
+ * stand-in can't see: from the next load in this tab, `who` is in no Team, waiting on the choose-organization task as
+ * Clerk's session does while a Team is required, with `teams` as the Organizations Clerk lists for them. A switch to
+ * one of them is answered with a session of `who` in it, an Admin where they're its Admin.
+ */
+export async function dropDeletedTeam(page: Page, baseURL: string, who: Person, teams: Team[]) {
+  const origin = new URL(baseURL).origin;
+  const key = await signingKey();
+  const entry = (p: Person) => ({
+    userId: p.userId,
+    firstName: p.firstName,
+    lastName: p.lastName,
+    identifier: p.email,
+  });
+  await page.exposeFunction("__WARDEN_E2E_SWITCH__", async (orgId: string) => {
+    const team = teams.find(({ id }) => id === orgId);
+    if (team === undefined) throw new Error(`${who.firstName} has no Team ${orgId}`);
+    return {
+      token: await sessionToken(key, origin, who, team, team.admin === who ? "admin" : "member"),
+      userId: who.userId,
+      orgId,
+      orgName: team.name,
+      memberships: team.people.map(entry),
+    };
+  });
+  const session = {
+    token: await noTeamSessionToken(key, origin, who.userId, "choose-organization"),
+    userId: who.userId,
+    orgId: null,
+    orgName: null,
+    task: "choose-organization",
+    teams: teams.map(({ id, name }) => ({ id, name })),
+    memberships: [entry(who)],
+  };
+  await page.evaluate(
+    ([storageKey, value]) => sessionStorage.setItem(storageKey, JSON.stringify(value)),
+    [SWITCHED_SESSION_KEY, session] as const,
+  );
 }
 
 /**

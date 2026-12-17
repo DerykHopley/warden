@@ -1,7 +1,8 @@
 // Deleting a Team and deleting an account (#1725), each end to end in the browser, its confirmation at 390, 1024 and
 // 1600 px. Each test makes its own Team through the API, as a Team creator (Rózsa, Florence: this file's alone), so it
 // deletes nothing another spec reads. Rózsa, her Team's Admin, deletes it on Setup by typing its name, and lands on
-// Team deleted with its finish-up list. A fresh Member of Florence's Team (a user id of this run alone, joined through
+// Team deleted with its finish-up list; Done then offers her other Team under Choose a Team, and choosing it opens it.
+// A fresh Member of Florence's Team (a user id of this run alone, joined through
 // the Clerk fake's joined file) deletes her account on Me by typing the phrase, and lands signed out on the sign-in
 // choice with the finish-up step. The Clerk fake (`fake-clerk.ts`) answers the deletes and logs them.
 import { randomUUID } from "node:crypto";
@@ -11,6 +12,7 @@ import { CreatedTeamBody, DELETE_ACCOUNT_PHRASE } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { logged } from "./fake-clerk.ts";
 import {
+  dropDeletedTeam,
   expect,
   FLORENCE,
   noTeamSessionToken,
@@ -56,11 +58,16 @@ async function expectConfirmAtEachWidth(page: Page, confirm: Locator) {
 }
 
 test(
-  "an Admin deletes her Team on Setup by typing its name, and lands on Team deleted with what's left to do",
+  "an Admin deletes her Team on Setup by typing its name, lands on Team deleted with what's left to do, and Done offers her other Team to choose",
   SIGNS_IN_ITSELF,
   async ({ page, baseURL }) => {
     const name = `Rózsa's Team ${randomUUID().slice(0, 8)}`;
     const team = await createTeamAs(ROZSA, name, baseURL!);
+    const other = await createTeamAs(
+      ROZSA,
+      `Rózsa's other Team ${randomUUID().slice(0, 8)}`,
+      baseURL!,
+    );
     await signInOn(page, baseURL!, ROZSA, team);
     await page.goto("/setup");
     const main = page.getByRole("main");
@@ -84,6 +91,29 @@ test(
     expect(logged()).toContainEqual(
       expect.objectContaining({ method: "DELETE", path: `/v1/organizations/${team.id}` }),
     );
+
+    // Clerk drops the deleted Organization from her session, which waits on choosing a Team again; she's still in her
+    // other one. Done loads `/` afresh, where Choose a Team lists it above Name your Team's form (#1725).
+    await dropDeletedTeam(page, baseURL!, ROZSA, [other]);
+    await main.getByRole("button", { name: "Done" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(main.getByRole("heading", { level: 1, name: "Choose a Team" })).toBeVisible();
+    const teams = main.getByRole("list", { name: "Choose a Team" });
+    await expect(teams.getByRole("button")).toHaveText([other.name]);
+    await expect(main.getByRole("heading", { name: "Or create your own Team" })).toBeVisible();
+    const choice = teams.getByRole("button", { name: other.name });
+    for (const width of [390, 1024, 1600]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoSidewaysScroll(page);
+      await expectTargets([choice]);
+      await expectRings(page, [choice]);
+    }
+
+    await choice.click();
+    await expect(page).toHaveURL(/\/me$/);
+    // The header's Team box names it (the stand-in's switcher names the active Team too).
+    await expect(page.getByRole("banner").getByTitle(other.name)).toHaveText(other.name);
+    await expect(main.getByRole("heading", { name: "Choose a Team" })).toHaveCount(0);
   },
 );
 

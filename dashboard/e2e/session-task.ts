@@ -3,3 +3,9 @@
 
 /** The session task the stand-in stages: the one Clerk sets for someone in no Team while a Team is required. */
 export type SessionTask = "choose-organization";
+
+/**
+ * Where the stand-in keeps a switched session across page loads in the tab's sessionStorage, as Clerk keeps its
+ * active Organization; a test writes it to stage a session Clerk changed on its own side (#1725: a deleted Team).
+ */
+export const SWITCHED_SESSION_KEY = "warden-e2e-switched-session";

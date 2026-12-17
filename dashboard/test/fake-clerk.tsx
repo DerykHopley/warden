@@ -49,6 +49,13 @@ export const clerk = {
   firstMembershipsRead: null as Promise<void> | null,
   /** Each memberships page read, by number, in the order asked. */
   membershipPagesAsked: [] as number[],
+  /**
+   * The signed-in person's Organizations, as `useOrganizationList`'s `userMemberships` reads them, page by page
+   * (#1725's Choose a Team); the active one is `auth.orgId`.
+   */
+  userOrganizations: [] as { id: string; name: string }[],
+  /** Set, the person's Organizations aren't read until it resolves: still loading, as Clerk's are before it answers. */
+  firstUserOrganizationsRead: null as Promise<void> | null,
   /** The props each OrganizationSwitcher was last given. */
   switcherProps: [] as Record<string, unknown>[],
   /** The props each SignIn was given. */
@@ -98,6 +105,8 @@ export function resetClerk() {
   clerk.failingMembershipPages = new Set();
   clerk.firstMembershipsRead = null;
   clerk.membershipPagesAsked = [];
+  clerk.userOrganizations = [];
+  clerk.firstUserOrganizationsRead = null;
   clerk.switcherProps = [];
   clerk.signInProps = [];
   clerk.setActiveCalls = [];
@@ -253,6 +262,55 @@ function useMemberships(config: MembershipsConfig | undefined) {
     revalidate: async () => read(1, Math.max(state.pages.length, 1), []),
   };
 }
+
+/** How Choose a Team asks for the person's Organizations: pages read one after another, every one in `data`. */
+type UserMembershipsConfig = { pageSize: number; infinite: true };
+
+/**
+ * Clerk's `useOrganizationList`, with only `userMemberships`: the person's Organizations (`clerk.userOrganizations`)
+ * as Clerk's infinite pages, the first read at once (or once `clerk.firstUserOrganizationsRead` resolves), each
+ * further page read later on `fetchNext`. Its `setActive` is `useClerk`'s, recorded alike.
+ */
+export const useOrganizationList = (params?: { userMemberships?: UserMembershipsConfig }) => {
+  const pageSize = params?.userMemberships?.pageSize ?? 10;
+  const [held] = useState(() => clerk.firstUserOrganizationsRead);
+  const [pages, setPages] = useState(held === null ? 1 : 0);
+  const [fetching, setFetching] = useState(held !== null);
+  useEffect(() => {
+    if (held === null) return;
+    let live = true;
+    void held.then(() => {
+      if (!live) return;
+      setPages(1);
+      setFetching(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [held]);
+  const data = clerk.userOrganizations
+    .slice(0, pages * pageSize)
+    .map((organization) => ({ id: `orgmem_${organization.id}`, organization }));
+  return {
+    isLoaded: clerk.auth.isLoaded,
+    setActive: useClerk().setActive,
+    userMemberships: {
+      data,
+      isLoading: pages === 0,
+      isFetching: fetching,
+      isError: false,
+      hasNextPage: pages > 0 && pages * pageSize < clerk.userOrganizations.length,
+      fetchNext: () => {
+        if (fetching) return;
+        setFetching(true);
+        void Promise.resolve().then(() => {
+          setPages((read) => read + 1);
+          setFetching(false);
+        });
+      },
+    },
+  };
+};
 
 export const SignIn = (props: Record<string, unknown>) => {
   clerk.signInProps.push(props);

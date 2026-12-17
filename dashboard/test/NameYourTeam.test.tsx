@@ -2,11 +2,16 @@
 // Clerk's own switch makes the new Team the active Organization and the page goes to Me (#945). Every other answer is
 // one line under the form, with the name kept. The page is rendered alone, with spy props; AppShell.test.tsx covers
 // where the shell shows it.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING } from "../src/api.ts";
-import { NameYourTeamPage, SWITCH_FAILED, SWITCH_WAIT_MS } from "../src/NameYourTeam.tsx";
+import {
+  CHOOSE_FAILED,
+  NameYourTeamPage,
+  SWITCH_FAILED,
+  SWITCH_WAIT_MS,
+} from "../src/NameYourTeam.tsx";
 import { goTo } from "../src/navigate.ts";
 import { callsTo, deferred, fetchMock, json, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -294,5 +299,169 @@ describe("NameYourTeamPage", () => {
     // A Team was made, so a second Create, which would make a second one, sends nothing.
     await userEvent.click(createButton());
     expect(callsTo("/api/teams")).toHaveLength(1);
+  });
+});
+
+// Choose a Team (#1725, at the owner preview): someone in no Team who still has Teams in Clerk (after deleting one, or
+// leaving one) chooses one of them here, rather than finding them behind the switcher's "No Team chosen".
+describe("NameYourTeamPage with no Team: Choose a Team (#1725)", () => {
+  const SWITCHER = "Clerk organization switcher";
+
+  function renderNoTeam() {
+    const props = {
+      getToken: async () => "session-token" as string | null,
+      onSessionEnded: vi.fn(),
+      onCreated: vi.fn(),
+    };
+    render(<NameYourTeamPage {...props} invitations={<div>{SWITCHER}</div>} />);
+    return props;
+  }
+
+  const teamList = () => screen.getByRole("list", { name: "Choose a Team" });
+  const teamButton = (name: string) => screen.getByRole("button", { name });
+  const follows = (first: Element, second: Element) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("lists the person's Teams under Choose a Team, each a Button, above the switcher for Invitations, then Or create your own Team and the form", async () => {
+    clerk.userOrganizations = [
+      { id: "org_owls", name: "Night Owls" },
+      { id: "org_larks", name: "Larks" },
+    ];
+    renderNoTeam();
+
+    const heading = await screen.findByRole("heading", { level: 1, name: "Choose a Team" });
+    const list = teamList();
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => within(item).getByRole("button").textContent),
+    ).toEqual(["Night Owls", "Larks"]);
+    const switcher = screen.getByText(SWITCHER);
+    const create = screen.getByRole("heading", { level: 2, name: "Or create your own Team" });
+    const form = screen.getByRole("form", { name: "Name your Team" });
+    expect(follows(heading, list)).toBe(true);
+    expect(follows(list, switcher)).toBe(true);
+    expect(follows(switcher, create)).toBe(true);
+    expect(follows(create, form)).toBe(true);
+  });
+
+  it("with no Teams in Clerk, shows the page as before: the switcher for Invitations, then Or create your own Team, and no Choose a Team", () => {
+    renderNoTeam();
+
+    expect(screen.queryByRole("heading", { name: "Choose a Team" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    const switcher = screen.getByText(SWITCHER);
+    const create = screen.getByRole("heading", { level: 2, name: "Or create your own Team" });
+    expect(follows(switcher, create)).toBe(true);
+  });
+
+  it("while Clerk reads the person's Teams, shows the page as before, then Choose a Team once they're read", async () => {
+    const read = deferred<void>();
+    clerk.firstUserOrganizationsRead = read.promise;
+    clerk.userOrganizations = [{ id: "org_owls", name: "Night Owls" }];
+    renderNoTeam();
+
+    expect(screen.queryByRole("heading", { name: "Choose a Team" })).not.toBeInTheDocument();
+    expect(screen.getByText(SWITCHER)).toBeInTheDocument();
+    read.resolve();
+
+    expect(await screen.findByRole("heading", { name: "Choose a Team" })).toBeVisible();
+    expect(teamButton("Night Owls")).toBeVisible();
+  });
+
+  it("reads every page of the person's Teams", async () => {
+    clerk.userOrganizations = Array.from({ length: 120 }, (_, n) => ({
+      id: `org_${n}`,
+      name: `Team ${n}`,
+    }));
+    renderNoTeam();
+
+    await vi.waitFor(() => expect(within(teamList()).getAllByRole("button")).toHaveLength(120));
+  });
+
+  it("choosing a Team makes it the active Organization with Clerk's switch and moves nowhere itself, as a switch in the header does; a second press while it runs sends nothing", async () => {
+    clerk.userOrganizations = [
+      { id: "org_owls", name: "Night Owls" },
+      { id: "org_larks", name: "Larks" },
+    ];
+    const switched = deferred<void>();
+    clerk.setActive = () => switched.promise;
+    renderNoTeam();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Night Owls" }));
+    expect(clerk.setActiveCalls).toEqual([{ organization: "org_owls" }]);
+    expect(teamButton("Night Owls")).toHaveAttribute("aria-busy", "true");
+    expect(teamButton("Larks")).toHaveAttribute("aria-disabled", "true");
+    await user.click(teamButton("Larks"));
+    await user.click(teamButton("Night Owls"));
+    expect(clerk.setActiveCalls).toHaveLength(1);
+    switched.resolve();
+
+    await vi.waitFor(() => expect(teamButton("Night Owls")).not.toHaveAttribute("aria-busy"));
+    expect(goTo).not.toHaveBeenCalled();
+    expect(location.pathname).toBe("/");
+    expect(screen.queryByText(CHOOSE_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("from a session waiting on Clerk's choose-organization task, loads Me itself once the switch has finished (#937)", async () => {
+    clerk.sessionTask = "choose-organization";
+    clerk.userOrganizations = [{ id: "org_owls", name: "Night Owls" }];
+    const switched = deferred<void>();
+    clerk.setActive = () => switched.promise;
+    renderNoTeam();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Night Owls" }));
+    expect(clerk.setActiveCalls).toEqual([{ organization: "org_owls" }]);
+    expect(goTo).not.toHaveBeenCalled();
+    switched.resolve();
+
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/me"));
+    expect(goTo).toHaveBeenCalledOnce();
+  });
+
+  it("when Clerk's switch rejects, says the Team couldn't be opened under the list, and a press tries again", async () => {
+    clerk.userOrganizations = [{ id: "org_owls", name: "Night Owls" }];
+    clerk.setActive = async () => {
+      throw new Error("Clerk couldn't switch");
+    };
+    renderNoTeam();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Night Owls" }));
+
+    const line = await screen.findByText(CHOOSE_FAILED);
+    expect(line).toHaveAttribute("role", "alert");
+    expect(follows(teamList(), line)).toBe(true);
+    expect(teamButton("Night Owls")).not.toHaveAttribute("aria-busy");
+    expect(teamButton("Night Owls")).not.toHaveAttribute("aria-disabled");
+    expect(goTo).not.toHaveBeenCalled();
+
+    clerk.setActive = async () => {};
+    await userEvent.click(teamButton("Night Owls"));
+    expect(clerk.setActiveCalls).toHaveLength(2);
+    await vi.waitFor(() => expect(screen.queryByText(CHOOSE_FAILED)).not.toBeInTheDocument());
+  });
+
+  it("when Clerk's switch never settles, gives up after a wait and says the Team couldn't be opened", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      clerk.userOrganizations = [{ id: "org_owls", name: "Night Owls" }];
+      clerk.setActive = () => new Promise<void>(() => {});
+      renderNoTeam();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(await screen.findByRole("button", { name: "Night Owls" }));
+      expect(teamButton("Night Owls")).toHaveAttribute("aria-busy", "true");
+
+      await vi.advanceTimersByTimeAsync(SWITCH_WAIT_MS);
+
+      expect(await screen.findByText(CHOOSE_FAILED)).toHaveAttribute("role", "alert");
+      expect(teamButton("Night Owls")).not.toHaveAttribute("aria-busy");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

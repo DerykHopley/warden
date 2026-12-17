@@ -1,8 +1,9 @@
 // The Name your Team page (spec #845, stories 3 to 6 and 10), at `/teams/new`: a Team name and Create. On the 201,
 // Clerk's own switch makes the new Team the active Organization and the page goes to Me, where the creator lands on
-// their first day (#945). Every other answer is one line under the form, with the typed name kept.
-import { useClerk } from "@clerk/react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+// their first day (#945). Every other answer is one line under the form, with the typed name kept. With no Team, a
+// person who still has Teams in Clerk chooses one first (Choose a Team, #1725).
+import { useClerk, useOrganizationList } from "@clerk/react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
 import { CREATED_LANDING } from "./landing.ts";
 import { goTo } from "./navigate.ts";
@@ -49,8 +50,9 @@ export function NameYourTeamPage(props: {
   /** Called once the page has moved to Me, so the shell renders what's at the path now. */
   onCreated: () => void;
   /**
-   * With no Team, the person's Invitations (Clerk's switcher, where it lists them), shown first, and the form under
-   * "Or create your own Team"; null in a Team, where the header's switcher holds them and the form is alone.
+   * With no Team, the person's Invitations (Clerk's switcher, where it lists them), shown after their Teams to choose
+   * from (if any), and the form under "Or create your own Team"; null in a Team, where the header's switcher holds them
+   * and the form is alone.
    */
   invitations: ReactNode | null;
 }) {
@@ -163,9 +165,88 @@ export function NameYourTeamPage(props: {
       </>
     );
   }
+  return <NoTeam invitations={props.invitations} form={form} />;
+}
+
+/** How many of the person's Organizations Clerk is asked for at a time; every page is read. */
+const TEAMS_PAGE_SIZE = 50;
+
+/** The line under Choose a Team when Clerk's switch rejects, or hasn't settled within `SWITCH_WAIT_MS`. */
+export const CHOOSE_FAILED = "That Team couldn't be opened. Try again.";
+
+/**
+ * Name your Team for someone in no Team (#1725): with Teams in Clerk (after deleting one, or leaving one), Choose a
+ * Team lists them first, each a Button that makes it the active one; their Invitations stay in Clerk's switcher; then
+ * the form under "Or create your own Team". With none, or until Clerk has read them, the switcher and the form alone.
+ */
+function NoTeam({ invitations, form }: { invitations: ReactNode; form: ReactNode }) {
+  const clerk = useClerk();
+  const { userMemberships } = useOrganizationList({
+    userMemberships: { infinite: true, pageSize: TEAMS_PAGE_SIZE },
+  });
+  const askNext =
+    userMemberships.hasNextPage && !userMemberships.isFetching && !userMemberships.isError
+      ? userMemberships.fetchNext
+      : undefined;
+  useEffect(() => askNext?.(), [askNext]);
+  const teams = (userMemberships.data ?? []).map((membership) => membership.organization);
+  const headingId = useId();
+  // The Team being opened; the ref is the press's own, so a quick second press sends nothing.
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const [line, setLine] = useState<string | null>(null);
+  const switching = useRef(false);
+
+  async function choose(team: string) {
+    if (switching.current) return;
+    switching.current = true;
+    setChoosing(team);
+    setLine(null);
+    // As after Create: a session waiting on Clerk's choose-organization task loads Me afresh once the switch has
+    // finished it; an active one renders the Team where it is, as a switch in the header does.
+    const pending = waitsOnTeamTask(clerk.session);
+    const switched = await switchedWithin(clerk.setActive({ organization: team }));
+    if (switched && pending) {
+      goTo(CREATED_LANDING);
+      return;
+    }
+    switching.current = false;
+    setChoosing(null);
+    if (!switched) setLine(CHOOSE_FAILED);
+  }
+
+  if (teams.length === 0) {
+    return (
+      <>
+        <div className="switcher name-your-team-invitations">{invitations}</div>
+        <h2>Or create your own Team</h2>
+        {form}
+      </>
+    );
+  }
   return (
     <>
-      <div className="switcher name-your-team-invitations">{props.invitations}</div>
+      <h1 id={headingId}>Choose a Team</h1>
+      <ul className="choose-team" aria-labelledby={headingId}>
+        {teams.map((team) => (
+          <li key={team.id}>
+            {/* Busy, not disabled, as Create: a disabled button drops focus. */}
+            <button
+              type="button"
+              className="secondary"
+              aria-busy={choosing === team.id || undefined}
+              aria-disabled={(choosing !== null && choosing !== team.id) || undefined}
+              onClick={() => void choose(team.id)}
+            >
+              {team.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="row-message choose-team-line" role="alert">
+        {line}
+      </p>
+      <p className="muted">Invited to another Team? Its Invitation is in the switcher.</p>
+      <div className="switcher name-your-team-invitations">{invitations}</div>
       <h2>Or create your own Team</h2>
       {form}
     </>
