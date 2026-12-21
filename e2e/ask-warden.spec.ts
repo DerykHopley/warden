@@ -465,7 +465,7 @@ test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, an
       path: "/api/v1/chat/completions",
       body: {
         stream: true,
-        provider: { zdr: true, data_collection: "deny", require_parameters: true },
+        provider: { only: ["anthropic"], data_collection: "deny", require_parameters: true },
       },
     });
     expect(askedIn(logged)).toContain(target.rule_id);

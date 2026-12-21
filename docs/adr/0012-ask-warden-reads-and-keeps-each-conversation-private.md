@@ -33,4 +33,5 @@ who had one can read it. Decided in the grilling of the chat agent spec (2026-12
 
 - Actions that write (such as #211) need a later decision on how a person approves one.
 - `docs/data.md`'s agent checkpoints row records the retention and the reader; the chat's calls join the Judge's in
-  "What leaves the machine", on the same per-request ZDR fields.
+  "What leaves the machine", on the same per-request routing fields (ZDR when this was decided; since #1731,
+  Anthropic only with `data_collection: "deny"`).

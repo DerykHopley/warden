@@ -69,7 +69,7 @@ export const INSTALL_CARDS: readonly InstallCard[] = [
     changes: "Nothing on the laptop beyond its managed hook settings.",
     leavesLines: [
       "Warden: redacted on arrival, kept until judged: at most 7 days in the live database, and at most 15 days in any form, backups included.",
-      "OpenRouter: the redacted events, for the Judge, with zero data retention routing.",
+      "OpenRouter: the redacted events, for the Judge, routed to Anthropic only, under the operator's Anthropic account terms, never to a provider that collects data for training.",
       "Langfuse: metadata only, never content, for a Judge run on OpenRouter.",
       "A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
     ],

@@ -245,7 +245,9 @@ describe("docs/data.md", () => {
 
   it("marks the OpenRouter row built: the Judge's call (#443), started on each SessionEnd (#444)", () => {
     const openRouter = row("OpenRouter and the model providers behind it");
-    expect(openRouter).toMatch(/Built: [^|]*`zdr`[^|]*`data_collection: "deny"`[^|]*#443/);
+    expect(openRouter).toMatch(
+      /Built: [^|]*`only: \["anthropic"\]`[^|]*`data_collection: "deny"`[^|]*#443/,
+    );
     expect(openRouter).toMatch(/Built: [^|]*`SessionEnd`[^|]*#444/);
     expect(openRouter).not.toMatch(/\| Designed: Guard spec \|$/);
   });
@@ -259,10 +261,41 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/2 calls/);
   });
 
-  it("names Ask Warden's call in the OpenRouter row: the question and the focused Finding's masked record, on the same ZDR fields (#1117)", () => {
+  it("names Ask Warden's call in the OpenRouter row: the question and the focused Finding's masked record, on the same routing fields (#1117)", () => {
     const openRouter = row("OpenRouter and the model providers behind it");
     expect(openRouter).toMatch(/Ask Warden[^|]*question[^|]*focused Finding's[^|]*masked record/);
-    expect(openRouter).toMatch(/Built: [^|]*Ask Warden's call[^|]*`zdr`[^|]*#1117/);
+    expect(openRouter).toMatch(
+      /Built: [^|]*Ask Warden's call[^|]*`only: \["anthropic"\]`[^|]*#1117/,
+    );
+  });
+
+  it("says live calls go to Anthropic only, under the operator's Anthropic terms, never to a provider that collects data for training, and promises no zero data retention (#1731)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    const openRouterLeaves = /^- \*\*OpenRouter:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [openRouter, openRouterLeaves.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(/Anthropic only/);
+      expect(said).toMatch(/operator's Anthropic account terms/);
+      expect(said).toMatch(/never to a provider that collects data for training/);
+      expect(said).not.toMatch(/zdr|zero data retention|keep no data|keeps no data/i);
+      expect(said).toContain("#1731");
+    }
+  });
+
+  it("says a BYOK call costs $0 at OpenRouter, so the ledger and its limits see $0 and the operator's Anthropic spending limit is the cap (#1731)", () => {
+    const limit = /^ {2}- \*\*The spending limit\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
+    const said = limit.replace(/\s+/g, " ");
+    expect(said).toMatch(/Anthropic key attached in OpenRouter \(BYOK\)/);
+    expect(said).toMatch(/OpenRouter reports a \$0 cost/);
+    expect(said).toMatch(/spending ledger[^.]*per-person[^.]*total limits see \$0/);
+    expect(said).toMatch(/operator's Anthropic spending limit is the cap/);
+    expect(said).toContain("#1731");
+  });
+
+  it("says a Judge model Anthropic doesn't serve gets no endpoint, a failed model call (#1731)", () => {
+    const openRouterLeaves = /^- \*\*OpenRouter:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    expect(openRouterLeaves.replace(/\s+/g, " ")).toMatch(
+      /`WARDEN_JUDGE_MODEL` that isn't Anthropic's gets no endpoint[^.]*failed model call/,
+    );
   });
 
   it("names what Ask Warden's two read tools send OpenRouter, and that Langfuse gets only their names (#1157)", () => {

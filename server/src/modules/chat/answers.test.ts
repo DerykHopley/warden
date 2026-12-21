@@ -132,7 +132,7 @@ describe("ChatAnswers.answer's model call", () => {
     expect(call!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
     expect(call!.body).not.toHaveProperty("response_format");
     expect(call!.body.provider).toEqual({
-      zdr: true,
+      only: ["anthropic"],
       data_collection: "deny",
       require_parameters: true,
     });

@@ -26,7 +26,6 @@ import {
 import { CUT_MARK } from "../src/modules/chat/chat-prompt.ts";
 import { CHAT_FAILED, chatRoutes } from "../src/modules/chat/chat-routes.ts";
 import { createFixPrs, type FixPr, type FixPrs } from "../src/modules/guard/fix-prs.ts";
-import { OPENROUTER_PROVIDER } from "../src/modules/guard/judge-model.ts";
 import { createWriteGrants, type WriteGrants } from "../src/modules/guard/write-grants.ts";
 import { createPatchAssessment, type PatchAssessments } from "../src/modules/patch/assessment.ts";
 import { demoFindingsIn, seedDemo } from "../src/seed.ts";
@@ -243,7 +242,11 @@ const charsSent = (call: FakeCall) =>
 
 /** Every request body must carry the routing, the stream, the token cap and exactly the four tools. */
 function expectAgentBody(call: FakeCall) {
-  expect(call.body.provider).toEqual(OPENROUTER_PROVIDER);
+  expect(call.body.provider).toEqual({
+    only: ["anthropic"],
+    data_collection: "deny",
+    require_parameters: true,
+  });
   expect(call.body.stream).toBe(true);
   expect(call.body.max_tokens).toBe(1500);
   expect(call.body.model).toBe(CHAT_MODEL);
