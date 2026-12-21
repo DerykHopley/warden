@@ -41,7 +41,7 @@ export const CHAT_MAX_TOKENS = 1_500;
 
 /**
  * Ask Warden's route's model: CHAT_MODEL over OpenRouter, streamed, capped at CHAT_MAX_TOKENS, with the Judge's
- * zero-data-retention routing; its failures named as Ask Warden's.
+ * Anthropic-only routing (#1731); its failures named as Ask Warden's.
  */
 export function chatStreamingModel(
   options: Pick<Parameters<typeof openRouterStreamingModel>[0], "apiKey" | "fetch" | "timeoutMs">,

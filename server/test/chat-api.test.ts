@@ -268,7 +268,7 @@ describe("POST /api/chat/answers answering a question (stories 1 and 2)", () => 
     },
   );
 
-  it("sends CHAT_MODEL, stream, max_tokens 1500 and the zero-data-retention routing in the call's body", async () => {
+  it("sends CHAT_MODEL, stream, max_tokens 1500 and the Anthropic-only routing in the call's body", async () => {
     const { team, finding } = await guardTeam();
     const { app, calls } = chatApp();
 

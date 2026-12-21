@@ -25,7 +25,7 @@ And these, made by hand:
   `warden-clerk-publishable` and `warden-clerk-jwt-key`;
 - the GitHub app's secrets `warden-github-app-client-secret` and `warden-github-app-private-key`, as #132's steps
   make them;
-- the Judge's three secrets: `warden-openrouter-api-key` (the OpenRouter key, with its $15 cap set at OpenRouter),
+- the Judge's three secrets: `warden-openrouter-api-key` (the OpenRouter key, with a spending cap set at OpenRouter; with an Anthropic key attached there (BYOK), the cap is the Anthropic account's spending limit, `docs/data.md`),
   and `warden-langfuse-public-key` and `warden-langfuse-secret-key` (the Langfuse project's keys, from its project
   settings, API keys). Make each in `europe-west1` only, from the keyring so the value is never shown:
 

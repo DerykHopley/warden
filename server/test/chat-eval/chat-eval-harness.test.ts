@@ -1553,7 +1553,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       require_parameters: true,
     };
     expect(paid.calls.openRouter.map(({ body }) => [body!.model, body!.provider])).toEqual([
-      [LUNA, { only: ["azure"], data_collection: "deny", require_parameters: true }],
+      [LUNA, { ...ANTHROPIC_ONLY, only: ["azure"] }],
       [OSS, ANTHROPIC_ONLY],
       [OSS, ANTHROPIC_ONLY],
       [OSS, ANTHROPIC_ONLY],
