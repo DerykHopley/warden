@@ -650,6 +650,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       "Catalogues",
       "Agent hook",
       "Laptop profiles",
+      "Delete Team",
     ]);
     expect(write().getByText("Asking Warden's server about the write app…")).toBeInTheDocument();
     expect(await write().findByRole("link", { name: "Install the write app" })).toHaveAttribute(
@@ -2084,6 +2085,7 @@ describe("SetupPage: landing on a section's anchor (#423, #464)", () => {
       "Catalogues",
       "Agent hook",
       "Laptop profiles",
+      "Delete Team",
     ]);
     for (const heading of headings) {
       expect(heading.id).not.toBe("");

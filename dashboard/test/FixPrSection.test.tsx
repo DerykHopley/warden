@@ -41,9 +41,12 @@ const GRANTED = {
   ],
 };
 
-const clerkUsers = new Map([
-  ["user_grace", { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" }],
-]);
+const clerkUsers = {
+  byId: new Map([
+    ["user_grace", { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" }],
+  ]),
+  complete: true,
+};
 
 /** The reads of an Open fixable Finding with no Fix PR yet, in a Team holding a write grant. */
 const fixable = (fields: Partial<{ fix_pr: FixPrBody | null }> = {}): Routes => ({
@@ -367,6 +370,12 @@ describe("the Fix PR section's link", () => {
     const { card } = show(OPEN, fixable({ fix_pr: { ...FIX_PR, opened_by: "user_grace" } }));
     const fixPr = await section(card);
     expect(fixPr.getByText(/^Opened by/)).toHaveTextContent(/^Opened by Grace Hopper, /);
+  });
+
+  it("names someone no longer in the Team's people a former member (#1725)", async () => {
+    const { card } = show(OPEN, fixable({ fix_pr: { ...FIX_PR, opened_by: "user_gone" } }));
+    const fixPr = await section(card);
+    expect(fixPr.getByText(/^Opened by/)).toHaveTextContent(/^Opened by a former member, /);
   });
 });
 

@@ -458,7 +458,17 @@ export type Members = {
    * is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
    */
   changeFirstDay(change: FirstDayChange): Promise<FirstDayChanged>;
+  /**
+   * Drops `userId` from `team` as the leave step drops a leaver, as they delete their account (#1725), whatever Clerk
+   * lists: their row goes with a `left` history row by their own hand, their Devices with their Findings closed, and
+   * their link, claims and first day with the row. Under the Team's lock, in one transaction. When they're its only
+   * Admin then, the leave step's rule keeps them, marked `left` (`kept_only_admin`), as the Team keeps one.
+   */
+  dropPerson(team: string, userId: string): Promise<DroppedPerson>;
 };
+
+/** What `dropPerson` did. */
+export type DroppedPerson = "dropped" | "not_in_team" | "kept_only_admin";
 
 export type FirstDay =
   /** Whether they've hidden their first-day section. */
@@ -1435,6 +1445,20 @@ export function createMembers({
         throw error;
       }
     },
+
+    dropPerson: (team, userId) =>
+      withTeam(team, async (tx): Promise<DroppedPerson> => {
+        await lockTeam(tx, team);
+        const rows = await memberRows(tx);
+        if (!rows.some((row) => row.user_id === userId)) return "not_in_team";
+        // Everyone else as Clerk would list them, so the leave step judges only this person gone.
+        const stays = await dropLeavers(tx, team, {
+          kind: "read",
+          inClerk: new Set(rows.map((row) => row.user_id).filter((id) => id !== userId)),
+          before: new Set(rows.map(stamp)),
+        });
+        return stays.some((row) => row.userId === userId) ? "kept_only_admin" : "dropped";
+      }),
   };
 
   /**
@@ -1473,7 +1497,7 @@ async function lastChange(
 }
 
 /** Holds the Team's members lock until the transaction ends. */
-async function lockTeam(tx: Transaction<Database>, team: string) {
+export async function lockTeam(tx: Transaction<Database>, team: string) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${teamLockKey(team)}::text, 0))`.execute(
     tx,
   );

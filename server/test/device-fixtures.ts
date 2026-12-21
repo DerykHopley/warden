@@ -97,8 +97,11 @@ export function devicesApp(
     profileSecretsKey = PROFILE_SECRETS_KEY,
     wrapClerk = (clerk) => clerk,
     clerkTimeoutMs,
+    deletion,
   }: {
     wrap?: (devices: Devices) => Devices;
+    /** Deleting an account (#1725): testApp's `deletion`, on this app's members module. */
+    deletion?: Parameters<typeof testApp>[0]["deletion"];
     /** Swaps parts of the Clerk fake, so a case can count its calls or make one throw or hang. */
     wrapClerk?: (clerk: ClerkOrganizations) => ClerkOrganizations;
     /** How long the members module waits for Clerk; short in a case of Clerk not answering. */
@@ -143,6 +146,7 @@ export function devicesApp(
     publicPem,
     withTeam,
     members,
+    deletion,
     pseudonymOf,
     moduleRoutes: [
       deviceRoutes({

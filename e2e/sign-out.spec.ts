@@ -3,7 +3,7 @@
 // no 'unsafe-eval' and keeps none): Firefox prints it as a console error, and every browser fires
 // `securitypolicyviolation`, so the test reads both.
 import type { Page } from "@playwright/test";
-import { ADA, expect, signInEachTest, test } from "./session.ts";
+import { ADA, expect, signInEachTest, staySignedOutOnceSignedOut, test } from "./session.ts";
 
 signInEachTest(ADA);
 
@@ -26,22 +26,6 @@ async function collectViolations(page: Page): Promise<string[]> {
     });
   });
   return violations;
-}
-
-/**
- * The stand-in signs out by reloading the page, and the sign-in fixture's init script sets the session again on every
- * load. Clerk's client cookie (`__client_uat`) reads `0` once signed out, as the stand-in writes it, so from then on no
- * session loads, whichever init script runs first: an assignment is dropped, and one made already is read as none.
- */
-async function staySignedOutOnceSignedOut(page: Page) {
-  await page.addInitScript(() => {
-    if (!document.cookie.split("; ").includes("__client_uat=0")) return;
-    Object.defineProperty(window, "__WARDEN_E2E_SESSION__", {
-      configurable: true,
-      get: () => undefined,
-      set: () => {},
-    });
-  });
 }
 
 test("signing out lands signed out, with no Content-Security-Policy violation on any load", async ({

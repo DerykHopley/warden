@@ -34,6 +34,7 @@ import {
   type Findings,
   type TransactionLimits,
 } from "../src/findings/index.ts";
+import { createDeletion, type ClerkDeletion } from "../src/deletion.ts";
 import { createFeedback, type SenderEmails } from "../src/feedback.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createFirstDayStart } from "../src/first-day-start.ts";
@@ -494,9 +495,15 @@ export async function call(
   key: CryptoKey,
   method: string,
   path: string,
-  { as, teamId, body }: { as: string; teamId: string; body?: unknown },
+  { as, teamId, body }: { as: string; teamId?: string; body?: unknown },
 ) {
-  const token = await sessionToken(key, as, 60, activeOrganization(teamId));
+  // No `teamId`: a signed-in person with no active Team, as `/api/me` takes them.
+  const token = await sessionToken(
+    key,
+    as,
+    60,
+    teamId === undefined ? {} : activeOrganization(teamId),
+  );
   const res = await app.request(path, {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -718,7 +725,10 @@ const noMembers: Members = {
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   changeFirstDay: noDatabase,
+  dropPerson: noDatabase,
 };
+/** A pool for a test that never reaches the database outside withTeam: a connection fails it. */
+const noPool = { connect: noDatabase, end: async () => {} } as unknown as pg.Pool;
 const noFindings: Findings = {
   reconcile: noDatabase,
   report: noDatabase,
@@ -840,6 +850,14 @@ export const noClerk: ClerkOrganizations = {
 /** Clerk's Organization create and delete for a test that doesn't look at Team creation: both refused. */
 const noTeamClerk: ClerkTeamOrganizations = { create: clerkRefuses, delete: clerkRefuses };
 
+/** Clerk's calls for a test that doesn't look at deleting a Team or an account: every one refused. */
+const noDeletionClerk: ClerkDeletion = {
+  organizationName: clerkRefuses,
+  deleteOrganization: clerkRefuses,
+  organizationsOf: clerkRefuses,
+  deleteUser: clerkRefuses,
+};
+
 /** Clerk's session task lookup for a test that doesn't look at pending sessions: refused. */
 const noSessionTasks: SessionTasks = { currentTask: clerkRefuses };
 
@@ -915,6 +933,11 @@ export function testApp(options: {
    * so its routes fail as with no database.
    */
   feedback?: { pool: pg.Pool; operators?: string[]; senderEmails?: SenderEmails };
+  /**
+   * Deleting a Team or an account (#1725): Clerk's calls, by default all refused, and the app's pool for the person's
+   * rows outside row-level security (Feedback, Total spending); none by default, so those fail as with no database.
+   */
+  deletion?: { clerk?: ClerkDeletion; pool?: pg.Pool };
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -923,6 +946,21 @@ export function testApp(options: {
   const laptopProfiles = withTeam
     ? createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) })
     : undefined;
+  const members =
+    options.members ??
+    (options.withTeam
+      ? createMembers({
+          withTeam: options.withTeam,
+          clerkOrganizations: options.clerkOrganizations ?? noClerk,
+          logger,
+          clerkTimeoutMs: options.clerkTimeoutMs,
+          giveInvitedProfile: laptopProfiles?.giveInvited,
+          holdsLaptopProfile: options.holdsLaptopProfile
+            ? laptopProfiles?.holdsLaptopProfile
+            : undefined,
+          closeLeaversDevices: options.closeLeaversDevices,
+        })
+      : noMembers);
   const app = createApp(
     {
       logger,
@@ -931,21 +969,7 @@ export function testApp(options: {
         jwtKey: options.publicPem,
         authorizedParties: [DASHBOARD_ORIGIN],
       }),
-      members:
-        options.members ??
-        (options.withTeam
-          ? createMembers({
-              withTeam: options.withTeam,
-              clerkOrganizations: options.clerkOrganizations ?? noClerk,
-              logger,
-              clerkTimeoutMs: options.clerkTimeoutMs,
-              giveInvitedProfile: laptopProfiles?.giveInvited,
-              holdsLaptopProfile: options.holdsLaptopProfile
-                ? laptopProfiles?.holdsLaptopProfile
-                : undefined,
-              closeLeaversDevices: options.closeLeaversDevices,
-            })
-          : noMembers),
+      members,
       teamCreation: createTeamCreation({
         withTeam: options.withTeam ?? noDatabase,
         logger,
@@ -966,6 +990,13 @@ export function testApp(options: {
             logger,
           })
         : { send: noDatabase, list: noDatabase, remove: noDatabase },
+      deletion: createDeletion({
+        withTeam: options.withTeam ?? noDatabase,
+        pool: options.deletion?.pool ?? noPool,
+        members,
+        clerk: options.deletion?.clerk ?? noDeletionClerk,
+        logger,
+      }),
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,

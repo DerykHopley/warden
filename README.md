@@ -78,7 +78,14 @@ In plain words, for anyone deciding whether to trust Warden with their code.
   can fix, and nothing reaches your default branch until you merge it.
 - **Who sees it:** only people in your Team.
 - **Stopping:** uninstall the app on GitHub, and its access ends at once. Findings and their history are kept for the
-  life of the Team, as audit evidence; deleting a Team isn't available yet.
+  life of the Team, as audit evidence.
+- **Deleting a Team:** an Admin can delete their Team on Setup, by typing its name. Warden deletes every row it holds
+  for the Team, its Findings and their history included, and its Clerk Organization. You then uninstall Warden's
+  GitHub apps and run `guard-local uninstall` on each laptop; Warden lists both steps when it's done.
+- **Deleting your account:** anyone can delete their account on Me, by typing "delete my account". Warden deletes your
+  sign-in, your Roles, your Devices and your spending total, and keeps your Feedback with no name on it. The history
+  a Team keeps as audit evidence stays. If you're the only Admin of a Team, make someone else Admin or delete the Team
+  first.
 
 The full detail: [what Warden stores](docs/data.md), [what leaves the machine](docs/data.md#what-leaves-the-machine)
 and the [threat model](docs/threat-model.md).

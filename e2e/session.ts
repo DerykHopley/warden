@@ -11,7 +11,7 @@ import {
   type ProductInput,
 } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
-import type { SessionTask } from "../dashboard/e2e/session-task.ts";
+import { SWITCHED_SESSION_KEY, type SessionTask } from "../dashboard/e2e/session-task.ts";
 import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
 import { createdOrganizationName, KAREN } from "./fake-clerk.ts";
 
@@ -480,6 +480,24 @@ export const MARLYN: Person = {
   email: "marlyn@creators.test",
 };
 
+/**
+ * Two more people on the Team creators list, in no Team and none of the Discord fake's people, each e2e/deletion.spec.ts's
+ * alone (#1725), so neither takes one of Ruth's or Marlyn's Team creations: Rózsa creates a Team each run and deletes
+ * it; Florence creates the Team whose Member deletes their account, and stays its Admin.
+ */
+export const ROZSA: Person = {
+  userId: "user_e2e_rozsa",
+  firstName: "Rózsa",
+  lastName: "Péter",
+  email: "rozsa@creators.test",
+};
+export const FLORENCE: Person = {
+  userId: "user_e2e_florence",
+  firstName: "Florence",
+  lastName: "Nightingale",
+  email: "florence@creators.test",
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 
@@ -873,6 +891,63 @@ export async function signInWithNoTeamOn(
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
   await holdClerkCookie(page, origin);
+}
+
+/**
+ * Stages what Clerk does to `who`'s session once their active Team's Organization is deleted (#1725), which the
+ * stand-in can't see: from the next load in this tab, `who` is in no Team, waiting on the choose-organization task as
+ * Clerk's session does while a Team is required, with `teams` as the Organizations Clerk lists for them. A switch to
+ * one of them is answered with a session of `who` in it, an Admin where they're its Admin.
+ */
+export async function dropDeletedTeam(page: Page, baseURL: string, who: Person, teams: Team[]) {
+  const origin = new URL(baseURL).origin;
+  const key = await signingKey();
+  const entry = (p: Person) => ({
+    userId: p.userId,
+    firstName: p.firstName,
+    lastName: p.lastName,
+    identifier: p.email,
+  });
+  await page.exposeFunction("__WARDEN_E2E_SWITCH__", async (orgId: string) => {
+    const team = teams.find(({ id }) => id === orgId);
+    if (team === undefined) throw new Error(`${who.firstName} has no Team ${orgId}`);
+    return {
+      token: await sessionToken(key, origin, who, team, team.admin === who ? "admin" : "member"),
+      userId: who.userId,
+      orgId,
+      orgName: team.name,
+      memberships: team.people.map(entry),
+    };
+  });
+  const session = {
+    token: await noTeamSessionToken(key, origin, who.userId, "choose-organization"),
+    userId: who.userId,
+    orgId: null,
+    orgName: null,
+    task: "choose-organization",
+    teams: teams.map(({ id, name }) => ({ id, name })),
+    memberships: [entry(who)],
+  };
+  await page.evaluate(
+    ([storageKey, value]) => sessionStorage.setItem(storageKey, JSON.stringify(value)),
+    [SWITCHED_SESSION_KEY, session] as const,
+  );
+}
+
+/**
+ * The stand-in signs out by reloading the page, and the sign-in fixture's init script sets the session again on every
+ * load. Clerk's client cookie (`__client_uat`) reads `0` once signed out, as the stand-in writes it, so from then on no
+ * session loads, whichever init script runs first: an assignment is dropped, and one made already is read as none.
+ */
+export async function staySignedOutOnceSignedOut(page: Page) {
+  await page.addInitScript(() => {
+    if (!document.cookie.split("; ").includes("__client_uat=0")) return;
+    Object.defineProperty(window, "__WARDEN_E2E_SESSION__", {
+      configurable: true,
+      get: () => undefined,
+      set: () => {},
+    });
+  });
 }
 
 export { expect } from "@playwright/test";

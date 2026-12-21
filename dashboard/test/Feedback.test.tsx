@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING } from "../src/api.ts";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import {
+  DELETED_ACCOUNT,
   EMAIL_UNREAD,
   FEEDBACK_SENT,
   FeedbackButton,
@@ -226,6 +227,7 @@ describe("FeedbackPage", () => {
     sentAt: "2026-12-15T10:30:00.000Z",
     contactOk: true,
     email: "ada@example.com",
+    deletedAccount: false,
   };
   const unticked: FeedbackItem = {
     id: "0b6a3f9e-5f69-4a3e-9d5c-0c2a3f0a0002",
@@ -234,6 +236,7 @@ describe("FeedbackPage", () => {
     sentAt: "2026-12-14T09:00:00.000Z",
     contactOk: false,
     email: null,
+    deletedAccount: false,
   };
   const unread: FeedbackItem = {
     id: "0b6a3f9e-5f69-4a3e-9d5c-0c2a3f0a0003",
@@ -242,6 +245,17 @@ describe("FeedbackPage", () => {
     sentAt: "2026-12-13T08:00:00.000Z",
     contactOk: true,
     email: null,
+    deletedAccount: false,
+  };
+  // #1725: its sender deleted their account, so the piece stays with no one linked to it.
+  const unlinked: FeedbackItem = {
+    id: "0b6a3f9e-5f69-4a3e-9d5c-0c2a3f0a0004",
+    text: "From someone who left.",
+    page: "/me",
+    sentAt: "2026-12-12T07:00:00.000Z",
+    contactOk: false,
+    email: null,
+    deletedAccount: true,
   };
 
   const pieces = () => screen.getAllByRole("article");
@@ -262,6 +276,19 @@ describe("FeedbackPage", () => {
     expect(second!.getByText(NOT_SHARED)).toBeInTheDocument();
     expect(second!.queryByText(/@/)).not.toBeInTheDocument();
     expect(third!.getByText(EMAIL_UNREAD)).toBeInTheDocument();
+  });
+
+  it("shows “deleted account” for a piece whose sender deleted their account (#1725)", async () => {
+    serve({ feedback: () => json(200, { feedback: [unticked, unlinked] }) });
+
+    render(<FeedbackPage {...props()} />);
+
+    await vi.waitFor(() => expect(pieces()).toHaveLength(2));
+    const [kept, left] = pieces().map((piece) => within(piece));
+    expect(left!.getByText("From someone who left.")).toBeInTheDocument();
+    expect(left!.getByText(DELETED_ACCOUNT)).toBeInTheDocument();
+    expect(left!.queryByText(NOT_SHARED)).not.toBeInTheDocument();
+    expect(kept!.queryByText(DELETED_ACCOUNT)).not.toBeInTheDocument();
   });
 
   it("says there's no Feedback yet for an empty list", async () => {

@@ -69,7 +69,7 @@ function show(
     userId: ME,
     role,
     refreshMe: vi.fn(),
-    clerkUsers: new Map([["user_grace", GRACE]]),
+    clerkUsers: { byId: new Map([["user_grace", GRACE]]), complete: true },
     onClear: vi.fn(),
     onSessionEnded: vi.fn(),
   };
@@ -282,6 +282,14 @@ describe("the reviews (story 5)", () => {
     expect(items[1]!.querySelectorAll("p")).toHaveLength(2);
   });
 
+  it("names a reviewer no longer in the Team's people a former member (#1725)", async () => {
+    show({ reviews: [review({ id: "r-1", reviewed_by: "user_gone" })] });
+    const item = within((await section("Reviews")).getByRole("listitem"));
+    expect(item.getByText(/^By /)).toHaveTextContent(
+      `By a former member, ${dayAndTimeWords(EARLIER)}`,
+    );
+  });
+
   it("says No reviews yet. with none", async () => {
     show();
     const reviews = await section("Reviews");
@@ -420,7 +428,7 @@ describe("the read", () => {
         userId={ME}
         role="member"
         refreshMe={vi.fn()}
-        clerkUsers={new Map()}
+        clerkUsers={{ byId: new Map(), complete: true }}
         onClear={vi.fn()}
         onSessionEnded={vi.fn()}
       />,

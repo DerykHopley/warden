@@ -1,7 +1,9 @@
 // The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends,
 // lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization. Team
-// creation creates an Organization, and deletes one it couldn't write a Team for (spec #845).
+// creation creates an Organization, and deletes one it couldn't write a Team for (spec #845). Deleting a Team deletes its
+// Organization, and deleting an account the Clerk user (#1725).
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
+import type { ClerkDeletion } from "./deletion.ts";
 import type { SenderEmails } from "./feedback.ts";
 import type {
   ClerkInvitationRequest,
@@ -294,6 +296,54 @@ export function clerkSenderEmails(api: SenderEmailApi): SenderEmails {
         }
       }
       return emails;
+    },
+  };
+}
+
+/**
+ * The Organization calls deleting a Team makes (#1725), as `createClerkClient(...).organizations` has them in
+ * @clerk/backend 3.32.0: `GET /organizations/<id>` for its name, and `DELETE /organizations/<id>`.
+ */
+export type DeletionOrganizationApi = {
+  getOrganization(params: { organizationId: string }): Promise<{ name: string }>;
+  deleteOrganization(organizationId: string): Promise<unknown>;
+};
+
+/**
+ * The user calls deleting an account makes (#1725), as `createClerkClient(...).users` has them in @clerk/backend
+ * 3.32.0: `GET /users/<id>/organization_memberships` (paged by limit and offset), and `DELETE /users/<id>`.
+ */
+export type DeletionUserApi = {
+  getOrganizationMembershipList(params: {
+    userId: string;
+    limit: number;
+    offset: number;
+  }): Promise<{ data: { organization: { id: string; name: string } }[] }>;
+  deleteUser(userId: string): Promise<unknown>;
+};
+
+/** Clerk's calls for deleting a Team and an account. A refusal throws as it came, which the routes read as no answer. */
+export function clerkDeletion(
+  organizations: DeletionOrganizationApi,
+  users: DeletionUserApi,
+): ClerkDeletion {
+  return {
+    organizationName: async (organizationId) =>
+      (await organizations.getOrganization({ organizationId })).name,
+    deleteOrganization: async (organizationId) => {
+      await organizations.deleteOrganization(organizationId);
+    },
+    organizationsOf: async (userId) => {
+      const teams: { id: string; name: string }[] = [];
+      for await (const { organization } of everyPage((page) =>
+        users.getOrganizationMembershipList({ userId, ...page }),
+      )) {
+        teams.push({ id: organization.id, name: organization.name });
+      }
+      return teams;
+    },
+    deleteUser: async (userId) => {
+      await users.deleteUser(userId);
     },
   };
 }

@@ -35,6 +35,7 @@ import { NOT_ENDED, notJudged, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
 import { useBoundedWait } from "./bounded-wait.ts";
 import { sayRefused } from "./change-refused.ts";
+import { DeleteAccountSection } from "./Deletion.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { fetchTeamDevices } from "./devices.ts";
@@ -339,6 +340,7 @@ export function MePage({
   getToken,
   me,
   onSessionEnded,
+  onAccountDeleted,
   refreshMe,
   panel,
   firstDayStart = null,
@@ -767,6 +769,14 @@ export function MePage({
             </section>
           )}
         </div>
+        {/* Last, once the page has read (#1725): anyone signed in deletes their own account here. */}
+        {shown !== null && onAccountDeleted !== undefined && (
+          <DeleteAccountSection
+            getToken={getToken}
+            onSessionEnded={onSessionEnded}
+            onDeleted={onAccountDeleted}
+          />
+        )}
       </div>
     </>
   );
