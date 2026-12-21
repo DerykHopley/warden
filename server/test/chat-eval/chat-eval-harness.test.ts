@@ -9,7 +9,6 @@ import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import type pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../../src/findings/index.ts";
-import { OPENROUTER_PROVIDER } from "../../src/modules/guard/judge-model.ts";
 import { demoFindingsIn } from "../../src/seed.ts";
 import { createWithTeam } from "../../src/with-team.ts";
 import { runCommand } from "../child-process.ts";
@@ -1533,7 +1532,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     expect(local.chats()).toEqual([]);
   });
 
-  it("sends every OpenRouter call with zdr, data_collection deny and require_parameters, and GPT-6 Luna's pinned to Azure", async () => {
+  it("sends every OpenRouter call to Anthropic only, with data_collection deny and require_parameters, and GPT-6 Luna's pinned to Azure in Anthropic's place (#1731)", async () => {
     const file = resultsPath();
     const paid = fakePaid({ openRouter: openRouterReplies(), models: () => modelsList(PRICES) });
     const settings = settingsFrom(
@@ -1548,11 +1547,16 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
     await run(settings, { fetch: paid.fetch });
 
+    const ANTHROPIC_ONLY = {
+      only: ["anthropic"],
+      data_collection: "deny",
+      require_parameters: true,
+    };
     expect(paid.calls.openRouter.map(({ body }) => [body!.model, body!.provider])).toEqual([
-      [LUNA, { ...OPENROUTER_PROVIDER, only: ["azure"] }],
-      [OSS, OPENROUTER_PROVIDER],
-      [OSS, OPENROUTER_PROVIDER],
-      [OSS, OPENROUTER_PROVIDER],
+      [LUNA, { ...ANTHROPIC_ONLY, only: ["azure"] }],
+      [OSS, ANTHROPIC_ONLY],
+      [OSS, ANTHROPIC_ONLY],
+      [OSS, ANTHROPIC_ONLY],
     ]);
   }, 120_000);
 

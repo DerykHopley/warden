@@ -39,8 +39,9 @@ import type { ChatEvalModel } from "./settings.ts";
 export const CHAT_EVAL_PAID_CAP_USD = 2;
 
 /**
- * The OpenRouter providers a model's calls are pinned to (`provider.only`), beside OPENROUTER_PROVIDER's terms: GPT-6
- * Luna on Azure, whose OpenAI endpoints keep data for safety review (spec #1072, Q9).
+ * The OpenRouter providers a model's calls are pinned to (`provider.only`, in place of OPENROUTER_PROVIDER's Anthropic),
+ * beside its other terms: GPT-6 Luna on Azure, whose OpenAI endpoints keep data for safety review (spec #1072, Q9).
+ * Since #1731 an unpinned model Anthropic doesn't serve gets no endpoint.
  */
 export const OPENROUTER_PINS: Readonly<Record<string, readonly string[]>> = {
   "openai/gpt-6-luna": ["azure"],

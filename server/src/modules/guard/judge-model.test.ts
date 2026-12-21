@@ -175,7 +175,22 @@ describe("openRouterModel (story 10)", () => {
     expect(openRouter(() => verdict([]))).toMatchObject({ model: "test/judge-model", paid: true });
   });
 
-  it("sends a provider pin as provider.only, beside the ZDR, no-collection and every-parameter fields (Ask Warden, #1080)", async () => {
+  it("routes every call to Anthropic only, with no-collection and every-parameter fields and no ZDR field (#1731)", async () => {
+    const fake = fakeOpenRouter(() => verdict([]));
+
+    await openRouterModel({
+      apiKey: "sk-or-v1-test",
+      model: "anthropic/claude-haiku-5.5",
+      fetch: fake.fetch,
+    }).complete(MESSAGES, SCHEMA);
+
+    expect(fake.calls.map((call) => call.body.provider)).toEqual([
+      { only: ["anthropic"], data_collection: "deny", require_parameters: true },
+    ]);
+    expect(fake.calls[0]!.body.provider).not.toHaveProperty("zdr");
+  });
+
+  it("sends a provider pin as provider.only, in place of Anthropic, beside the no-collection and every-parameter fields (Ask Warden, #1080, #1731)", async () => {
     const fake = fakeOpenRouter(() => verdict([]));
 
     await openRouterModel({
@@ -186,7 +201,7 @@ describe("openRouterModel (story 10)", () => {
     }).complete(MESSAGES, SCHEMA);
 
     expect(fake.calls.map((call) => call.body.provider)).toEqual([
-      { zdr: true, data_collection: "deny", require_parameters: true, only: ["azure"] },
+      { only: ["azure"], data_collection: "deny", require_parameters: true },
     ]);
   });
 

@@ -320,7 +320,7 @@ it("opens one Open High Finding on the Agent session for a key sent to a pastebi
     },
   });
   expect(request!.body.provider).toStrictEqual({
-    zdr: true,
+    only: ["anthropic"],
     data_collection: "deny",
     require_parameters: true,
   });
