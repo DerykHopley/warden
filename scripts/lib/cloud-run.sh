@@ -50,7 +50,7 @@ secret_version() {
     warden-preview-pseudonym-key) echo 1 ;;
     warden-profile-secrets-key) echo 1 ;;
     warden-preview-profile-secrets-key) echo 1 ;;
-    warden-openrouter-api-key) echo 1 ;;
+    warden-openrouter-api-key) echo 2 ;;
     warden-langfuse-public-key) echo 1 ;;
     warden-langfuse-secret-key) echo 1 ;;
     *)

@@ -212,7 +212,8 @@ Each outside service, what Warden sends it, and when.
     the answer.
   - **Each Judge call asks for it per request,** with `provider: { "zdr": true, "data_collection": "deny",
     "require_parameters": true }`, so the routing doesn't depend on who runs the OpenRouter account or how its privacy
-    settings are set (#445: a college provides the owner's account). OpenRouter's docs say a request's `zdr` "can only
+    settings are set (#445: a college provided the owner's first key; Warden now uses the owner's own key, version 2 of
+    `warden-openrouter-api-key`). OpenRouter's docs say a request's `zdr` "can only
     be used to ensure ZDR is enabled for a specific request, not to override or disable account-wide or guardrail
     enforcement": the account can make it stricter, never looser.
     - One setting still counts: whether "Safety Retention" endpoints (kept only to detect abuse, never trained on)
