@@ -856,8 +856,8 @@ for mode in preview release; do
   assert_scan_job "$mode with the Judge's keys: the Scan Job" "$(call_of "gcloud run jobs update $scan_job ")" \
     "${args[0]}" "${scan_names[@]}" judge
   service_secrets=$(gcloud_dict "$(flag set-secrets "$(call_of "gcloud run deploy $service ")")")
-  assert_equal "$mode with the Judge's keys: the revision's secrets gain the Judge's three, pinned at version 1" \
-    "OPENROUTER_API_KEY=warden-openrouter-api-key:1
+  assert_equal "$mode with the Judge's keys: the revision's secrets gain the Judge's three, pinned (the OpenRouter key at version 2)" \
+    "OPENROUTER_API_KEY=warden-openrouter-api-key:2
 LANGFUSE_PUBLIC_KEY=warden-langfuse-public-key:1
 LANGFUSE_SECRET_KEY=warden-langfuse-secret-key:1" \
     "$(grep -E '^(OPENROUTER|LANGFUSE)_' <<<"$service_secrets")"
